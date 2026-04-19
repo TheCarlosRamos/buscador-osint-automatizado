@@ -71,7 +71,9 @@ class TestSignJsonIcp:
         mock_key, mock_cert = _make_key_cert()
         with (
             patch("builtins.open", mock_open(read_data=b"pfx-bytes")) as _,
-            patch("src.icp.icp_signature.pkcs12.load_key_and_certificates", return_value=(mock_key, mock_cert, [])) as mock_load,
+            patch(
+                "src.icp.icp_signature.pkcs12.load_key_and_certificates", return_value=(mock_key, mock_cert, [])
+            ) as mock_load,
             patch("src.icp.icp_signature.plain.sign", return_value=FAKE_SIGNATURE),
         ):
             sign_json_icp({"x": 1}, "path/to.pfx", b"secret")
@@ -89,7 +91,10 @@ class TestSignJsonIcp:
 
         with (
             patch("builtins.open", mock_open(read_data=b"pfx-bytes")),
-            patch("src.icp.icp_signature.pkcs12.load_key_and_certificates", return_value=(mock_key, mock_cert, [extra_cert])),
+            patch(
+                "src.icp.icp_signature.pkcs12.load_key_and_certificates",
+                return_value=(mock_key, mock_cert, [extra_cert]),
+            ),
             patch("src.icp.icp_signature.plain.sign", side_effect=capture_sign),
         ):
             sign_json_icp({"x": 1}, "fake.pfx", b"pass")
