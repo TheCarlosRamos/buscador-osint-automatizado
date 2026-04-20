@@ -8,7 +8,13 @@ router = APIRouter()
 
 @router.get("/health")
 async def health_check():
-    status = {"status": "ok", "neo4j": "unknown", "qdrant": "unknown", "redis": "unknown", "ollama": "unknown"}
+    status = {
+        "status": "ok",
+        "neo4j": "unknown",
+        "qdrant": "unknown",
+        "redis": "unknown",
+        "ollama": "unknown",
+    }
 
     # Check Neo4j
     try:

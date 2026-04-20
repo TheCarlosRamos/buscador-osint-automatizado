@@ -51,9 +51,40 @@ Este é o módulo RAG (Retrieval-Augmented Generation) do Buscador OSINT Automat
     O endpoint de health check pode ser acessado em `http://localhost:8000/api/v1/health`.
 
     neo4j disponível em http://localhost:7474
-    qdrant disponível em http://localhost:6333
+    qdrant disponível em http://localhost:6333/dashboard
     redis disponível em http://localhost:6379
     ollama disponível em http://localhost:11434
+
+## Testes
+
+1.  **Executar todos os testes (Unitários e Integração):**
+    ```bash
+    poetry run pytest tests/ -v
+    ```
+
+2.  **Executar apenas testes de integração:**
+    ```bash
+    poetry run pytest tests/integration/ -v
+    ```
+
+3.  **Verificar qualidade e segurança (Lint/Security):**
+    ```bash
+    # Lint e Formatação (Ruff)
+    poetry run ruff check .
+    poetry run ruff format --check .
+
+    # Segurança (Bandit)
+    poetry run bandit -r src/ -ll
+    ```
+
+## Vantagens desta Abordagem de Testes
+
+| Aspecto | Benefício |
+|---------|-----------|
+| **Isolamento** | Não depende de MinIO real, Neo4j, ou Redis para testes de pipeline. |
+| **Velocidade** | Qdrant em memória (`:memory:`), mocks síncronos. |
+| **Resiliência (RNF05)** | Testes validam comportamento com scraps parciais ou inválidos. |
+| **CI/CD friendly** | Roda em container sem infraestrutura externa complexa. |
 
 ## Stack
 
@@ -76,7 +107,7 @@ flowchart LR
     subgraph DS["DATA STORAGE"]
         direction TB
         JSON["JSON Scrapes<br/>(metadados)"]
-        S3["MinIO/S3<br/>(prints, PDFs)"]
+        MINIO["MinIO<br/>(prints, PDFs)"]
     end
 
     subgraph RAG["MÓDULO RAG (Slim)"]
@@ -117,7 +148,7 @@ flowchart LR
 
     %% Conexões externas
     JSON -- "carrega" --> ING
-    S3 -- "referencia" --> ING
+    MINIO -- "referencia" --> ING
     API -- "DossieData JSON" --> PDF
     API -- "GraphData JSON" --> DASH
     API -- "consulta" --> EXT
@@ -127,7 +158,7 @@ flowchart LR
     classDef rag fill:#0f3460,stroke:#e94560,color:#eee
     classDef external fill:#2d2d44,stroke:#6c63ff,color:#eee
     
-    class JSON,S3 storage
+    class JSON,MINIO storage
     class ING,QDR,NEO,INF,LLM,API rag
     class PDF,DASH,ALERT external
 ```
@@ -429,7 +460,7 @@ rag_module/
 |--------|-----------|--------------|
 | **S1** | Setup + Ingestão JSON → Neo4j | Baixa |
 | **S2** | spaCy NER + Qdrant básico | Média |
-| **S3** | **Regras de inferência** (co-ocorrência, caminho curto) | Média |
+| **S3 (Inferência)** | **Regras de inferência** (co-ocorrência, caminho curto) | Média |
 | **S4** | API `/vinculos` + `/dossie` | Baixa |
 | **S5** | LLM explicação (Ollama) + timeline | Baixa |
 | **S6** | Integração + testes | Baixa |
