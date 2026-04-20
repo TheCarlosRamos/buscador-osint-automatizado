@@ -2276,10 +2276,9 @@ oldlibyaml = ["ruamel.yaml.clib ; platform_python_implementation == \"CPython\""
 name = "ruff"
 version = "0.15.11"
 description = "An extremely fast Python linter and code formatter, written in Rust."
-optional = true
+optional = false
 python-versions = ">=3.7"
-groups = ["main"]
-markers = "extra == \"dev\""
+groups = ["main", "dev"]
 files = [
     {file = "ruff-0.15.11-py3-none-linux_armv6l.whl", hash = "sha256:e927cfff503135c558eb581a0c9792264aae9507904eb27809cdcff2f2c847b7"},
     {file = "ruff-0.15.11-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:7a1b5b2938d8f890b76084d4fa843604d787a912541eae85fd7e233398bbb73e"},
@@ -2300,6 +2299,7 @@ files = [
     {file = "ruff-0.15.11-py3-none-win_arm64.whl", hash = "sha256:063fed18cc1bbe0ee7393957284a6fe8b588c6a406a285af3ee3f46da2391ee4"},
     {file = "ruff-0.15.11.tar.gz", hash = "sha256:f092b21708bf0e7437ce9ada249dfe688ff9a0954fc94abab05dcea7dcd29c33"},
 ]
+markers = {main = "extra == \"dev\""}
 
 [[package]]
 name = "safety"
@@ -2617,4 +2617,4 @@ dev = ["bandit", "fakeredis", "httpx", "pytest", "pytest-cov", "ruff", "safety"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "f4de2f90865e34d1c9df087d9ba21136ec4cbddfbd9d5b40e16a399c8b404287"
+content-hash = "7c3b453ef0fd498511bbe5c7a3a288d2c050ef195a06b54ec973d8b07c5f999e"
