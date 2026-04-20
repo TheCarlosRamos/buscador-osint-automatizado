@@ -119,6 +119,27 @@ jobs:
           --cap-add=IPC_LOCK
         ports:
           - 8200:8200
+      minio:
+        image: minio/minio:latest
+        env:
+          MINIO_ROOT_USER: minioadmin
+          MINIO_ROOT_PASSWORD: minioadmin
+        options: >-
+          --health-cmd "curl -f http://localhost:9000/minio/health/live"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 9000:9000
+      qdrant:
+        image: qdrant/qdrant:latest
+        options: >-
+          --health-cmd "curl -f http://localhost:6333/healthz"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6333:6333
     steps:
       - uses: actions/checkout@v4
 
@@ -129,6 +150,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Install Poetry
+        run: pipx install poetry
 
       - name: Install dependencies
         run: |
@@ -148,11 +172,14 @@ jobs:
       - name: Run RAG Module tests
         env:
           REDIS_URL: redis://localhost:6379/0
-          # Adicione outras variáveis de ambiente se o RAG precisar (ex: QDRANT_URL, NEO4J_URL)
+          MINIO_ENDPOINT_URL: http://localhost:9000
+          QDRANT_HOST: localhost
+          QDRANT_PORT: 6333
+          CI: "false" # Use real services
         run: |
           cd rag_module
-          uv pip install --system .
-          python -m pytest tests/ -v
+          poetry install
+          poetry run pytest tests/ -v
 
       - name: Upload coverage report
         if: always()
