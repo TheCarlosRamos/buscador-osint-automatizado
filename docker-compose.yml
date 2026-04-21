@@ -29,6 +29,17 @@ services:
       timeout: 5s
       retries: 5
 
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    container_name: osint_storage
+    restart: always
+    command: server -dir=/data -s3
+    ports:
+      - "9333:9333" # Porta da interface web
+      - "8333:8333" # Porta da API S3
+    volumes:
+      - seaweed-data:/data
+
   vault:
     image: hashicorp/vault:1.17
     cap_add:
@@ -47,3 +58,4 @@ services:
 volumes:
   redis-data:
   postgres-data:
+  seaweed-data:
