@@ -1,5 +1,6 @@
 import hashlib
 import uuid
+from datetime import datetime, timedelta
 
 from storage.client import get_s3_client
 
@@ -48,8 +49,18 @@ def fazer_upload_dossier(
     # 3. Taxonomia exclusiva: separa o dossiê das evidências comuns
     caminho_storage = f"buscas/{id_busca}/dossier/{nome_seguro}"
 
+    # Define o tempo de bloqueio (ex: 5 anos a partir de hoje)
+    anos_retencao = 5
+    data_expiracao = datetime.now() + timedelta(days=365 * anos_retencao)
+
     # 4. Envia para o SeaweedFS
-    s3.put_object(Bucket=NOME_DO_BUCKET, Key=caminho_storage, Body=arquivo_bytes)
+    s3.put_object(
+        Bucket=NOME_DO_BUCKET,
+        Key=caminho_storage,
+        Body=arquivo_bytes,
+        ObjectLockMode="COMPLIANCE",  # Modo pericial
+        ObjectLockRetainUntilDate=data_expiracao,  # Data de expiração
+    )
 
     # 5. Retorna as duas informações essenciais que precisará salvar na tabela DOSSIER
     return {"caminho_storage": caminho_storage, "hash": hash_sha256}
