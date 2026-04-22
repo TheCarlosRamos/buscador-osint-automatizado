@@ -96,7 +96,9 @@ services:
       - wazuh_active_response:/var/ossec/active-response/bin
       - wazuh_agentless:/var/ossec/agentless
       - wazuh_wodles:/var/ossec/wodles
-      - ./infra/wazuh/rules/osint_rules.xml:/var/ossec/etc/rules/osint_rules.xml:ro
+      # Planned for issue #30, once the repository adds:
+      #   infra/wazuh/rules/osint_rules.xml
+      # - ./infra/wazuh/rules/osint_rules.xml:/var/ossec/etc/rules/osint_rules.xml:ro
     networks:
       - osint-net
 
