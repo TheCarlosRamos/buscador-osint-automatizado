@@ -119,7 +119,7 @@ Wazuh Alert fires
    # Add to nginx.conf deny list — requires container restart or reload
    deny 192.168.1.42;
    ```
-   Or via Docker network firewall rule:
+   Then reload Nginx to apply the updated configuration:
    ```bash
    docker exec nginx nginx -s reload
    ```
