@@ -215,7 +215,7 @@ The rule matches on:
 | `data.object_key` | `case-2026-001/photo_hash_abc123.sha256` |
 | `data.source_ip` | `172.20.0.15` |
 
-**Active response:** A quarantine script (`infra/wazuh/active-response/bin/quarantine_evidence.sh`) is triggered automatically. It applies MinIO Object Lock (WORM — Write Once Read Many) to the affected object and tags it for forensic review. The script is idempotent: running it twice on the same object will not corrupt evidence or the audit trail.
+**Active response:** A quarantine script is intended to be triggered automatically for this rule. It applies MinIO Object Lock (WORM — Write Once Read Many) to the affected object and tags it for forensic review. The implementation should be added alongside the Wazuh active-response deployment assets; the final repository path is not yet defined in this PR. The script must be idempotent so that running it twice on the same object will not corrupt evidence or the audit trail.
 
 **Response procedure:** See [`incident-response.md`](./incident-response.md#evidence-tampering-rule-100004).
 
