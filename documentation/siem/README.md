@@ -319,6 +319,6 @@ Wazuh uses the following ports — verify no conflicts with existing services:
 | MinIO Audit Logging | https://min.io/docs/minio/linux/operations/monitoring/minio-logging.html |
 | LGPD Art. 48 — Incidentes de Segurança | https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm |
 | CPP Art. 158-B — Cadeia de Custódia | https://www.planalto.gov.br/ccivil_03/decreto-lei/del3689.htm |
-| Internal research report | `documentation/secops/wazuh/WAZUH_SIEM_RESEARCH.md` |
+| Internal research report | `documentation/siem/research/WAZUH_SIEM_RESEARCH.md` |
 | Project architecture diagrams | `documentation/diagrams/Diagramas_Buscador_OSINT.md` |
 | Security requirements analysis | `documentation/analysis/Projeto_02_Buscador_OSINT_Analise.md` §6.2.6 |
