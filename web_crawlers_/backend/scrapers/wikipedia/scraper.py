@@ -16,9 +16,7 @@ class WikipediaScraper(BaseScraper):
 
     def __init__(self):
         self.session = requests.Session()
-        self.session.headers.update(
-            {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        )
+        self.session.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
 
     def search(self, intent):
         """Busca na Wikipedia usando API MediaWiki"""
@@ -110,9 +108,7 @@ class WikipediaScraper(BaseScraper):
                     results.append(
                         {
                             "title": title,
-                            "url": f"https://pt.wikipedia.org{href}"
-                            if href.startswith("/")
-                            else href,
+                            "url": f"https://pt.wikipedia.org{href}" if href.startswith("/") else href,
                             "snippet": snippet,
                             "source": "wikipedia",
                             "tipo": "enciclopedia",

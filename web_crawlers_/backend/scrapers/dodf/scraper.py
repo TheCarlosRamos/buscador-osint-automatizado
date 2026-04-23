@@ -12,9 +12,7 @@ class DODFScraper:
 
     def __init__(self):
         self.session = requests.Session()
-        self.session.headers.update(
-            {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        )
+        self.session.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
 
     def search(self, intent):
         q = intent["value"]
@@ -44,15 +42,8 @@ class DODFScraper:
                 title = link.get_text(strip=True)
                 href = link.get("href", "")
 
-                if (
-                    title
-                    and len(title) > 5
-                    and href
-                    and ("dodf" in href.lower() or "materia" in href.lower())
-                ):
-                    full_url = (
-                        href if href.startswith("http") else f"https://www.dodf.df.gov.br{href}"
-                    )
+                if title and len(title) > 5 and href and ("dodf" in href.lower() or "materia" in href.lower()):
+                    full_url = href if href.startswith("http") else f"https://www.dodf.df.gov.br{href}"
                     if not any(r["url"] == full_url for r in res):
                         res.append(
                             {

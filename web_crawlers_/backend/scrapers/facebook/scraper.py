@@ -41,8 +41,7 @@ class FacebookScraper(BaseScraper):
         "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     ]
 
     def _headers(self):
@@ -132,11 +131,7 @@ class FacebookScraper(BaseScraper):
                     continue
 
                 href = self._clean_ddg_url(title_tag.get("href", ""))
-                display = (
-                    title_tag.get_text(strip=True)
-                    .replace(" | Facebook", "")
-                    .replace(" - Facebook", "")
-                )
+                display = title_tag.get_text(strip=True).replace(" | Facebook", "").replace(" - Facebook", "")
                 snippet_txt = snippet_tag.get_text(strip=True) if snippet_tag else ""
 
                 if "facebook.com" not in href:
@@ -213,9 +208,7 @@ class FacebookScraper(BaseScraper):
                 viewport={"width": 1280, "height": 800},
                 locale="pt-BR",
             )
-            await ctx.add_init_script(
-                "Object.defineProperty(navigator,'webdriver',{get:()=>false})"
-            )
+            await ctx.add_init_script("Object.defineProperty(navigator,'webdriver',{get:()=>false})")
             for profile in profiles[:2]:  # Limita para nao demorar
                 try:
                     page = await ctx.new_page()

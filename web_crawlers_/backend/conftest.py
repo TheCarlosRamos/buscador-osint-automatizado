@@ -110,9 +110,7 @@ def pytest_collection_modifyitems(config, items):
     """Adiciona marks automaticamente"""
     for item in items:
         # Testes unitários por padrão
-        if "test_" in item.name and not any(
-            mark in item.keywords for mark in ["integration", "slow", "external"]
-        ):
+        if "test_" in item.name and not any(mark in item.keywords for mark in ["integration", "slow", "external"]):
             item.add_marker(pytest_marks["unit"])
 
         # Testes de integração

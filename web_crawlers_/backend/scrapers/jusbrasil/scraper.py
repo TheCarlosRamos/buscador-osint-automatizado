@@ -59,11 +59,7 @@ class JusbrasilScraper(BaseScraper):
                         "/jurisprudencia/",
                     ]
                     if text and len(text) > 5 and href and any(x in href for x in relevant_domains):
-                        url_full = (
-                            href
-                            if href.startswith("http")
-                            else f"https://www.jusbrasil.com.br{href}"
-                        )
+                        url_full = href if href.startswith("http") else f"https://www.jusbrasil.com.br{href}"
 
                         result = {
                             "title": text[:100],

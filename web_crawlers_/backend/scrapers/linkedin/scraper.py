@@ -65,8 +65,7 @@ class LinkedInScraper(BaseScraper):
         "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     ]
 
     def _headers(self):
@@ -222,9 +221,7 @@ class LinkedInScraper(BaseScraper):
             f"?keywords={query.replace(' ', '%20')}&origin=GLOBAL_SEARCH_HEADER"
         )
         try:
-            r = requests.get(
-                search_url, headers=self._headers(), proxies=self._proxies(), timeout=6
-            )
+            r = requests.get(search_url, headers=self._headers(), proxies=self._proxies(), timeout=6)
             if r.status_code != 200:
                 return [search_url]
 
@@ -277,9 +274,7 @@ class LinkedInScraper(BaseScraper):
                 viewport={"width": 1280, "height": 800},
                 locale="pt-BR",
             )
-            await ctx.add_init_script(
-                "Object.defineProperty(navigator,'webdriver',{get:()=>false})"
-            )
+            await ctx.add_init_script("Object.defineProperty(navigator,'webdriver',{get:()=>false})")
             page = await ctx.new_page()
             try:
                 await page.goto(url, wait_until="domcontentloaded", timeout=20000)
@@ -331,10 +326,7 @@ class LinkedInScraper(BaseScraper):
 
         # 2. Se nao encontrou nada via slug, retorna link de busca
         if not found:
-            search_url = (
-                f"https://www.linkedin.com/search/results/people/"
-                f"?keywords={query.replace(' ', '%20')}"
-            )
+            search_url = f"https://www.linkedin.com/search/results/people/?keywords={query.replace(' ', '%20')}"
             found.append(
                 {
                     "source": "linkedin",

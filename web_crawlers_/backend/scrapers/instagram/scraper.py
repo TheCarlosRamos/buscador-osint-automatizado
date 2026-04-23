@@ -16,8 +16,7 @@ class InstagramScraper(BaseScraper):
         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1",
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     ]
 
     def search(self, intent):
@@ -45,9 +44,7 @@ class InstagramScraper(BaseScraper):
                 "User-Agent": random.choice(self.USER_AGENTS),
                 "Accept-Language": "pt-BR,pt;q=0.9",
             }
-            r = requests.get(
-                url, headers=headers, timeout=10, proxies=proxies, allow_redirects=False
-            )
+            r = requests.get(url, headers=headers, timeout=10, proxies=proxies, allow_redirects=False)
 
             if r.status_code in [200, 302]:
                 return [

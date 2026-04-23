@@ -112,11 +112,7 @@ class TikTokScraper(BaseScraper):
             if script_tag:
                 try:
                     data = json.loads(script_tag.string or "{}")
-                    user_info = (
-                        data.get("__DEFAULT_SCOPE__", {})
-                        .get("webapp.user-detail", {})
-                        .get("userInfo", {})
-                    )
+                    user_info = data.get("__DEFAULT_SCOPE__", {}).get("webapp.user-detail", {}).get("userInfo", {})
                     if user_info:
                         return self._parse_user_info(user_info, url)
                 except (json.JSONDecodeError, AttributeError):
@@ -203,9 +199,7 @@ class TikTokScraper(BaseScraper):
                 user_agent=self.USER_AGENTS[0],
                 viewport={"width": 1280, "height": 800},
             )
-            await ctx.add_init_script(
-                "Object.defineProperty(navigator,'webdriver',{get:()=>false})"
-            )
+            await ctx.add_init_script("Object.defineProperty(navigator,'webdriver',{get:()=>false})")
             page = await ctx.new_page()
             try:
                 await page.goto(url, wait_until="networkidle", timeout=20000)
@@ -215,11 +209,7 @@ class TikTokScraper(BaseScraper):
                 script_tag = soup.find("script", {"id": "__UNIVERSAL_DATA_FOR_REHYDRATION__"})
                 if script_tag:
                     data = json.loads(script_tag.string or "{}")
-                    user_info = (
-                        data.get("__DEFAULT_SCOPE__", {})
-                        .get("webapp.user-detail", {})
-                        .get("userInfo", {})
-                    )
+                    user_info = data.get("__DEFAULT_SCOPE__", {}).get("webapp.user-detail", {}).get("userInfo", {})
                     if user_info:
                         return self._parse_user_info(user_info, url)
 

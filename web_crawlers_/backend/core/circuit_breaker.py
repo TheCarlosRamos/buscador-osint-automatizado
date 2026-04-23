@@ -99,9 +99,7 @@ class CircuitBreaker:
 
     def _record_state(self, event: str):
         """Registra mudança de estado"""
-        self.state_history.append(
-            {"timestamp": time.time(), "state": self.state.value, "event": event}
-        )
+        self.state_history.append({"timestamp": time.time(), "state": self.state.value, "event": event})
 
         # Mantém apenas histórico recente
         if len(self.state_history) > 100:

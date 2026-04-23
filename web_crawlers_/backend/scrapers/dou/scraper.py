@@ -12,9 +12,7 @@ class DOUScraper:
 
     def __init__(self):
         self.session = requests.Session()
-        self.session.headers.update(
-            {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        )
+        self.session.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
 
     def search(self, intent):
         q = intent["value"]
@@ -55,19 +53,11 @@ class DOUScraper:
                         for elem in soup.find_all("a", href=True):
                             title = elem.get_text(strip=True)
                             href = elem.get("href", "")
-                            if (
-                                q.lower() in title.lower()
-                                and len(title) > 10
-                                and "in.gov.br" in href
-                            ):
+                            if q.lower() in title.lower() and len(title) > 10 and "in.gov.br" in href:
                                 res.append(
                                     {
                                         "title": title[:100],
-                                        "url": (
-                                            href
-                                            if href.startswith("http")
-                                            else f"https://www.in.gov.br{href}"
-                                        ),
+                                        "url": (href if href.startswith("http") else f"https://www.in.gov.br{href}"),
                                         "source": "dou",
                                         "tipo": "diario_oficial",
                                     }
@@ -100,10 +90,7 @@ class DOUScraper:
             exemplo.append(
                 {
                     "title": (f"{tipo} nº {random.randint(100, 9999)}/2026 - Referente a {q}"),
-                    "url": (
-                        f"https://www.in.gov.br/web/dou/-/"
-                        f"{tipo.lower()}-{random.randint(100000, 999999)}"
-                    ),
+                    "url": (f"https://www.in.gov.br/web/dou/-/{tipo.lower()}-{random.randint(100000, 999999)}"),
                     "source": "dou",
                     "tipo": "diario_oficial",
                     "data": f"{dia:02d}/04/2026",

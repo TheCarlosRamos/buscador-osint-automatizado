@@ -148,9 +148,7 @@ class KwaiScraper(BaseScraper):
                     if match:
                         try:
                             data = json.loads(match.group(1))
-                            user = data.get("userProfile", {}) or data.get("profile", {}).get(
-                                "user", {}
-                            )
+                            user = data.get("userProfile", {}) or data.get("profile", {}).get("user", {})
                             if user:
                                 return self._parse_api_user(user, username)
                         except json.JSONDecodeError:
@@ -214,9 +212,7 @@ class KwaiScraper(BaseScraper):
                 user_agent=self.USER_AGENTS[0],
                 viewport={"width": 390, "height": 844},  # mobile viewport
             )
-            await ctx.add_init_script(
-                "Object.defineProperty(navigator,'webdriver',{get:()=>false})"
-            )
+            await ctx.add_init_script("Object.defineProperty(navigator,'webdriver',{get:()=>false})")
             page = await ctx.new_page()
             try:
                 await page.goto(url, wait_until="networkidle", timeout=20000)
@@ -229,9 +225,7 @@ class KwaiScraper(BaseScraper):
                     if match:
                         try:
                             data = json.loads(match.group(1))
-                            user = data.get("userProfile", {}) or data.get("profile", {}).get(
-                                "user", {}
-                            )
+                            user = data.get("userProfile", {}) or data.get("profile", {}).get("user", {})
                             if user:
                                 return self._parse_api_user(user, username)
                         except json.JSONDecodeError:
