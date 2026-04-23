@@ -1,11 +1,10 @@
-import requests
+import asyncio
 import random
 import time
-import os
-import asyncio
+
+import requests
 from bs4 import BeautifulSoup
 from scrapers.base import BaseScraper
-from datetime import datetime
 
 # Tentar importar Playwright
 try:
@@ -19,22 +18,27 @@ class GoogleScraper(BaseScraper):
     supported_types = ["NAME", "CPF", "EMAIL", "PHONE"]
     
     USER_AGENTS = [
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) "
+        "AppleWebKit/605.1.15"
     ]
 
     def _get_demo_results(self, q):
         """Demo results for testing - usando endpoints corretos"""
-        q_lower = q.lower()
-        results = []
         
         # Gerar resultados demo realistas com endpoints CORRETOS
         demo_entries = [
             {
                 "title": f"Informações sobre {q}",
-                "url": f"https://pt.wikipedia.org/w/api.php?action=query&list=search&srsearch={q.replace(' ', '+')}&format=json",
+                "url": (
+                    f"https://pt.wikipedia.org/w/api.php?action=query"
+                    f"&list=search&srsearch={q.replace(' ', '+')}&format=json"
+                ),
                 "source": "wikipedia",
                 "note": "API endpoint - use /wiki/ para artigos diretos"
             },
@@ -94,7 +98,11 @@ class GoogleScraper(BaseScraper):
                 )
                 
                 context = await browser.new_context(
-                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    user_agent=(
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/120.0.0.0 Safari/537.36"
+                    ),
                     viewport={"width": 1920, "height": 1080}
                 )
                 
@@ -116,10 +124,21 @@ class GoogleScraper(BaseScraper):
                     
                     # Aceitar cookies/consentimento se houver botão
                     try:
-                        await page.click("button:has-text('I agree'), button:has-text('Agree'), button:has-text('Aceitar')", timeout=1000)
+                        button_selectors = [
+                            "button:has-text('I agree')",
+                            "button:has-text('Agree')", 
+                            "button:has-text('Aceitar')"
+                        ]
+                        for selector in button_selectors:
+                            try:
+                                await page.click(selector, timeout=1000)
+                                break
+                            except Exception:
+                                continue
                         await page.wait_for_timeout(500)
-                    except:
-                        pass
+                    except Exception as e:
+                        import logging
+                        logging.debug(f"Cookie consent button not found or failed to click: {e}")
                     
                     # Extrair HTML
                     html = await page.content()
@@ -128,7 +147,10 @@ class GoogleScraper(BaseScraper):
                     
                     # Se HTML muito pequeno, Google bloqueou
                     if html_size < 10000:
-                        print("[GoogleScraper-Playwright] ⚠️ Google retornou página minimizada (bloqueado)")
+                        print(
+                            "[GoogleScraper-Playwright] ⚠️ "
+                            "Google retornou página minimizada (bloqueado)"
+                        )
                         return []
                     
                     soup = BeautifulSoup(html, 'html.parser')
@@ -144,7 +166,11 @@ class GoogleScraper(BaseScraper):
                             continue
                         
                         # Pular links do Google
-                        if any(x in href.lower() for x in ['google.com', 'accounts.google', 'policies.google', 'mail.google', 'support.google', 'youtube.com']):
+                        google_domains = [
+                            'google.com', 'accounts.google', 'policies.google',
+                            'mail.google', 'support.google', 'youtube.com'
+                        ]
+                        if any(x in href.lower() for x in google_domains):
                             continue
                         
                         # URL processing
@@ -178,6 +204,8 @@ class GoogleScraper(BaseScraper):
                                 if len(results) >= 5:
                                     break
                         except Exception as e:
+                            import logging
+                            logging.warning(f"Skipping Google result due to error: {e}")
                             continue
                     
                     print(f"[GoogleScraper-Playwright] Total encontrado: {len(results)} resultados")

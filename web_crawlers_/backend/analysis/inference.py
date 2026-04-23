@@ -1,6 +1,7 @@
 # Engine de inferência de vínculos
 from itertools import combinations
 
+
 def infer(results):
     nodes=set()
     edges=[]

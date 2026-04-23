@@ -1,8 +1,10 @@
-import requests
-import random
 import os
+import random
+
+import requests
 from bs4 import BeautifulSoup
 from scrapers.base import BaseScraper
+
 
 class JusbrasilScraper(BaseScraper):
     name = 'jusbrasil'
@@ -50,7 +52,12 @@ class JusbrasilScraper(BaseScraper):
                     href = a.get('href', '')
                     
                     # Filtrar apenas links relevantes
-                    if text and len(text) > 5 and href and any(x in href for x in ['jusbrasil.com.br', '/busca/', '/processos/', '/jurisprudencia/']):
+                    relevant_domains = [
+                        'jusbrasil.com.br', '/busca/', 
+                        '/processos/', '/jurisprudencia/'
+                    ]
+                    if (text and len(text) > 5 and href and 
+                        any(x in href for x in relevant_domains)):
                         url_full = href if href.startswith('http') else f'https://www.jusbrasil.com.br{href}'
                         
                         result = {
@@ -71,7 +78,7 @@ class JusbrasilScraper(BaseScraper):
             if res:
                 print(f"[JusbrasilScraper] Found {len(res)} results")
             else:
-                print(f"[JusbrasilScraper] No results found")
+                print("[JusbrasilScraper] No results found")
             
             return res[:20]  # Limitar a 20 resultados
             

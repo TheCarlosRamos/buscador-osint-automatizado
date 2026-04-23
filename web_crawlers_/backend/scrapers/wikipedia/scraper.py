@@ -1,7 +1,9 @@
+import re
+
 import requests
 from bs4 import BeautifulSoup
 from scrapers.base import BaseScraper
-import re
+
 
 class WikipediaScraper(BaseScraper):
     """Scraper para Wikipedia usando API MediaWiki"""

@@ -9,4 +9,8 @@ def export(graph):
         for n in graph['nodes']:
             s.run('MERGE (n:Entidade {id:$id})',id=n['id'])
         for e in graph['edges']:
-            s.run('MATCH (a:Entidade {id:$s}),(b:Entidade {id:$t}) MERGE (a)-[:RELACIONADO]->(b)',s=e['source'],t=e['target'])
+            s.run(
+                'MATCH (a:Entidade {id:$s}),(b:Entidade {id:$t}) '
+                'MERGE (a)-[:RELACIONADO]->(b)',
+                s=e['source'], t=e['target']
+            )

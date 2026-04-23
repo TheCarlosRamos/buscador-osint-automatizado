@@ -1,5 +1,6 @@
 import re
 
+
 def parse_intent(query: str, search_type: str = None) -> dict:
     q = query.strip()
 

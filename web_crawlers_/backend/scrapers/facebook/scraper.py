@@ -1,15 +1,17 @@
-import requests
+import os
 import random
 import re
-import os
-import unicodedata
 import time
+import unicodedata
 from urllib.parse import unquote
+
+import requests
 from bs4 import BeautifulSoup
 from scrapers.base import BaseScraper
 
 try:
     import asyncio
+
     from playwright.async_api import async_playwright
     PLAYWRIGHT_AVAILABLE = True
 except ImportError:
@@ -129,7 +131,9 @@ class FacebookScraper(BaseScraper):
                     continue
 
                 href        = self._clean_ddg_url(title_tag.get("href", ""))
-                display     = title_tag.get_text(strip=True).replace(" | Facebook", "").replace(" - Facebook", "")
+                display = (title_tag.get_text(strip=True)
+                        .replace(" | Facebook", "")
+                        .replace(" - Facebook", ""))
                 snippet_txt = snippet_tag.get_text(strip=True) if snippet_tag else ""
 
                 if "facebook.com" not in href:
@@ -214,8 +218,9 @@ class FacebookScraper(BaseScraper):
                     if img and img.get("content"):
                         profile["photo_url"] = img["content"]
                     await page.close()
-                except Exception:
-                    pass
+                except Exception as e:
+                    import logging
+                    logging.warning(f"Failed to extract Facebook profile photo: {e}")
 
             await ctx.close()
             await browser.close()
@@ -241,7 +246,7 @@ class FacebookScraper(BaseScraper):
 
         # Fallback: link de busca direta no Facebook
         if not found:
-            print(f"[FacebookScraper] Sem resultados indexados, retornando link de busca")
+            print("[FacebookScraper] Sem resultados indexados, retornando link de busca")
             search_url = f"https://www.facebook.com/search/people/?q={query.replace(' ', '%20')}"
             found.append({
                 "source": "facebook",

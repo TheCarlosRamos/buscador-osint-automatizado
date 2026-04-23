@@ -1,5 +1,8 @@
+import hashlib
+import os
+import time
+
 from playwright.sync_api import sync_playwright
-import hashlib, time, os
 
 EVIDENCE_DIR = os.getenv('EVIDENCE_DIR', '/app/evidence_files')
 

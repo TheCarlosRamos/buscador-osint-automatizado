@@ -3,18 +3,19 @@ Base para scrapers idempotentes e determinísticos
 Separa: extração → normalização → deduplicação
 """
 
-from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Optional
-from datetime import datetime
 import hashlib
 import re
+from abc import ABC, abstractmethod
+from datetime import datetime
+from typing import Any
+
 
 class ScraperResult:
     """Resultado padronizado de scraper"""
     
     REQUIRED_FIELDS = ['source', 'type', 'value', 'url']
     
-    def __init__(self, source: str, data: Dict[str, Any]):
+    def __init__(self, source: str, data: dict[str, Any]):
         self.source = source
         self.data = data
         self.timestamp = datetime.now().isoformat()
@@ -25,7 +26,7 @@ class ScraperResult:
         content = f"{self.source}{str(self.data)}{self.timestamp}"
         return hashlib.sha256(content.encode()).hexdigest()[:16]
     
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Converte para dicionário padronizado"""
         result = {
             'source': self.source,
@@ -57,11 +58,11 @@ class BaseScraper(ABC):
         self.session = None  # Sessão HTTP reutilizável
     
     @abstractmethod
-    def _extract_raw(self, intent: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def _extract_raw(self, intent: dict[str, Any]) -> list[dict[str, Any]]:
         """Extrai dados brutos da fonte (idempotente)"""
         pass
     
-    def _normalize(self, raw_results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _normalize(self, raw_results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Normaliza resultados para formato padrão"""
         normalized = []
         for item in raw_results:
@@ -84,7 +85,7 @@ class BaseScraper(ABC):
         
         return normalized
     
-    def _deduplicate(self, results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _deduplicate(self, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Remove duplicatas baseado em hash"""
         seen_hashes = set()
         deduplicated = []
@@ -113,7 +114,7 @@ class BaseScraper(ABC):
         
         return text
     
-    def search(self, intent: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def search(self, intent: dict[str, Any]) -> list[dict[str, Any]]:
         """Método principal de busca (determinístico)"""
         try:
             print(f"[{self.name}] Starting search for: {intent}")
@@ -147,7 +148,7 @@ class BaseScraper(ABC):
             print(f"[{self.name}] Search error: {e}")
             return []
     
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self) -> dict[str, Any]:
         """Status do scraper"""
         return {
             'name': self.name,

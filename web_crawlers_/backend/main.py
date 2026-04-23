@@ -1,15 +1,16 @@
 
-from fastapi import FastAPI, Depends, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+import json
+import os
+import time
+
+import jwt
 from api.schemas import SearchRequest
 from auth import get_current_user
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from models import Investigacao
 from pdf_service import gerar_pdf
-import jwt
-import time
-import os
-import json
 
 app = FastAPI(title="OSINT Automatizado – PCDF")
 
@@ -86,8 +87,9 @@ def get_task_status(task_id: str):
                 import redis as redis_lib
                 r = redis_lib.Redis(host=redis_host, port=6379, db=0, socket_connect_timeout=2)
                 r.setex(f"task:{task_id}", 3600, json.dumps(result_data))
-            except Exception:
-                pass
+            except Exception as e:
+                import logging
+                logging.warning(f"Failed to cache result in Redis: {e}")
             return {"task_id": task_id, "status": "SUCCESS", "result": result_data}
 
         if res.state == "FAILURE":
@@ -104,7 +106,6 @@ def get_task_status(task_id: str):
 @app.get("/tasks")
 def list_tasks():
     """Listar todas as tasks para debug"""
-    from celery.result import AsyncResult
     # Esta é uma função de debug - em produção remover
     return {"message": "Endpoint para debug de tasks"}
 

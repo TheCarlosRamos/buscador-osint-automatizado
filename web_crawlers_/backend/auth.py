@@ -1,6 +1,8 @@
 
+
+import jwt
 from fastapi import Header, HTTPException
-import jwt, time
+
 SECRET='pcdf-secret'
 def get_current_user(authorization: str = Header(...)):
     try:

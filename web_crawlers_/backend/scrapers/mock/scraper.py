@@ -3,8 +3,8 @@ Scraper de Fallback para Testes
 Quando Google e Jusbrasil não conseguem dados reais, retorna dados simulados
 para fins de demonstração
 """
-import random
 from scrapers.base import BaseScraper
+
 
 class MockScraper(BaseScraper):
     name = "mock"
@@ -12,16 +12,28 @@ class MockScraper(BaseScraper):
     
     MOCK_DATA = {
         "nome": [
-            {"title": "[Teste] Processo Judicial - Pessoa", "url": "https://www.jusbrasil.com.br/processos/teste1", "source": "mock"},
-            {"title": "[Teste] Jurisprudência relacionada", "url": "https://www.jusbrasil.com.br/jurisprudencia/teste1", "source": "mock"},
-            {"title": "[Teste] Perfil em site de busca", "url": "https://www.exemplo.com.br/pessoas/teste1", "source": "mock"},
+            {"title": "[Teste] Processo Judicial - Pessoa", 
+             "url": "https://www.jusbrasil.com.br/processos/teste1", 
+             "source": "mock"},
+            {"title": "[Teste] Jurisprudência relacionada", 
+             "url": "https://www.jusbrasil.com.br/jurisprudencia/teste1", 
+             "source": "mock"},
+            {"title": "[Teste] Perfil em site de busca", 
+             "url": "https://www.exemplo.com.br/pessoas/teste1", 
+             "source": "mock"},
         ],
         "cpf": [
-            {"title": "[Teste] Resultado de processo CPF", "url": "https://www.jusbrasil.com.br/busca?q=cpf123", "source": "mock"},
-            {"title": "[Teste] Informação financeira", "url": "https://www.serasa.com.br/teste", "source": "mock"},
+            {"title": "[Teste] Resultado de processo CPF", 
+             "url": "https://www.jusbrasil.com.br/busca?q=cpf123", 
+             "source": "mock"},
+            {"title": "[Teste] Informação financeira", 
+             "url": "https://www.serasa.com.br/teste", 
+             "source": "mock"},
         ],
         "email": [
-            {"title": "[Teste] Resultado de busca por e-mail", "url": "https://www.google.com/search?q=email", "source": "mock"},
+            {"title": "[Teste] Resultado de busca por e-mail", 
+             "url": "https://www.google.com/search?q=email", 
+             "source": "mock"},
         ]
     }
     

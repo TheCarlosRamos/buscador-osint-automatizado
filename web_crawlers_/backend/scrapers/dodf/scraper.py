@@ -1,9 +1,8 @@
+import random
+
 import requests
 from bs4 import BeautifulSoup
-from urllib.parse import quote
-import re
-from datetime import datetime, timedelta
-import random
+
 
 class DODFScraper:
     """Scraper para Diário Oficial do Distrito Federal (DODF)"""
@@ -60,7 +59,9 @@ class DODFScraper:
                         })
             
             return res
-        except:
+        except Exception as e:
+            import logging
+            logging.warning(f"DODF scraper error: {e}")
             return []
     
     def _get_demo_results(self, q):

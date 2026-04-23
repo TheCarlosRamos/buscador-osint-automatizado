@@ -1,4 +1,8 @@
-import json, hashlib, time, os
+import hashlib
+import json
+import os
+import time
+
 LOG='audit.log'
 
 def log(event):

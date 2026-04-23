@@ -1,14 +1,16 @@
-import requests
-import random
 import json
 import os
+import random
 import re
 import unicodedata
+
+import requests
 from bs4 import BeautifulSoup
 from scrapers.base import BaseScraper
 
 try:
     import asyncio
+
     from playwright.async_api import async_playwright
     PLAYWRIGHT_AVAILABLE = True
 except ImportError:
@@ -97,8 +99,9 @@ class KwaiScraper(BaseScraper):
                 user = data.get("user") or data.get("userProfile") or {}
                 if user:
                     return self._parse_api_user(user, username)
-        except Exception:
-            pass
+        except Exception as e:
+            import logging
+            logging.warning(f"Failed to fetch Kwai user data: {e}")
         return None
 
     def _parse_api_user(self, user: dict, username: str) -> dict:
@@ -222,7 +225,8 @@ class KwaiScraper(BaseScraper):
                     if match:
                         try:
                             data = json.loads(match.group(1))
-                            user = data.get("userProfile", {}) or data.get("profile", {}).get("user", {})
+                            user = (data.get("userProfile", {}) or 
+                       data.get("profile", {}).get("user", {}))
                             if user:
                                 return self._parse_api_user(user, username)
                         except json.JSONDecodeError:

@@ -1,29 +1,34 @@
+import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+
+from analysis.inference import infer
+from analysis.timeline import build
+from audit.logger import log
 from celery import Celery
-from core.intent import parse_intent
 from core.aggregator import aggregate
-from core.registry import register, all_scrapers
+from core.intent import parse_intent
+from core.registry import all_scrapers, register
+from evidence.snapshot import capture
+from scrapers.dodf.scraper import DODFScraper
+from scrapers.dou.scraper import DOUScraper
+from scrapers.facebook.scraper import FacebookScraper
 from scrapers.google.scraper import GoogleScraper
 from scrapers.instagram.scraper import InstagramScraper
 from scrapers.jusbrasil.scraper import JusbrasilScraper
-from scrapers.dou.scraper import DOUScraper
-from scrapers.dodf.scraper import DODFScraper
-from scrapers.wikipedia.scraper import WikipediaScraper
-from scrapers.tiktok.scraper import TikTokScraper
 from scrapers.kwai.scraper import KwaiScraper
 from scrapers.linkedin.scraper import LinkedInScraper
-from scrapers.facebook.scraper import FacebookScraper
-from audit.logger import log
-from evidence.snapshot import capture
-from analysis.inference import infer
-from analysis.timeline import build
-import os, time, json
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from scrapers.tiktok.scraper import TikTokScraper
+from scrapers.wikipedia.scraper import WikipediaScraper
 
 redis_host = os.getenv('REDIS_HOST', 'localhost')
 app = Celery(
     'osint',
     broker=f'redis://{redis_host}:6379/0',
-    result_backend=f'redis://{redis_host}:6379/0',  # Fix Bug 3: habilita consulta de status pelo Celery
+    result_backend=f'redis://{redis_host}:6379/0',  # Fix Bug 3: 
+    # habilita consulta de status pelo Celery
 )
 
 register(GoogleScraper())     # ✅ HABILITADO - Com proxy Tor

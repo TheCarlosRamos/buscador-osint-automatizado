@@ -1,8 +1,11 @@
 
-from reportlab.platypus import SimpleDocTemplate, Paragraph, PageBreak
-from reportlab.lib.styles import getSampleStyleSheet
+import hashlib
+import json
+
 from reportlab.lib.pagesizes import A4
-import hashlib, json
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate
+
 
 def gerar_pdf(data):
     path=f"dossie_{data['id']}.pdf"

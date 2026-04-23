@@ -3,10 +3,11 @@ Configuração profissional de testes para OSINT
 Fixtures, mocks e configurações globais
 """
 
-import pytest
 import os
 import sys
 from unittest.mock import MagicMock, patch
+
+import pytest
 from fastapi.testclient import TestClient
 
 # Adiciona path do backend
@@ -110,7 +111,8 @@ def pytest_collection_modifyitems(config, items):
     """Adiciona marks automaticamente"""
     for item in items:
         # Testes unitários por padrão
-        if 'test_' in item.name and not any(mark in item.keywords for mark in ['integration', 'slow', 'external']):
+        if ('test_' in item.name and 
+                not any(mark in item.keywords for mark in ['integration', 'slow', 'external'])):
             item.add_marker(pytest_marks['unit'])
         
         # Testes de integração

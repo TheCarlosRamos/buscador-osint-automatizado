@@ -1,14 +1,16 @@
-import requests
-import random
 import json
 import os
+import random
 import re
 import unicodedata
+
+import requests
 from bs4 import BeautifulSoup
 from scrapers.base import BaseScraper
 
 try:
     import asyncio
+
     from playwright.async_api import async_playwright
     PLAYWRIGHT_AVAILABLE = True
 except ImportError:

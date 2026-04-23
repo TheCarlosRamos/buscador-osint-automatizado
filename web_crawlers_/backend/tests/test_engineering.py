@@ -3,16 +3,16 @@ Testes de engenharia real para OSINT
 Contratos, falhas, concorrência e resiliência
 """
 
-import pytest
-import time
 import threading
-from unittest.mock import patch, MagicMock, Mock
-from fastapi.testclient import TestClient
+import time
+from unittest.mock import MagicMock, Mock, patch
 
-from main import app
+import pytest
 from core.cache import cache
 from core.circuit_breaker import CircuitBreaker, CircuitConfig, CircuitState
-from core.scraper_base import ScraperResult, BaseScraper
+from core.scraper_base import ScraperResult
+from fastapi.testclient import TestClient
+from main import app
 from workers.tasks import run_search
 
 client = TestClient(app)

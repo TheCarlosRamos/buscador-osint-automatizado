@@ -4,13 +4,14 @@ Suíte completa de testes OSINT (arquivo único)
 Cobertura: API, parser, Celery (mock), Redis cache (mock), scrapers (mock HTTP)
 """
 
+from unittest.mock import MagicMock, patch
+
 import pytest
+from core.intent import parse_intent
 from fastapi.testclient import TestClient
-from unittest.mock import patch, MagicMock
 
 # Imports corretos conforme estrutura real
 from main import app
-from core.intent import parse_intent
 
 client = TestClient(app)
 

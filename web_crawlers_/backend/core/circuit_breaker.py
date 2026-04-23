@@ -4,9 +4,11 @@ Impede cascata de falhas e recuperação automática
 """
 
 import time
-from typing import Dict, Callable, Any
-from enum import Enum
+from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
 
 class CircuitState(Enum):
     CLOSED = "closed"      # Funcionando normal
@@ -103,7 +105,7 @@ class CircuitBreaker:
         if len(self.state_history) > 100:
             self.state_history = self.state_history[-50:]
     
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self) -> dict[str, Any]:
         """Status atual do circuit breaker"""
         return {
             'name': self.name,
@@ -127,7 +129,7 @@ class CircuitBreaker:
         print(f"Circuit {self.name}: MANUAL RESET")
 
 # Registry global de circuit breakers
-_circuit_breakers: Dict[str, CircuitBreaker] = {}
+_circuit_breakers: dict[str, CircuitBreaker] = {}
 
 def get_circuit_breaker(name: str, config: CircuitConfig = None) -> CircuitBreaker:
     """Obtém ou cria circuit breaker"""
@@ -142,6 +144,6 @@ def circuit_breaker(name: str, config: CircuitConfig = None):
         return breaker(func)
     return decorator
 
-def get_all_circuit_breakers_status() -> Dict[str, Dict[str, Any]]:
+def get_all_circuit_breakers_status() -> dict[str, dict[str, Any]]:
     """Status de todos os circuit breakers"""
     return {name: cb.get_status() for name, cb in _circuit_breakers.items()}

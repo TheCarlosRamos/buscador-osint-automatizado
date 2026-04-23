@@ -1,5 +1,7 @@
 
 from pydantic import BaseModel
+
+
 class Investigacao(BaseModel):
     id: str
     titulo: str

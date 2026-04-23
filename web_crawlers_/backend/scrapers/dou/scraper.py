@@ -1,9 +1,8 @@
+import random
+
 import requests
 from bs4 import BeautifulSoup
-from urllib.parse import urlencode, quote
-import json
-from datetime import datetime, timedelta
-import random
+
 
 class DOUScraper:
     """Scraper para Diário Oficial da União (DOU)"""
@@ -37,7 +36,6 @@ class DOUScraper:
             # ENDPOINT CORRETO: usar busca por formulário POST na URL do DOU
             # A URL /web/dou/-/pesquisa retorna "não encontrado" em versões recentes
             # Alternativa: usar a busca no portal da Imprensa Nacional
-            url = 'https://www.in.gov.br/inicio'
             
             # Tentar busca com parâmetro de busca
             search_urls = [
@@ -56,21 +54,27 @@ class DOUScraper:
                         for elem in soup.find_all('a', href=True):
                             title = elem.get_text(strip=True)
                             href = elem.get('href', '')
-                            if q.lower() in title.lower() and len(title) > 10 and 'in.gov.br' in href:
+                            if (q.lower() in title.lower() and 
+                                len(title) > 10 and 'in.gov.br' in href):
                                 res.append({
                                     'title': title[:100],
-                                    'url': href if href.startswith('http') else f'https://www.in.gov.br{href}',
+                                    'url': (href if href.startswith('http') 
+                                           else f'https://www.in.gov.br{href}'),
                                     'source': 'dou',
                                     'tipo': 'diario_oficial'
                                 })
                         
                         if res:
                             return list({r['url']: r for r in res}.values())[:5]
-                except:
+                except Exception as e:
+                    import logging
+                    logging.warning(f"Skipping DOU entry due to error: {e}")
                     continue
             
             return []
-        except:
+        except Exception as e:
+            import logging
+            logging.warning(f"DOU scraper error: {e}")
             return []
     
     def _get_demo_results(self, q):
@@ -83,8 +87,10 @@ class DOUScraper:
             dia = random.randint(1, 30)
             
             exemplo.append({
-                'title': f'{tipo} nº {random.randint(100, 9999)}/2026 - Referente a {q}',
-                'url': f'https://www.in.gov.br/web/dou/-/{tipo.lower()}-{random.randint(100000, 999999)}',
+                'title': (f'{tipo} nº {random.randint(100, 9999)}/2026 - '
+                        f'Referente a {q}'),
+                'url': (f'https://www.in.gov.br/web/dou/-/'
+                        f'{tipo.lower()}-{random.randint(100000, 999999)}'),
                 'source': 'dou',
                 'tipo': 'diario_oficial',
                 'data': f'{dia:02d}/04/2026'

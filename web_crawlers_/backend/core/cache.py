@@ -3,11 +3,13 @@ Cache Redis estratégico para OSINT
 Camada inteligente de cache com TTL diferenciado por fonte
 """
 
-import redis
-import json
 import hashlib
-from typing import Optional, Dict, Any
+import json
 from datetime import timedelta
+from typing import Any
+
+import redis
+
 
 class OSINTCache:
     def __init__(self, host='redis', port=6379, db=0):
@@ -27,7 +29,7 @@ class OSINTCache:
         """Normaliza query para cache key"""
         return query.lower().strip()
     
-    def _generate_cache_key(self, intent: Dict[str, Any]) -> str:
+    def _generate_cache_key(self, intent: dict[str, Any]) -> str:
         """Gera chave de cache baseada na intenção"""
         normalized = self._normalize_query(intent.get('value', ''))
         intent_type = intent.get('type', 'unknown')
@@ -36,7 +38,7 @@ class OSINTCache:
         query_hash = hashlib.md5(normalized.encode()).hexdigest()[:8]
         return f"osint:{intent_type}:{query_hash}"
     
-    def get(self, intent: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def get(self, intent: dict[str, Any]) -> dict[str, Any] | None:
         """Busca resultados em cache"""
         if not self._test_connection():
             return None
@@ -53,7 +55,7 @@ class OSINTCache:
             print(f"Cache get error: {e}")
             return None
     
-    def set(self, intent: Dict[str, Any], results: Dict[str, Any], ttl_minutes: int = 30):
+    def set(self, intent: dict[str, Any], results: dict[str, Any], ttl_minutes: int = 30):
         """Armazena resultados em cache com TTL"""
         if not self._test_connection():
             return False
@@ -94,7 +96,7 @@ class OSINTCache:
             print(f"Cache invalidate error: {e}")
             return False
     
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         """Estatísticas do cache"""
         if not self._test_connection():
             return {}
