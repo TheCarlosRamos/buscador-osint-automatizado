@@ -239,7 +239,8 @@ def test_jwt_secret_not_hardcoded():
     secret = os.getenv('JWT_SECRET', 'pcdf-secret')
 
     # Em produção, não deveria ser o padrão
-    assert secret != 'pcdf-secret' or 'development' in os.getenv('ENV', '')  # nosec
+    default_secret = 'pcdf-secret'
+    assert secret != default_secret or 'development' in os.getenv('ENV', '')  # nosec
 
 def test_audit_log_structure():
     """Log de auditoria DEVE ter estrutura padrão"""

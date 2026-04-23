@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__))))
 
 # Variáveis de ambiente para testes
 os.environ['ENV'] = 'testing'
-os.environ['JWT_SECRET'] = 'test-secret-key-32-chars-long'  # nosec
+os.environ['JWT_SECRET'] = os.getenv('JWT_SECRET', 'test-secret-key-32-chars-long')  # nosec
 
 @pytest.fixture(scope='session')
 def test_client():
