@@ -225,7 +225,7 @@ class KwaiScraper(BaseScraper):
                     if match:
                         try:
                             data = json.loads(match.group(1))
-                            user = (data.get("userProfile", {}) or 
+                            user = (data.get("userProfile", {}) or
                        data.get("profile", {}).get("user", {}))
                             if user:
                                 return self._parse_api_user(user, username)

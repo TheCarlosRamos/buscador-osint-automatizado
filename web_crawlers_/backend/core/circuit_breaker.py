@@ -31,13 +31,13 @@ class CircuitBreaker:
         self.success_count = 0
         self.last_failure_time = 0
         self.state_history = []
-    
+
     def __call__(self, func: Callable) -> Callable:
         """Decorator para aplicação do circuit breaker"""
         def wrapper(*args, **kwargs):
             return self.call(func, *args, **kwargs)
         return wrapper
-    
+
     def call(self, func: Callable, *args, **kwargs) -> Any:
         """Executa função com proteção do circuit breaker"""
         # Verifica estado atual
@@ -49,7 +49,7 @@ class CircuitBreaker:
             else:
                 print(f"Circuit {self.name}: OPEN - skipping execution")
                 return []
-        
+
         # Executa função protegida
         try:
             result = func(*args, **kwargs)
@@ -59,15 +59,15 @@ class CircuitBreaker:
             self._on_failure()
             print(f"Circuit {self.name}: FAILURE - {str(e)}")
             return []
-    
+
     def _should_attempt_reset(self) -> bool:
         """Verifica se deve tentar resetar"""
         return time.time() - self.last_failure_time >= self.config.recovery_timeout
-    
+
     def _on_success(self):
         """Ação em caso de sucesso"""
         self.failure_count = 0
-        
+
         if self.state == CircuitState.HALF_OPEN:
             self.success_count += 1
             if self.success_count >= self.config.success_threshold:
@@ -75,14 +75,14 @@ class CircuitBreaker:
                 print(f"Circuit {self.name}: CLOSED - recovered!")
         elif self.state == CircuitState.CLOSED:
             print(f"Circuit {self.name}: SUCCESS - staying closed")
-        
+
         self._record_state("SUCCESS")
-    
+
     def _on_failure(self):
         """Ação em caso de falha"""
         self.failure_count += 1
         self.last_failure_time = time.time()
-        
+
         if self.state == CircuitState.CLOSED:
             if self.failure_count >= self.config.failure_threshold:
                 self.state = CircuitState.OPEN
@@ -90,9 +90,9 @@ class CircuitBreaker:
         elif self.state == CircuitState.HALF_OPEN:
             self.state = CircuitState.OPEN
             print(f"Circuit {self.name}: OPEN - recovery failed!")
-        
+
         self._record_state("FAILURE")
-    
+
     def _record_state(self, event: str):
         """Registra mudança de estado"""
         self.state_history.append({
@@ -100,11 +100,11 @@ class CircuitBreaker:
             'state': self.state.value,
             'event': event
         })
-        
+
         # Mantém apenas histórico recente
         if len(self.state_history) > 100:
             self.state_history = self.state_history[-50:]
-    
+
     def get_status(self) -> dict[str, Any]:
         """Status atual do circuit breaker"""
         return {
@@ -119,7 +119,7 @@ class CircuitBreaker:
                 'success_threshold': self.config.success_threshold
             }
         }
-    
+
     def reset(self):
         """Reseta manualmente o circuit breaker"""
         self.state = CircuitState.CLOSED

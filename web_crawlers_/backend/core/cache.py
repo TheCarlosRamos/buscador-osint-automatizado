@@ -15,7 +15,7 @@ class OSINTCache:
     def __init__(self, host='redis', port=6379, db=0):
         self.redis = redis.Redis(host=host, port=port, db=0, decode_responses=True)
         self._test_connection()
-    
+
     def _test_connection(self):
         """Testa conexão com Redis"""
         try:
@@ -24,25 +24,25 @@ class OSINTCache:
         except Exception as e:
             print(f"Redis connection failed: {e}")
             return False
-    
+
     def _normalize_query(self, query: str) -> str:
         """Normaliza query para cache key"""
         return query.lower().strip()
-    
+
     def _generate_cache_key(self, intent: dict[str, Any]) -> str:
         """Gera chave de cache baseada na intenção"""
         normalized = self._normalize_query(intent.get('value', ''))
         intent_type = intent.get('type', 'unknown')
-        
+
         # Hash para evitar chaves muito longas
-        query_hash = hashlib.md5(normalized.encode()).hexdigest()[:8]
+        query_hash = hashlib.sha256(normalized.encode()).hexdigest()[:8]
         return f"osint:{intent_type}:{query_hash}"
-    
+
     def get(self, intent: dict[str, Any]) -> dict[str, Any] | None:
         """Busca resultados em cache"""
         if not self._test_connection():
             return None
-        
+
         cache_key = self._generate_cache_key(intent)
         try:
             cached = self.redis.get(cache_key)
@@ -54,12 +54,12 @@ class OSINTCache:
         except Exception as e:
             print(f"Cache get error: {e}")
             return None
-    
+
     def set(self, intent: dict[str, Any], results: dict[str, Any], ttl_minutes: int = 30):
         """Armazena resultados em cache com TTL"""
         if not self._test_connection():
             return False
-        
+
         cache_key = self._generate_cache_key(intent)
         try:
             # TTL diferente por fonte
@@ -69,10 +69,10 @@ class OSINTCache:
                 ttl = timedelta(hours=1)   # Instagram mais estável
             else:
                 ttl = timedelta(minutes=ttl_minutes)
-            
+
             success = self.redis.setex(
-                cache_key, 
-                int(ttl.total_seconds()), 
+                cache_key,
+                int(ttl.total_seconds()),
                 json.dumps(results)
             )
             print(f"Cache SET for {cache_key} (TTL: {ttl})")
@@ -80,12 +80,12 @@ class OSINTCache:
         except Exception as e:
             print(f"Cache set error: {e}")
             return False
-    
+
     def invalidate_pattern(self, pattern: str):
         """Invalida cache por padrão"""
         if not self._test_connection():
             return False
-        
+
         try:
             keys = self.redis.keys(pattern)
             if keys:
@@ -95,12 +95,12 @@ class OSINTCache:
         except Exception as e:
             print(f"Cache invalidate error: {e}")
             return False
-    
+
     def get_stats(self) -> dict[str, Any]:
         """Estatísticas do cache"""
         if not self._test_connection():
             return {}
-        
+
         try:
             info = self.redis.info()
             return {

@@ -12,7 +12,7 @@ def infer(results):
             nodes.add(r['title'])
         elif 'profile' in r:
             nodes.add(r['profile'])
-    
+
     for a,b in combinations(nodes,2):
         edges.append({'source':a,'target':b,'type':'coocorrencia'})
     return {'nodes':[{'id':n} for n in nodes],'edges':edges}

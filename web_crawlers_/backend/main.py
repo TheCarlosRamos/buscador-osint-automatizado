@@ -2,6 +2,7 @@
 import json
 import os
 import time
+from typing import Annotated
 
 import jwt
 from api.schemas import SearchRequest
@@ -45,13 +46,13 @@ def login():
     return {"access_token": token, "token_type": "bearer"}
 
 @app.post("/search")
-def search(req: SearchRequest, user=Depends(get_current_user)):
+def search(req: SearchRequest, user: Annotated[dict, Depends(get_current_user)]):
     from workers.tasks import run_search  # import lazy — API sobe mesmo se scrapers falharem
     task = run_search.delay(req.query, user, req.search_type)
     return {"task_id": task.id, "user": user}
 
 @app.post('/investigacoes')
-def criar(inv: Investigacao, user=Depends(get_current_user)):
+def criar(inv: Investigacao, user: Annotated[dict, Depends(get_current_user)]):
     pdf=gerar_pdf(inv.dict())
     return {'status':'ok','pdf':pdf,'user':user}
 
@@ -119,10 +120,10 @@ def debug_scrapers():
     """Testar scrapers individualmente"""
     from core.intent import parse_intent
     from core.registry import all_scrapers
-    
+
     test_query = "gabrielmod342@gmail.com"
     intent = parse_intent(test_query)
-    
+
     results = {}
     for scraper in all_scrapers():
         try:
@@ -137,5 +138,5 @@ def debug_scrapers():
                 "status": "error",
                 "error": str(e)
             }
-    
+
     return {"query": test_query, "scrapers": results}

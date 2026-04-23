@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__))))
 
 # Variáveis de ambiente para testes
 os.environ['ENV'] = 'testing'
-os.environ['JWT_SECRET'] = 'test-secret-key-32-chars-long'
+os.environ['JWT_SECRET'] = 'test-secret-key-32-chars-long'  # nosec
 
 @pytest.fixture(scope='session')
 def test_client():
@@ -37,7 +37,7 @@ def mock_redis():
     with patch('core.cache.redis.Redis') as mock_redis:
         mock_instance = MagicMock()
         mock_redis.return_value = mock_instance
-        
+
         # Configura comportamentos básicos
         mock_instance.ping.return_value = True
         mock_instance.get.return_value = None
@@ -49,7 +49,7 @@ def mock_redis():
             'connected_clients': 1,
             'total_commands_processed': 100
         }
-        
+
         yield mock_instance
 
 @pytest.fixture
@@ -59,13 +59,13 @@ def sample_scrapers():
         def __init__(self, name):
             self.name = name
             self.supported_types = ['EMAIL', 'NAME']
-        
+
         def search(self, intent):
             return [{'source': self.name, 'value': intent['value']}]
-        
+
         def get_status(self):
             return {'name': self.name, 'session_active': False}
-    
+
     return [
         MockScraper('google'),
         MockScraper('instagram'),
@@ -104,21 +104,21 @@ pytest_marks = {
 
 def pytest_configure(config):
     """Configura marks customizados"""
-    for mark_name, mark in pytest_marks.items():
+    for _mark_name, mark in pytest_marks.items():
         config.addinivalue_line('markers', mark)
 
 def pytest_collection_modifyitems(config, items):
     """Adiciona marks automaticamente"""
     for item in items:
         # Testes unitários por padrão
-        if ('test_' in item.name and 
+        if ('test_' in item.name and
                 not any(mark in item.keywords for mark in ['integration', 'slow', 'external'])):
             item.add_marker(pytest_marks['unit'])
-        
+
         # Testes de integração
         if 'integration' in item.nodeid:
             item.add_marker(pytest_marks['integration'])
-        
+
         # Testes lentos
         if any(keyword in item.name.lower() for keyword in ['timeout', 'sleep', 'wait']):
             item.add_marker(pytest_marks['slow'])

@@ -27,7 +27,7 @@ redis_host = os.getenv('REDIS_HOST', 'localhost')
 app = Celery(
     'osint',
     broker=f'redis://{redis_host}:6379/0',
-    result_backend=f'redis://{redis_host}:6379/0',  # Fix Bug 3: 
+    result_backend=f'redis://{redis_host}:6379/0',  # Fix Bug 3:
     # habilita consulta de status pelo Celery
 )
 
@@ -46,11 +46,11 @@ register(FacebookScraper()) # ✅ Facebook - pages públicas e perfis (bio, foto
 def run_search(query: str, user_data: dict = None, search_type: str = None):
     intent = parse_intent(query, search_type)
     results = {}
-    
+
     # Log de auditoria
     log({'action': 'search_started', 'query': query, 'user': user_data, 'intent': intent})
-    
-    SCRAPER_TIMEOUT = 20  # segundos máximos por scraper
+
+    scraper_timeout = 20  # segundos máximos por scraper
 
     for scraper in all_scrapers():
         try:
@@ -64,15 +64,15 @@ def run_search(query: str, user_data: dict = None, search_type: str = None):
             with ThreadPoolExecutor(max_workers=1) as ex:
                 future = ex.submit(scraper.search, intent)
                 try:
-                    scraper_results = future.result(timeout=SCRAPER_TIMEOUT)
+                    scraper_results = future.result(timeout=scraper_timeout)
                 except FutureTimeout:
-                    print(f"Scraper {scraper.name} TIMEOUT apos {SCRAPER_TIMEOUT}s — pulando")
+                    print(f"Scraper {scraper.name} TIMEOUT apos {scraper_timeout}s — pulando")
                     results[scraper.name] = []
                     continue
 
             print(f"Scraper {scraper.name} returned {len(scraper_results)} results")
             results[scraper.name] = scraper_results
-            
+
             # Captura de evidências (RF04): screenshot do 1º resultado por scraper
             task_id = run_search.request.id or 'local'
             for item in scraper_results[:1]:
@@ -86,26 +86,26 @@ def run_search(query: str, user_data: dict = None, search_type: str = None):
                 except Exception as ex:
                     print(f"Evidence capture error: {ex}")
                     item['evidence'] = {'error': str(ex)}
-                    
+
         except Exception as e:
             print(f"Scraper {scraper.name} error: {str(e)}")
             results[scraper.name] = []
             log({'action': 'scraper_error', 'scraper': scraper.name, 'error': str(e)})
-    
+
     aggregated = aggregate(results)
-    
+
     # Análise de inteligência
     graph_data = infer(aggregated)
     timeline_data = build(aggregated)
-    
+
     log({'action': 'search_completed', 'query': query, 'results_count': len(aggregated)})
-    
+
     final_result = {
         'results': aggregated,
         'graph': graph_data,
         'timeline': timeline_data
     }
-    
+
     # Gerar Dossiê PDF Automático (RF05)
     try:
         from pdf_service import gerar_pdf
@@ -121,7 +121,7 @@ def run_search(query: str, user_data: dict = None, search_type: str = None):
         print(f"Dossier generated: {pdf_path}")
     except Exception as e:
         print(f"PDF generation error: {e}")
-    
+
     # Armazenar no Redis para cache
     try:
         import redis
@@ -132,5 +132,5 @@ def run_search(query: str, user_data: dict = None, search_type: str = None):
         print(f"Stored result in Redis for task {run_search.request.id}")
     except Exception as e:
         print(f"Could not store in Redis: {e}")
-    
+
     return final_result

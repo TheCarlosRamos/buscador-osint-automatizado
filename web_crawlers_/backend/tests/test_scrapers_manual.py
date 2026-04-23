@@ -60,7 +60,7 @@ def _print_result(r: dict):
     following = r.get("following")
     if followers is not None:
         seg_str = f"{followers:,}" if isinstance(followers, int) else str(followers)
-        fol_str = (f"{following:,}" if isinstance(following, int) 
+        fol_str = (f"{following:,}" if isinstance(following, int)
                    else (str(following) if following is not None else "-"))
         print(f"    {cyan('Seguidores:')} {seg_str}   {cyan('Seguindo:')} {fol_str}")
     if r.get("likes") is not None:
