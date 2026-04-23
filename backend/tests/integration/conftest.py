@@ -15,8 +15,9 @@ def redis_client() -> redis.Redis:
     Flushes the test database on teardown.
     """
     if os.getenv("CI", "false").lower() == "true":
-        import fakeredis
         from unittest.mock import MagicMock
+
+        import fakeredis
 
         client = fakeredis.FakeRedis(decode_responses=True)
         # Mock INFO command
