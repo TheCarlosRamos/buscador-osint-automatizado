@@ -1,0 +1,64 @@
+import uuid
+from typing import Any
+
+from loguru import logger
+from qdrant_client.http import models
+
+from src.db.qdrant_client import get_qdrant_client
+
+
+class QdrantIndexer:
+    def __init__(self):
+        self.client = get_qdrant_client()
+
+    def ensure_collection(self, collection_name: str, vector_size: int):
+        """
+        Creates collection if it doesn't exist.
+        """
+        collections = self.client.get_collections().collections
+        exists = any(c.name == collection_name for c in collections)
+
+        if not exists:
+            logger.info(f"[INGESTION] Creating collection: {collection_name} (size={vector_size})")
+            self.client.create_collection(
+                collection_name=collection_name,
+                vectors_config=models.VectorParams(size=vector_size, distance=models.Distance.COSINE),
+            )
+
+    def index_chunks(
+        self,
+        chunks: list[dict[str, Any]],
+        collection_name: str,
+        inquiry_id: str,
+        vector_size: int,
+    ):
+        """
+        Indexes chunks into Qdrant.
+        """
+        if not chunks:
+            return
+
+        self.ensure_collection(collection_name, vector_size)
+
+        points = []
+        for chunk in chunks:
+            metadata = chunk["metadata"]
+            payload = {
+                "text": chunk["text"],
+                "fonte": metadata.get("fonte"),
+                "data_criacao": metadata.get("data"),
+                "alvo_id": metadata.get("alvo_id"),
+                "scrap_id": metadata.get("scrap_id"),
+                "inquiry_id": inquiry_id,
+                "chunk_index": metadata.get("chunk_index"),
+            }
+
+            # Gerar ID determinístico baseado no scrap_id e chunk_index para evitar duplicatas
+            # Usamos um namespace fixo para garantir consistência
+            namespace = uuid.NAMESPACE_DNS
+            deterministic_id = str(uuid.uuid5(namespace, f"{metadata.get('scrap_id')}_{metadata.get('chunk_index')}"))
+
+            points.append(models.PointStruct(id=deterministic_id, vector=chunk["embedding"], payload=payload))
+
+        logger.info(f"[INGESTION] Upserting {len(points)} points to {collection_name}")
+        self.client.upsert(collection_name=collection_name, points=points)
