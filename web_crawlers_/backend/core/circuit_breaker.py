@@ -11,16 +11,18 @@ from typing import Any
 
 
 class CircuitState(Enum):
-    CLOSED = "closed"      # Funcionando normal
-    OPEN = "open"         # Desligado por falhas
-    HALF_OPEN = "half_open" # Testando recuperação
+    CLOSED = "closed"  # Funcionando normal
+    OPEN = "open"  # Desligado por falhas
+    HALF_OPEN = "half_open"  # Testando recuperação
+
 
 @dataclass
 class CircuitConfig:
-    failure_threshold: int = 5      # Falhas para abrir
-    recovery_timeout: int = 60       # Segundos para tentar recuperação
-    success_threshold: int = 2       # Sucessos para fechar (half_open)
-    timeout: int = 30               # Timeout por tentativa
+    failure_threshold: int = 5  # Falhas para abrir
+    recovery_timeout: int = 60  # Segundos para tentar recuperação
+    success_threshold: int = 2  # Sucessos para fechar (half_open)
+    timeout: int = 30  # Timeout por tentativa
+
 
 class CircuitBreaker:
     def __init__(self, name: str, config: CircuitConfig = None):
@@ -34,8 +36,10 @@ class CircuitBreaker:
 
     def __call__(self, func: Callable) -> Callable:
         """Decorator para aplicação do circuit breaker"""
+
         def wrapper(*args, **kwargs):
             return self.call(func, *args, **kwargs)
+
         return wrapper
 
     def call(self, func: Callable, *args, **kwargs) -> Any:
@@ -95,11 +99,9 @@ class CircuitBreaker:
 
     def _record_state(self, event: str):
         """Registra mudança de estado"""
-        self.state_history.append({
-            'timestamp': time.time(),
-            'state': self.state.value,
-            'event': event
-        })
+        self.state_history.append(
+            {"timestamp": time.time(), "state": self.state.value, "event": event}
+        )
 
         # Mantém apenas histórico recente
         if len(self.state_history) > 100:
@@ -108,16 +110,16 @@ class CircuitBreaker:
     def get_status(self) -> dict[str, Any]:
         """Status atual do circuit breaker"""
         return {
-            'name': self.name,
-            'state': self.state.value,
-            'failure_count': self.failure_count,
-            'success_count': self.success_count,
-            'last_failure': self.last_failure_time,
-            'config': {
-                'failure_threshold': self.config.failure_threshold,
-                'recovery_timeout': self.config.recovery_timeout,
-                'success_threshold': self.config.success_threshold
-            }
+            "name": self.name,
+            "state": self.state.value,
+            "failure_count": self.failure_count,
+            "success_count": self.success_count,
+            "last_failure": self.last_failure_time,
+            "config": {
+                "failure_threshold": self.config.failure_threshold,
+                "recovery_timeout": self.config.recovery_timeout,
+                "success_threshold": self.config.success_threshold,
+            },
         }
 
     def reset(self):
@@ -128,8 +130,10 @@ class CircuitBreaker:
         self.last_failure_time = 0
         print(f"Circuit {self.name}: MANUAL RESET")
 
+
 # Registry global de circuit breakers
 _circuit_breakers: dict[str, CircuitBreaker] = {}
+
 
 def get_circuit_breaker(name: str, config: CircuitConfig = None) -> CircuitBreaker:
     """Obtém ou cria circuit breaker"""
@@ -137,12 +141,16 @@ def get_circuit_breaker(name: str, config: CircuitConfig = None) -> CircuitBreak
         _circuit_breakers[name] = CircuitBreaker(name, config)
     return _circuit_breakers[name]
 
+
 def circuit_breaker(name: str, config: CircuitConfig = None):
     """Decorator para aplicar circuit breaker"""
+
     def decorator(func: Callable) -> Callable:
         breaker = get_circuit_breaker(name, config)
         return breaker(func)
+
     return decorator
+
 
 def get_all_circuit_breakers_status() -> dict[str, dict[str, Any]]:
     """Status de todos os circuit breakers"""

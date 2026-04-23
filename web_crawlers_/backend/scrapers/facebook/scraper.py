@@ -13,6 +13,7 @@ try:
     import asyncio
 
     from playwright.async_api import async_playwright
+
     PLAYWRIGHT_AVAILABLE = True
 except ImportError:
     PLAYWRIGHT_AVAILABLE = False
@@ -31,6 +32,7 @@ class FacebookScraper(BaseScraper):
     sem exigir JavaScript — tecnica classica de OSINT para contornar
     o bloqueio direto do Facebook.
     """
+
     name = "facebook"
     supported_types = ["NAME", "EMAIL"]
 
@@ -81,7 +83,7 @@ class FacebookScraper(BaseScraper):
                 raw = re.sub(r"[\s,.]", "", m.group(1))
                 try:
                     val = int(raw)
-                    if "mil" in text[max(0, m.start()-5):m.end()].lower():
+                    if "mil" in text[max(0, m.start() - 5) : m.end()].lower():
                         val *= 1000
                     return val
                 except ValueError:
@@ -97,8 +99,8 @@ class FacebookScraper(BaseScraper):
         Facebook indexados publicamente. Retorna lista de perfis.
         """
         query = f'site:facebook.com "{name}"'
-        encoded = query.replace(' ', '+').replace('"', '%22')
-        url   = f"https://html.duckduckgo.com/html/?q={encoded}"
+        encoded = query.replace(" ", "+").replace('"', "%22")
+        url = f"https://html.duckduckgo.com/html/?q={encoded}"
 
         try:
             r = requests.get(
@@ -112,36 +114,45 @@ class FacebookScraper(BaseScraper):
             if r.status_code == 202:
                 print("[FacebookScraper] DuckDuckGo rate-limit (202), aguardando 3s...")
                 time.sleep(3)
-                r = requests.get(url, headers=self._headers(),
-                                 proxies=self._proxies(), timeout=6)
+                r = requests.get(url, headers=self._headers(), proxies=self._proxies(), timeout=6)
 
             if r.status_code not in (200, 202):
                 return []
 
-            soup    = BeautifulSoup(r.text, "html.parser")
+            soup = BeautifulSoup(r.text, "html.parser")
             results = soup.select(".result")
             print(f"[FacebookScraper] DuckDuckGo retornou {len(results)} resultados")
 
             profiles = []
             for res in results:
-                title_tag   = res.select_one(".result__title a")
+                title_tag = res.select_one(".result__title a")
                 snippet_tag = res.select_one(".result__snippet")
 
                 if not title_tag:
                     continue
 
-                href        = self._clean_ddg_url(title_tag.get("href", ""))
-                display = (title_tag.get_text(strip=True)
-                        .replace(" | Facebook", "")
-                        .replace(" - Facebook", ""))
+                href = self._clean_ddg_url(title_tag.get("href", ""))
+                display = (
+                    title_tag.get_text(strip=True)
+                    .replace(" | Facebook", "")
+                    .replace(" - Facebook", "")
+                )
                 snippet_txt = snippet_tag.get_text(strip=True) if snippet_tag else ""
 
                 if "facebook.com" not in href:
                     continue
 
                 # Pula paginas internas que nao sao perfis
-                skip_paths = ("/login", "/watch", "/groups", "/marketplace",
-                              "/events", "/gaming", "/pages/", "/photo")
+                skip_paths = (
+                    "/login",
+                    "/watch",
+                    "/groups",
+                    "/marketplace",
+                    "/events",
+                    "/gaming",
+                    "/pages/",
+                    "/photo",
+                )
                 if any(p in href.lower() for p in skip_paths):
                     continue
 
@@ -191,8 +202,11 @@ class FacebookScraper(BaseScraper):
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=True,
-                args=["--no-sandbox", "--disable-setuid-sandbox",
-                      "--disable-blink-features=AutomationControlled"],
+                args=[
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-blink-features=AutomationControlled",
+                ],
             )
             ctx = await browser.new_context(
                 user_agent=self.USER_AGENTS[0],
@@ -214,12 +228,13 @@ class FacebookScraper(BaseScraper):
 
                     html = await page.content()
                     soup = BeautifulSoup(html, "html.parser")
-                    img  = soup.find("meta", property="og:image")
+                    img = soup.find("meta", property="og:image")
                     if img and img.get("content"):
                         profile["photo_url"] = img["content"]
                     await page.close()
                 except Exception as e:
                     import logging
+
                     logging.warning(f"Failed to extract Facebook profile photo: {e}")
 
             await ctx.close()
@@ -248,16 +263,18 @@ class FacebookScraper(BaseScraper):
         if not found:
             print("[FacebookScraper] Sem resultados indexados, retornando link de busca")
             search_url = f"https://www.facebook.com/search/people/?q={query.replace(' ', '%20')}"
-            found.append({
-                "source": "facebook",
-                "username": None,
-                "display_name": None,
-                "bio": None,
-                "photo_url": None,
-                "followers": None,
-                "url": search_url,
-                "found_via": "fallback",
-                "note": "Perfil nao encontrado no indice publico — verifique manualmente",
-            })
+            found.append(
+                {
+                    "source": "facebook",
+                    "username": None,
+                    "display_name": None,
+                    "bio": None,
+                    "photo_url": None,
+                    "followers": None,
+                    "url": search_url,
+                    "found_via": "fallback",
+                    "note": "Perfil nao encontrado no indice publico — verifique manualmente",
+                }
+            )
 
         return found

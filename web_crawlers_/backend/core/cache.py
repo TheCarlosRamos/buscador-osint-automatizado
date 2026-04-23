@@ -12,7 +12,7 @@ import redis
 
 
 class OSINTCache:
-    def __init__(self, host='redis', port=6379, db=0):
+    def __init__(self, host="redis", port=6379, db=0):
         self.redis = redis.Redis(host=host, port=port, db=0, decode_responses=True)
         self._test_connection()
 
@@ -31,8 +31,8 @@ class OSINTCache:
 
     def _generate_cache_key(self, intent: dict[str, Any]) -> str:
         """Gera chave de cache baseada na intenção"""
-        normalized = self._normalize_query(intent.get('value', ''))
-        intent_type = intent.get('type', 'unknown')
+        normalized = self._normalize_query(intent.get("value", ""))
+        intent_type = intent.get("type", "unknown")
 
         # Hash para evitar chaves muito longas
         query_hash = hashlib.sha256(normalized.encode()).hexdigest()[:8]
@@ -63,18 +63,14 @@ class OSINTCache:
         cache_key = self._generate_cache_key(intent)
         try:
             # TTL diferente por fonte
-            if 'google' in str(results):
+            if "google" in str(results):
                 ttl = timedelta(minutes=15)  # Google muda rápido
-            elif 'instagram' in str(results):
-                ttl = timedelta(hours=1)   # Instagram mais estável
+            elif "instagram" in str(results):
+                ttl = timedelta(hours=1)  # Instagram mais estável
             else:
                 ttl = timedelta(minutes=ttl_minutes)
 
-            success = self.redis.setex(
-                cache_key,
-                int(ttl.total_seconds()),
-                json.dumps(results)
-            )
+            success = self.redis.setex(cache_key, int(ttl.total_seconds()), json.dumps(results))
             print(f"Cache SET for {cache_key} (TTL: {ttl})")
             return success
         except Exception as e:
@@ -104,13 +100,14 @@ class OSINTCache:
         try:
             info = self.redis.info()
             return {
-                'used_memory': info.get('used_memory_human', 'N/A'),
-                'connected_clients': info.get('connected_clients', 0),
-                'total_commands': info.get('total_commands_processed', 0)
+                "used_memory": info.get("used_memory_human", "N/A"),
+                "connected_clients": info.get("connected_clients", 0),
+                "total_commands": info.get("total_commands_processed", 0),
             }
         except Exception as e:
             print(f"Cache stats error: {e}")
             return {}
+
 
 # Instância global para uso em toda aplicação
 cache = OSINTCache()

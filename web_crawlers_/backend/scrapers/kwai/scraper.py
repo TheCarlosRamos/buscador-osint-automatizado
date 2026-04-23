@@ -12,6 +12,7 @@ try:
     import asyncio
 
     from playwright.async_api import async_playwright
+
     PLAYWRIGHT_AVAILABLE = True
 except ImportError:
     PLAYWRIGHT_AVAILABLE = False
@@ -33,7 +34,7 @@ def _username_candidates(name: str) -> list:
 
     if len(parts) >= 2:
         first = _slugify(parts[0])
-        last  = _slugify(parts[-1])
+        last = _slugify(parts[-1])
         candidates += [
             f"{first}.{last}",
             f"{first}_{last}",
@@ -101,6 +102,7 @@ class KwaiScraper(BaseScraper):
                     return self._parse_api_user(user, username)
         except Exception as e:
             import logging
+
             logging.warning(f"Failed to fetch Kwai user data: {e}")
         return None
 
@@ -145,10 +147,9 @@ class KwaiScraper(BaseScraper):
                     match = re.search(r"window\.__INITIAL_STATE__\s*=\s*(\{.*?\});", text, re.S)
                     if match:
                         try:
-                            data  = json.loads(match.group(1))
-                            user  = (
-                                data.get("userProfile", {})
-                                or data.get("profile", {}).get("user", {})
+                            data = json.loads(match.group(1))
+                            user = data.get("userProfile", {}) or data.get("profile", {}).get(
+                                "user", {}
                             )
                             if user:
                                 return self._parse_api_user(user, username)
@@ -163,9 +164,9 @@ class KwaiScraper(BaseScraper):
             return None
 
     def _parse_og(self, soup: BeautifulSoup, profile_url: str, username: str) -> dict | None:
-        title       = soup.find("meta", property="og:title")
+        title = soup.find("meta", property="og:title")
         description = soup.find("meta", property="og:description")
-        image       = soup.find("meta", property="og:image")
+        image = soup.find("meta", property="og:image")
 
         if not title:
             return None
@@ -203,8 +204,11 @@ class KwaiScraper(BaseScraper):
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=True,
-                args=["--no-sandbox", "--disable-setuid-sandbox",
-                      "--disable-blink-features=AutomationControlled"],
+                args=[
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-blink-features=AutomationControlled",
+                ],
             )
             ctx = await browser.new_context(
                 user_agent=self.USER_AGENTS[0],
@@ -225,8 +229,9 @@ class KwaiScraper(BaseScraper):
                     if match:
                         try:
                             data = json.loads(match.group(1))
-                            user = (data.get("userProfile", {}) or
-                       data.get("profile", {}).get("user", {}))
+                            user = data.get("userProfile", {}) or data.get("profile", {}).get(
+                                "user", {}
+                            )
                             if user:
                                 return self._parse_api_user(user, username)
                         except json.JSONDecodeError:
@@ -278,16 +283,18 @@ class KwaiScraper(BaseScraper):
 
         if not found:
             search_url = f"https://www.kwai.com/search?keyword={query.replace(' ', '%20')}&tab=user"
-            found.append({
-                "source": "kwai",
-                "username": None,
-                "display_name": None,
-                "bio": None,
-                "photo_url": None,
-                "followers": None,
-                "following": None,
-                "url": search_url,
-                "note": "Perfil nao confirmado — verifique manualmente",
-            })
+            found.append(
+                {
+                    "source": "kwai",
+                    "username": None,
+                    "display_name": None,
+                    "bio": None,
+                    "photo_url": None,
+                    "followers": None,
+                    "following": None,
+                    "url": search_url,
+                    "note": "Perfil nao confirmado — verifique manualmente",
+                }
+            )
 
         return found

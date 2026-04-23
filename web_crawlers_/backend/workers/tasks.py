@@ -23,24 +23,25 @@ from scrapers.linkedin.scraper import LinkedInScraper
 from scrapers.tiktok.scraper import TikTokScraper
 from scrapers.wikipedia.scraper import WikipediaScraper
 
-redis_host = os.getenv('REDIS_HOST', 'localhost')
+redis_host = os.getenv("REDIS_HOST", "localhost")
 app = Celery(
-    'osint',
-    broker=f'redis://{redis_host}:6379/0',
-    result_backend=f'redis://{redis_host}:6379/0',  # Fix Bug 3:
+    "osint",
+    broker=f"redis://{redis_host}:6379/0",
+    result_backend=f"redis://{redis_host}:6379/0",  # Fix Bug 3:
     # habilita consulta de status pelo Celery
 )
 
-register(GoogleScraper())     # ✅ HABILITADO - Com proxy Tor
+register(GoogleScraper())  # ✅ HABILITADO - Com proxy Tor
 register(InstagramScraper())
 register(JusbrasilScraper())
-register(DOUScraper())        # ✅ Diário Oficial da União
-register(DODFScraper())       # ✅ Diário Oficial DF
+register(DOUScraper())  # ✅ Diário Oficial da União
+register(DODFScraper())  # ✅ Diário Oficial DF
 register(WikipediaScraper())  # ✅ Wikipedia - API MediaWiki
-register(TikTokScraper())    # ✅ TikTok - perfil público (bio, foto, seguidores)
-register(KwaiScraper())     # ✅ Kwai - perfil público (bio, foto, seguidores)
-register(LinkedInScraper()) # ✅ LinkedIn - perfil público (bio, headline, localização)
-register(FacebookScraper()) # ✅ Facebook - pages públicas e perfis (bio, foto, seguidores)
+register(TikTokScraper())  # ✅ TikTok - perfil público (bio, foto, seguidores)
+register(KwaiScraper())  # ✅ Kwai - perfil público (bio, foto, seguidores)
+register(LinkedInScraper())  # ✅ LinkedIn - perfil público (bio, headline, localização)
+register(FacebookScraper())  # ✅ Facebook - pages públicas e perfis (bio, foto, seguidores)
+
 
 @app.task
 def run_search(query: str, user_data: dict = None, search_type: str = None):
@@ -48,13 +49,13 @@ def run_search(query: str, user_data: dict = None, search_type: str = None):
     results = {}
 
     # Log de auditoria
-    log({'action': 'search_started', 'query': query, 'user': user_data, 'intent': intent})
+    log({"action": "search_started", "query": query, "user": user_data, "intent": intent})
 
     scraper_timeout = 20  # segundos máximos por scraper
 
     for scraper in all_scrapers():
         try:
-            if intent['type'] not in scraper.supported_types:
+            if intent["type"] not in scraper.supported_types:
                 print(f"Skipping scraper {scraper.name} for intent type {intent['type']}")
                 continue
 
@@ -74,23 +75,23 @@ def run_search(query: str, user_data: dict = None, search_type: str = None):
             results[scraper.name] = scraper_results
 
             # Captura de evidências (RF04): screenshot do 1º resultado por scraper
-            task_id = run_search.request.id or 'local'
+            task_id = run_search.request.id or "local"
             for item in scraper_results[:1]:
                 try:
-                    url = item.get('url', '')
-                    if url and not url.endswith('?') and 'search' not in url.lower()[:40]:
-                        item['evidence'] = capture(url, task_id, scraper.name)
+                    url = item.get("url", "")
+                    if url and not url.endswith("?") and "search" not in url.lower()[:40]:
+                        item["evidence"] = capture(url, task_id, scraper.name)
                     else:
-                        item['evidence'] = {'error': 'url_is_search_page'}
-                    item['ts'] = int(time.time())
+                        item["evidence"] = {"error": "url_is_search_page"}
+                    item["ts"] = int(time.time())
                 except Exception as ex:
                     print(f"Evidence capture error: {ex}")
-                    item['evidence'] = {'error': str(ex)}
+                    item["evidence"] = {"error": str(ex)}
 
         except Exception as e:
             print(f"Scraper {scraper.name} error: {str(e)}")
             results[scraper.name] = []
-            log({'action': 'scraper_error', 'scraper': scraper.name, 'error': str(e)})
+            log({"action": "scraper_error", "scraper": scraper.name, "error": str(e)})
 
     aggregated = aggregate(results)
 
@@ -98,26 +99,23 @@ def run_search(query: str, user_data: dict = None, search_type: str = None):
     graph_data = infer(aggregated)
     timeline_data = build(aggregated)
 
-    log({'action': 'search_completed', 'query': query, 'results_count': len(aggregated)})
+    log({"action": "search_completed", "query": query, "results_count": len(aggregated)})
 
-    final_result = {
-        'results': aggregated,
-        'graph': graph_data,
-        'timeline': timeline_data
-    }
+    final_result = {"results": aggregated, "graph": graph_data, "timeline": timeline_data}
 
     # Gerar Dossiê PDF Automático (RF05)
     try:
         from pdf_service import gerar_pdf
+
         dossie_data = {
-            'id': run_search.request.id,
-            'query': query,
-            'tipo': intent['type'],
-            'total_achados': len(aggregated),
-            'data': time.strftime("%d/%m/%Y %H:%M:%S")
+            "id": run_search.request.id,
+            "query": query,
+            "tipo": intent["type"],
+            "total_achados": len(aggregated),
+            "data": time.strftime("%d/%m/%Y %H:%M:%S"),
         }
         pdf_path = gerar_pdf(dossie_data)
-        final_result['dossie_pdf'] = pdf_path
+        final_result["dossie_pdf"] = pdf_path
         print(f"Dossier generated: {pdf_path}")
     except Exception as e:
         print(f"PDF generation error: {e}")
@@ -125,7 +123,8 @@ def run_search(query: str, user_data: dict = None, search_type: str = None):
     # Armazenar no Redis para cache
     try:
         import redis
-        redis_host = os.getenv('REDIS_HOST', 'localhost')
+
+        redis_host = os.getenv("REDIS_HOST", "localhost")
         r = redis.Redis(host=redis_host, port=6379, db=0)
         # Serializar como JSON
         r.setex(f"task:{run_search.request.id}", 3600, json.dumps(final_result))  # 1 hora expira

@@ -12,6 +12,7 @@ try:
     import asyncio
 
     from playwright.async_api import async_playwright
+
     PLAYWRIGHT_AVAILABLE = True
 except ImportError:
     PLAYWRIGHT_AVAILABLE = False
@@ -34,13 +35,13 @@ def _username_candidates(name: str) -> list:
 
     slugged = [_slugify(p) for p in parts]
     first = slugged[0]
-    last  = slugged[-1] if len(slugged) > 1 else ""
+    last = slugged[-1] if len(slugged) > 1 else ""
 
     candidates = []
     if last:
         candidates += [
             f"{first}-{last}",
-            f"{first[0]}-{last}",   # inicial-sobrenome (ex: j-silva)
+            f"{first[0]}-{last}",  # inicial-sobrenome (ex: j-silva)
             f"{first}.{last}",
             f"{first}{last}",
         ]
@@ -120,7 +121,7 @@ class LinkedInScraper(BaseScraper):
     def _parse_jsonld(self, person: dict, profile_url: str, username: str) -> dict:
         interactions = person.get("interactionStatistic", [])
         followers = 0
-        for stat in (interactions if isinstance(interactions, list) else []):
+        for stat in interactions if isinstance(interactions, list) else []:
             if stat.get("interactionType") == "https://schema.org/FollowAction":
                 followers = stat.get("userInteractionCount", 0)
 
@@ -136,18 +137,20 @@ class LinkedInScraper(BaseScraper):
             "bio": person.get("description", ""),
             "headline": job_title,
             "location": person.get("address", {}).get("addressLocality", "")
-                        if isinstance(person.get("address"), dict) else "",
+            if isinstance(person.get("address"), dict)
+            else "",
             "photo_url": person.get("image", {}).get("contentUrl", "")
-                         if isinstance(person.get("image"), dict) else person.get("image", ""),
+            if isinstance(person.get("image"), dict)
+            else person.get("image", ""),
             "followers": followers,
             "connections": person.get("numberOfConnections"),
             "url": profile_url,
         }
 
     def _parse_meta(self, soup: BeautifulSoup, profile_url: str, username: str) -> dict | None:
-        title       = soup.find("meta", property="og:title") or soup.find("title")
+        title = soup.find("meta", property="og:title") or soup.find("title")
         description = soup.find("meta", property="og:description")
-        image       = soup.find("meta", property="og:image")
+        image = soup.find("meta", property="og:image")
 
         # Se a pagina pedir login e nao tiver titulo util, descarta
         name_text = ""
@@ -162,9 +165,9 @@ class LinkedInScraper(BaseScraper):
         desc = (description.get("content") or "") if description else ""
         headline, bio = "", desc
         if " - " in desc:
-            parts    = desc.split(" - ", 1)
+            parts = desc.split(" - ", 1)
             headline = parts[0].strip()
-            bio      = parts[1].strip()
+            bio = parts[1].strip()
 
         return {
             "source": "linkedin",
@@ -219,8 +222,9 @@ class LinkedInScraper(BaseScraper):
             f"?keywords={query.replace(' ', '%20')}&origin=GLOBAL_SEARCH_HEADER"
         )
         try:
-            r = requests.get(search_url, headers=self._headers(),
-                             proxies=self._proxies(), timeout=6)
+            r = requests.get(
+                search_url, headers=self._headers(), proxies=self._proxies(), timeout=6
+            )
             if r.status_code != 200:
                 return [search_url]
 
@@ -262,8 +266,11 @@ class LinkedInScraper(BaseScraper):
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=True,
-                args=["--no-sandbox", "--disable-setuid-sandbox",
-                      "--disable-blink-features=AutomationControlled"],
+                args=[
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-blink-features=AutomationControlled",
+                ],
             )
             ctx = await browser.new_context(
                 user_agent=self.USER_AGENTS[0],
@@ -278,7 +285,7 @@ class LinkedInScraper(BaseScraper):
                 await page.goto(url, wait_until="domcontentloaded", timeout=20000)
                 # Aguarda um pouco para JS renderizar
                 await page.wait_for_timeout(2000)
-                html   = await page.content()
+                html = await page.content()
                 result = self._parse_html(html, url, username)
                 if result and result.get("display_name"):
                     return result
@@ -328,18 +335,20 @@ class LinkedInScraper(BaseScraper):
                 f"https://www.linkedin.com/search/results/people/"
                 f"?keywords={query.replace(' ', '%20')}"
             )
-            found.append({
-                "source": "linkedin",
-                "username": None,
-                "display_name": None,
-                "bio": None,
-                "headline": None,
-                "location": None,
-                "photo_url": None,
-                "followers": None,
-                "connections": None,
-                "url": search_url,
-                "note": "Perfil nao confirmado — LinkedIn exige login para dados completos",
-            })
+            found.append(
+                {
+                    "source": "linkedin",
+                    "username": None,
+                    "display_name": None,
+                    "bio": None,
+                    "headline": None,
+                    "location": None,
+                    "photo_url": None,
+                    "followers": None,
+                    "connections": None,
+                    "url": search_url,
+                    "note": "Perfil nao confirmado — LinkedIn exige login para dados completos",
+                }
+            )
 
         return found

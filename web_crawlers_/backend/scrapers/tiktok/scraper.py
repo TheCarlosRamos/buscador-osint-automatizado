@@ -13,6 +13,7 @@ try:
     import asyncio
 
     from playwright.async_api import async_playwright
+
     PLAYWRIGHT_AVAILABLE = True
 except ImportError:
     PLAYWRIGHT_AVAILABLE = False
@@ -20,9 +21,9 @@ except ImportError:
 
 def _slugify(text: str) -> str:
     """Remove acentos e caracteres especiais para gerar possíveis usernames."""
-    text = unicodedata.normalize('NFKD', text)
-    text = text.encode('ascii', 'ignore').decode('ascii')
-    text = re.sub(r'[^a-z0-9._]', '', text.lower())
+    text = unicodedata.normalize("NFKD", text)
+    text = text.encode("ascii", "ignore").decode("ascii")
+    text = re.sub(r"[^a-z0-9._]", "", text.lower())
     return text
 
 
@@ -32,7 +33,7 @@ def _username_candidates(name: str) -> list:
     if not parts:
         return []
 
-    base = _slugify(name.replace(' ', ''))
+    base = _slugify(name.replace(" ", ""))
     candidates = [base]
 
     if len(parts) >= 2:
@@ -192,8 +193,11 @@ class TikTokScraper(BaseScraper):
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=True,
-                args=["--no-sandbox", "--disable-setuid-sandbox",
-                      "--disable-blink-features=AutomationControlled"],
+                args=[
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-blink-features=AutomationControlled",
+                ],
             )
             ctx = await browser.new_context(
                 user_agent=self.USER_AGENTS[0],
@@ -264,16 +268,18 @@ class TikTokScraper(BaseScraper):
         if not found:
             # Retorna ao menos o link de busca na plataforma
             search_url = f"https://www.tiktok.com/search/user?q={query.replace(' ', '%20')}"
-            found.append({
-                "source": "tiktok",
-                "username": None,
-                "display_name": None,
-                "bio": None,
-                "photo_url": None,
-                "followers": None,
-                "following": None,
-                "url": search_url,
-                "note": "Perfil não confirmado — verifique manualmente",
-            })
+            found.append(
+                {
+                    "source": "tiktok",
+                    "username": None,
+                    "display_name": None,
+                    "bio": None,
+                    "photo_url": None,
+                    "followers": None,
+                    "following": None,
+                    "url": search_url,
+                    "note": "Perfil não confirmado — verifique manualmente",
+                }
+            )
 
         return found

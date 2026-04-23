@@ -13,7 +13,7 @@ from typing import Any
 class ScraperResult:
     """Resultado padronizado de scraper"""
 
-    REQUIRED_FIELDS = ['source', 'type', 'value', 'url']
+    REQUIRED_FIELDS = ["source", "type", "value", "url"]
 
     def __init__(self, source: str, data: dict[str, Any]):
         self.source = source
@@ -29,10 +29,10 @@ class ScraperResult:
     def to_dict(self) -> dict[str, Any]:
         """Converte para dicionário padronizado"""
         result = {
-            'source': self.source,
-            'hash': self.hash,
-            'timestamp': self.timestamp,
-            **self.data
+            "source": self.source,
+            "hash": self.hash,
+            "timestamp": self.timestamp,
+            **self.data,
         }
 
         # Valida campos obrigatórios
@@ -49,6 +49,7 @@ class ScraperResult:
             return True
         except ValueError:
             return False
+
 
 class BaseScraper(ABC):
     """Classe base para scrapers idempotentes"""
@@ -68,15 +69,15 @@ class BaseScraper(ABC):
         for item in raw_results:
             try:
                 # Limpeza básica
-                if 'title' in item:
-                    item['title'] = self._clean_text(item['title'])
-                if 'description' in item:
-                    item['description'] = self._clean_text(item['description'])
+                if "title" in item:
+                    item["title"] = self._clean_text(item["title"])
+                if "description" in item:
+                    item["description"] = self._clean_text(item["description"])
 
                 # Garante campos obrigatórios
-                item.setdefault('source', self.name)
-                item.setdefault('type', 'unknown')
-                item.setdefault('value', '')
+                item.setdefault("source", self.name)
+                item.setdefault("type", "unknown")
+                item.setdefault("value", "")
 
                 normalized.append(item)
             except Exception as e:
@@ -107,10 +108,10 @@ class BaseScraper(ABC):
             return ""
 
         # Remove espaços extras
-        text = re.sub(r'\s+', ' ', text.strip())
+        text = re.sub(r"\s+", " ", text.strip())
 
         # Remove caracteres especiais perigosos
-        text = re.sub(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', '', text)
+        text = re.sub(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]", "", text)
 
         return text
 
@@ -151,9 +152,9 @@ class BaseScraper(ABC):
     def get_status(self) -> dict[str, Any]:
         """Status do scraper"""
         return {
-            'name': self.name,
-            'session_active': self.session is not None,
-            'last_run': getattr(self, '_last_run', None)
+            "name": self.name,
+            "session_active": self.session is not None,
+            "last_run": getattr(self, "_last_run", None),
         }
 
     def cleanup(self):
