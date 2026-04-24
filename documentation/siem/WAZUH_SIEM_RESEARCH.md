@@ -626,6 +626,22 @@ The MinIO quarantine active-response script (triggered by rule 100004) must:
 
 ---
 
+## 10. Implementation TODOs
+
+The following phases must be completed to fully operationalize the Wazuh integration.
+Each phase maps directly to the effort estimates and target weeks in [Section 6 — Implementation Timeline](#6-implementation-timeline).
+
+| # | Phase | Scope | Responsible |
+|---|-------|-------|-------------|
+| 1 | **Phase 1** — Research & local setup | Wazuh single-node stack running locally (no agents) | |
+| 2 | **Phase 2** — First agent | Install agent on FastAPI container; verify active in dashboard; change default credentials | |
+| 3 | **Phase 3** — Log ingestion | Wire `structlog` logs + PostgreSQL `pgaudit` + MinIO audit logs into agents | |
+| 4 | **Phase 4** — Custom rules | Write, load, and test all 4 `osint_rules.xml` rule categories in the live environment | |
+| 5 | **Phase 5** — Incident response | Configure webhook/email alerts; write MinIO quarantine active-response script | |
+| 6 | **Phase 6** — Validation | Run synthetic failed-login test; confirm alert fires within 60 s; document results | |
+
+---
+
 ## References
 
 - [Wazuh Official Documentation](https://documentation.wazuh.com/current/)

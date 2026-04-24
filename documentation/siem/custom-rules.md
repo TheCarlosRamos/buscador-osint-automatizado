@@ -1,7 +1,7 @@
 # Custom Alert Rules Documentation
 
 **Project:** Buscador OSINT Automatizado (PCDF / UnB)
-**Rules file:** `infra/wazuh/rules/osint_rules.xml`
+**Rules file:** `infra/wazuh/rules/osint_rules.xml` _(planned — not yet in the repository; see [implementation TODOs](./research/WAZUH_SIEM_RESEARCH.md#10-implementation-todos))_
 **Group namespace:** `osint,pcdf,`
 **Last updated:** 2026-04-22
 
@@ -26,7 +26,7 @@
 
 Custom rules extend Wazuh's built-in ruleset with OSINT-specific detection logic. All custom rules for this project use IDs in the range **100001–100999**, following the Wazuh convention for local rules (100000+).
 
-Rules are stored in `infra/wazuh/rules/osint_rules.xml` and volume-mounted read-only into the manager container at `/var/ossec/etc/rules/osint_rules.xml`.
+Rules are stored in `infra/wazuh/rules/osint_rules.xml` _(planned — not yet in the repository; see [implementation TODOs](./research/WAZUH_SIEM_RESEARCH.md#10-implementation-todos))_ and volume-mounted read-only into the manager container at `/var/ossec/etc/rules/osint_rules.xml`.
 
 ### Rule severity levels (Wazuh scale 1–15)
 
