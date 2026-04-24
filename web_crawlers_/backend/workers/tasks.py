@@ -1,8 +1,19 @@
 import json
 import os
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+VECTOR_GRAPH_DIR = os.path.join(ROOT_DIR, "vector-graph-database")
+if os.path.isdir(VECTOR_GRAPH_DIR) and VECTOR_GRAPH_DIR not in sys.path:
+    sys.path.insert(0, VECTOR_GRAPH_DIR)
+
+try:
+    from vector_graph_database.integration import VectorGraphBridge
+except ImportError:
+    VectorGraphBridge = None
 
 from analysis.inference import infer
 from analysis.timeline import build
@@ -98,6 +109,14 @@ def run_search(query: str, user_data: dict = None, search_type: str = None):
     # Análise de inteligência
     graph_data = infer(aggregated)
     timeline_data = build(aggregated)
+
+    if VectorGraphBridge is not None:
+        try:
+            bridge = VectorGraphBridge()
+            bridge.ingest_items(aggregated)
+            bridge.export_graph(graph_data)
+        except Exception as e:
+            print(f"Vector-graph integration failed: {e}")
 
     log({"action": "search_completed", "query": query, "results_count": len(aggregated)})
 
