@@ -111,8 +111,8 @@ Cardinalidade: 1:n
 
 ## Modelo Entidade-Relacionamento
 
-Documento base para o modelo entidade-relacionamento do sistema.
+![Diagrama Entidade-Relacionamento](../diagrams/Diagrama_Entidade_Relacionamento.png)
 
 ## Diagrama Lógico de Dados
 
-Documento base para o diagrama lógico de dados do sistema.
+![Diagrama Lógico de Dados](../diagrams/Diagrama_Logico_Dados.png)
