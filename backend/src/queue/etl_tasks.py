@@ -277,9 +277,7 @@ def _upsert_person(session, search_id: int, person: dict[str, Any]) -> int:
     existing: Person | None = None
     if dedup_key:
         existing = (
-            session.query(Person)
-            .filter(Person.search_id == search_id, Person.name_dedup_key == dedup_key)
-            .first()
+            session.query(Person).filter(Person.search_id == search_id, Person.name_dedup_key == dedup_key).first()
         )
 
     if existing is None:

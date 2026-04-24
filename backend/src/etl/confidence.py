@@ -26,5 +26,5 @@ def compute_confidence(person: dict[str, Any], source: str) -> float:
         elif isinstance(value, (list, dict)) and len(value) > 0:
             filled += 1
     completeness = filled / len(_SCORED_FIELDS)
-    score = weight * (completeness ** rules.completeness_factor)
+    score = weight * (completeness**rules.completeness_factor)
     return round(max(0.0, min(1.0, score)), 3)

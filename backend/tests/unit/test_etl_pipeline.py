@@ -74,9 +74,7 @@ def _b64(data: bytes) -> str:
 
 
 @pytest.mark.unit
-def test_pipeline_loads_person_evidence_and_audit_rows(
-    sqlite_session, eager_celery, mock_minio
-):
+def test_pipeline_loads_person_evidence_and_audit_rows(sqlite_session, eager_celery, mock_minio):
     from src.queue.etl_tasks import run_pipeline
 
     result = ScraperResult(
@@ -135,9 +133,7 @@ def test_pipeline_loads_person_evidence_and_audit_rows(
 
 
 @pytest.mark.unit
-def test_pipeline_ignores_malformed_media_without_crashing(
-    sqlite_session, eager_celery, mock_minio
-):
+def test_pipeline_ignores_malformed_media_without_crashing(sqlite_session, eager_celery, mock_minio):
     from src.queue.etl_tasks import run_pipeline
 
     result = ScraperResult(

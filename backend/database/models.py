@@ -75,9 +75,7 @@ class Evidence(Base):
 
 class Person(Base):
     __tablename__ = "persons"
-    __table_args__ = (
-        Index("ix_persons_search_name", "search_id", "full_name_normalized"),
-    )
+    __table_args__ = (Index("ix_persons_search_name", "search_id", "full_name_normalized"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)

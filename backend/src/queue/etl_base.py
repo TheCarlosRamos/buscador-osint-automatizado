@@ -28,9 +28,7 @@ class BaseETLTask(Task):
         self._start_time = time.monotonic()
         logger.info("etl_task_started", task_name=self.name, task_id=task_id)
 
-    def after_return(
-        self, status: str, retval: Any, task_id: str, args: tuple, kwargs: dict, einfo: Any
-    ) -> None:
+    def after_return(self, status: str, retval: Any, task_id: str, args: tuple, kwargs: dict, einfo: Any) -> None:
         elapsed = time.monotonic() - self._start_time if self._start_time else 0.0
         logger.info(
             "etl_task_completed",
