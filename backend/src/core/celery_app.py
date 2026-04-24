@@ -34,6 +34,7 @@ app.conf.update(
     task_routes={
         "src.queue.*scraper*": {"queue": "scrapers"},
         "src.queue.*evidence*": {"queue": "evidence"},
+        "src.queue.etl.*": {"queue": "etl"},
     },
     **beat_conf,
 )
