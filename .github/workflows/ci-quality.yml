@@ -2,9 +2,9 @@ name: CI Quality & Security
 
 on:
   push:
-    branches: [main, web_crawlers]
+    branches: [main, web_crawlers, vector-database-graph]
   pull_request:
-    branches: [main, web_crawlers]
+    branches: [main, web_crawlers, vector-database-graph]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
