@@ -86,6 +86,37 @@ Este é o módulo RAG (Retrieval-Augmented Generation) do Buscador OSINT Automat
 | **Resiliência (RNF05)** | Testes validam comportamento com scraps parciais ou inválidos. |
 | **CI/CD friendly** | Roda em container sem infraestrutura externa complexa. |
 
+## Testes
+
+1.  **Executar todos os testes (Unitários e Integração):**
+    ```bash
+    poetry run pytest tests/ -v
+    ```
+
+2.  **Executar apenas testes de integração:**
+    ```bash
+    poetry run pytest tests/integration/ -v
+    ```
+
+3.  **Verificar qualidade e segurança (Lint/Security):**
+    ```bash
+    # Lint e Formatação (Ruff)
+    poetry run ruff check .
+    poetry run ruff format --check .
+
+    # Segurança (Bandit)
+    poetry run bandit -r src/ -ll
+    ```
+
+## Vantagens desta Abordagem de Testes
+
+| Aspecto | Benefício |
+|---------|-----------|
+| **Isolamento** | Não depende de MinIO real, Neo4j, ou Redis para testes de pipeline. |
+| **Velocidade** | Qdrant em memória (`:memory:`), mocks síncronos. |
+| **Resiliência (RNF05)** | Testes validam comportamento com scraps parciais ou inválidos. |
+| **CI/CD friendly** | Roda em container sem infraestrutura externa complexa. |
+
 ## Stack
 
 | Categoria | Tecnologia | Justificativa |
