@@ -2,14 +2,16 @@ import json
 import os
 
 import pytest
-from loguru import logger
+import structlog
 from qdrant_client import QdrantClient
 
 from src.config import settings
 from src.services.ingestion.chunker import SemanticChunker
 from src.services.ingestion.embedder import Embedder
-from src.services.ingestion.loader import MinIOLoader
+from src.services.ingestion.loader import SeaweedFSLoader
 from src.services.ingestion.qdrant_indexer import QdrantIndexer
+
+logger = structlog.get_logger(__name__)
 
 # Detect if running in CI environment
 IS_CI = os.getenv("CI", "false").lower() == "true"
@@ -41,9 +43,9 @@ def mock_scraps_batch():
 
 
 @pytest.fixture
-def minio_loader(mock_scraps_batch):
-    """Fixture para o MinIOLoader real ou mock em CI."""
-    loader = MinIOLoader()
+def seaweedfs_loader(mock_scraps_batch):
+    """Fixture para o SeaweedFSLoader real ou mock em CI."""
+    loader = SeaweedFSLoader()
 
     if IS_CI:
         from unittest.mock import MagicMock
@@ -75,14 +77,14 @@ def minio_loader(mock_scraps_batch):
 
     # Garantir que o bucket existe (Ambiente local)
     try:
-        loader.s3_client.create_bucket(Bucket=settings.MINIO_BUCKET_NAME)
+        loader.s3_client.create_bucket(Bucket=settings.SEAWEEDFS_BUCKET_NAME)
     except Exception as e:
-        logger.debug(f"Bucket might already exist: {e}")
+        logger.debug("bucket_might_already_exist", error=str(e))
 
     # Upload de scraps de teste
     for scrap in mock_scraps_batch:
         loader.s3_client.put_object(
-            Bucket=settings.MINIO_BUCKET_NAME,
+            Bucket=settings.SEAWEEDFS_BUCKET_NAME,
             Key=f"{scrap['id']}.json",
             Body=json.dumps(scrap).encode("utf-8"),
         )
@@ -160,19 +162,19 @@ def managed_collection(qdrant_client_fixture):
     if not IS_CI:  # Não precisamos limpar no mock
         for name in collections_to_delete:
             try:
-                logger.info(f"[TEST] Cleaning up collection: {name}")
+                logger.info("cleaning_up_collection", collection_name=name)
                 qdrant_client_fixture.delete_collection(name)
             except Exception as e:
-                logger.warning(f"[TEST] Failed to cleanup collection {name}: {e}")
+                logger.warning("failed_to_cleanup_collection", collection_name=name, error=str(e))
 
 
 @pytest.fixture
-def pipeline_components(minio_loader, qdrant_client_fixture):
+def pipeline_components(seaweedfs_loader, qdrant_client_fixture):
     """Todos os componentes da pipeline usando instâncias reais."""
     indexer = QdrantIndexer()
     indexer.client = qdrant_client_fixture
     return {
-        "loader": minio_loader,
+        "loader": seaweedfs_loader,
         "chunker": SemanticChunker(chunk_size=100, chunk_overlap=0),
         "embedder": Embedder(model_name="paraphrase-multilingual-MiniLM-L12-v2"),
         "indexer": indexer,

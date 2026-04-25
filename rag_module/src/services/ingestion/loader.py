@@ -2,41 +2,47 @@ import json
 from typing import Any
 
 import boto3
+import structlog
+from botocore.config import Config
 from botocore.exceptions import ClientError
-from loguru import logger
 
 from src.config import settings
 
+logger = structlog.get_logger(__name__)
 
-class MinIOLoader:
-    def __init__(self):
+
+class SeaweedFSLoader:
+    """Service to load scraps from SeaweedFS."""
+
+    def __init__(self) -> None:
         self.s3_client = boto3.client(
             "s3",
-            endpoint_url=settings.MINIO_ENDPOINT_URL,
-            aws_access_key_id=settings.MINIO_ACCESS_KEY,
-            aws_secret_access_key=settings.MINIO_SECRET_KEY,
-            region_name=settings.MINIO_REGION_NAME,
+            endpoint_url=settings.SEAWEEDFS_ENDPOINT_URL,
+            aws_access_key_id=settings.SEAWEEDFS_ACCESS_KEY,
+            aws_secret_access_key=settings.SEAWEEDFS_SECRET_KEY,
+            region_name=settings.SEAWEEDFS_REGION_NAME,
+            config=Config(s3={"addressing_style": "path"}),
         )
-        self.bucket_name = settings.MINIO_BUCKET_NAME
+        self.bucket_name = settings.SEAWEEDFS_BUCKET_NAME
 
     def download_scrap(self, scrap_id: str) -> dict[str, Any] | None:
         """
-        Downloads a single JSON scrap from MinIO.
+        Downloads a single JSON scrap from SeaweedFS.
         """
         object_key = f"{scrap_id}.json"
         try:
-            logger.info(f"[INGESTION] Loading scrap: {object_key}")
+            logger.info("loading_scrap", object_key=object_key)
             response = self.s3_client.get_object(Bucket=self.bucket_name, Key=object_key)
             content = response["Body"].read().decode("utf-8")
             return json.loads(content)
         except ClientError as e:
-            logger.error(f"[INGESTION] Failed to download {object_key}: {e}")
+            logger.error("failed_to_download_scrap", object_key=object_key, error=str(e))
             return None
         except json.JSONDecodeError as e:
-            logger.error(f"[INGESTION] Failed to parse JSON for {object_key}: {e}")
+            logger.error("failed_to_parse_json", object_key=object_key, error=str(e))
             return None
-        except Exception as e:
-            logger.error(f"[INGESTION] Unexpected error loading {object_key}: {e}")
+        except Exception as e:  # noqa: BLE001
+            logger.error("unexpected_error_loading", object_key=object_key, error=str(e))
             return None
 
     def load_scraps(self, scrap_ids: list[str]) -> list[dict[str, Any]]:

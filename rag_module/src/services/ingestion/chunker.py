@@ -1,13 +1,17 @@
 from typing import Any
 
+import structlog
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from loguru import logger
 
 from src.config import settings
 
+logger = structlog.get_logger(__name__)
+
 
 class SemanticChunker:
-    def __init__(self, chunk_size: int | None = None, chunk_overlap: int | None = None):
+    """Service to split text into semantic chunks."""
+
+    def __init__(self, chunk_size: int | None = None, chunk_overlap: int | None = None) -> None:
         self.text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size or settings.CHUNK_SIZE,
             chunk_overlap=chunk_overlap if chunk_overlap is not None else settings.CHUNK_OVERLAP,
@@ -21,7 +25,7 @@ class SemanticChunker:
         """
         text = scrap_data.get("text") or scrap_data.get("content") or scrap_data.get("raw_text")
         if not text:
-            logger.warning(f"[INGESTION] No text content found in scrap {scrap_id}")
+            logger.warning("no_text_content", scrap_id=scrap_id)
             return []
 
         metadata_source = {
@@ -32,7 +36,7 @@ class SemanticChunker:
         }
 
         chunks = self.text_splitter.split_text(text)
-        logger.info(f"[INGESTION] Chunked scrap {scrap_id} into {len(chunks)} chunks")
+        logger.info("chunked_scrap", scrap_id=scrap_id, num_chunks=len(chunks))
 
         chunked_data = []
         for i, chunk_text in enumerate(chunks):

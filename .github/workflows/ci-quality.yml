@@ -133,14 +133,14 @@ jobs:
       - name: Run RAG Module tests
         env:
           REDIS_URL: redis://localhost:6379/0
-          MINIO_ENDPOINT_URL: http://localhost:9000
+          SEAWEEDFS_ENDPOINT_URL: http://localhost:8333
           QDRANT_HOST: localhost
           QDRANT_PORT: 6333
           CI: "true" # Use mocked services in CI
         run: |
           cd rag_module
           poetry install
-          poetry run pytest tests/ -v
+          poetry run pytest --cov=src --cov-report=xml --cov-report=html --cov-report=term-missing -v
 
       - name: Upload coverage report
         if: always()
@@ -150,4 +150,6 @@ jobs:
           path: |
             backend/coverage.xml
             backend/htmlcov/
+            rag_module/coverage.xml
+            rag_module/htmlcov/
           retention-days: 30

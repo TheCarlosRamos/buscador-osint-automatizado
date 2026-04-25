@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from loguru import logger
+import structlog
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = structlog.get_logger(__name__)
 
 
 class VaultSettings(BaseSettings):
@@ -41,11 +43,11 @@ class VaultClient:
         self._initialized = True
 
         if not self._settings.enabled:
-            logger.info("[VAULT] Vault integration disabled, using env var fallback")
+            logger.info("vault_disabled", msg="Vault integration disabled, using env var fallback")
             return False
 
         try:
-            import hvac
+            import hvac  # noqa: PLC0415
 
             self._client = hvac.Client(
                 url=self._settings.addr,
@@ -53,13 +55,13 @@ class VaultClient:
                 timeout=self._settings.timeout,
             )
             if not self._client.is_authenticated():
-                logger.warning(f"[VAULT] Vault auth failed at {self._settings.addr}")
+                logger.warning("vault_auth_failed", addr=self._settings.addr)
                 self._client = None
                 return False
-            logger.info(f"[VAULT] Vault connected to {self._settings.addr}")
+            logger.info("vault_connected", addr=self._settings.addr)
             return True
-        except Exception as exc:
-            logger.warning(f"[VAULT] Vault connection failed at {self._settings.addr}: {exc}")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("vault_connection_failed", addr=self._settings.addr, error=str(exc))
             self._client = None
             return False
 
@@ -75,16 +77,16 @@ class VaultClient:
                 mount_point=mount,
             )
             return response.get("data", {}).get("data", {})
-        except Exception as exc:
-            logger.warning(f"[VAULT] Vault read failed for {path}: {exc}")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("vault_read_failed", path=path, error=str(exc))
             return {}
 
     def get_rag_secrets(self) -> dict[str, Any]:
         """Resolve RAG secrets from Vault or fall back to env vars."""
         secrets = self.read_secret(self._settings.rag_path)
         if secrets:
-            logger.info("[VAULT] RAG secrets loaded from Vault")
+            logger.info("rag_secrets_from_vault")
             return secrets
 
-        logger.info("[VAULT] Using environment variables for secrets")
+        logger.info("rag_secrets_from_env")
         return {}

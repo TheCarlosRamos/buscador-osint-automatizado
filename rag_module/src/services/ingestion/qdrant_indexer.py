@@ -1,17 +1,21 @@
 import uuid
 from typing import Any
 
-from loguru import logger
+import structlog
 from qdrant_client.http import models
 
 from src.db.qdrant_client import get_qdrant_client
 
+logger = structlog.get_logger(__name__)
+
 
 class QdrantIndexer:
-    def __init__(self):
+    """Service to index embeddings into Qdrant."""
+
+    def __init__(self) -> None:
         self.client = get_qdrant_client()
 
-    def ensure_collection(self, collection_name: str, vector_size: int):
+    def ensure_collection(self, collection_name: str, vector_size: int) -> None:
         """
         Creates collection if it doesn't exist.
         """
@@ -19,7 +23,7 @@ class QdrantIndexer:
         exists = any(c.name == collection_name for c in collections)
 
         if not exists:
-            logger.info(f"[INGESTION] Creating collection: {collection_name} (size={vector_size})")
+            logger.info("creating_collection", collection_name=collection_name, size=vector_size)
             self.client.create_collection(
                 collection_name=collection_name,
                 vectors_config=models.VectorParams(size=vector_size, distance=models.Distance.COSINE),
@@ -31,7 +35,7 @@ class QdrantIndexer:
         collection_name: str,
         inquiry_id: str,
         vector_size: int,
-    ):
+    ) -> None:
         """
         Indexes chunks into Qdrant.
         """
@@ -60,5 +64,5 @@ class QdrantIndexer:
 
             points.append(models.PointStruct(id=deterministic_id, vector=chunk["embedding"], payload=payload))
 
-        logger.info(f"[INGESTION] Upserting {len(points)} points to {collection_name}")
+        logger.info("upserting_points", num_points=len(points), collection_name=collection_name)
         self.client.upsert(collection_name=collection_name, points=points)

@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 from src.workers.tasks import _process_scraps_logic
 
 
-@patch("src.workers.tasks.MinIOLoader")
+@patch("src.workers.tasks.SeaweedFSLoader")
 @patch("src.workers.tasks.SemanticChunker")
 @patch("src.workers.tasks.Embedder")
 @patch("src.workers.tasks.QdrantIndexer")
