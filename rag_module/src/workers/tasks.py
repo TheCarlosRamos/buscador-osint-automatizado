@@ -2,6 +2,7 @@ import time
 
 import structlog
 
+from src.services.extraction.ner_spacy import EntityExtractor
 from src.services.ingestion.chunker import SemanticChunker
 from src.services.ingestion.embedder import Embedder
 from src.services.ingestion.loader import SeaweedFSLoader
@@ -22,9 +23,10 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
     1. Baixar JSONs do SeaweedFS
     2. Extrair conteúdo textual de cada scrap
     3. Aplicar chunking semântico
-    4. Gerar embeddings
-    5. Indexar chunks no Qdrant
-    6. Atualizar status do job
+    4. Extrair entidades e relações
+    5. Gerar embeddings usando rag_text
+    6. Indexar chunks enriquecidos no Qdrant
+    7. Atualizar status do job
     """
     if not scrap_ids:
         logger.warning("empty_scrap_ids", inquiry_id=inquiry_id)
@@ -39,6 +41,7 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
 
     loader = SeaweedFSLoader()
     chunker = SemanticChunker()
+    extractor = EntityExtractor()
     embedder = Embedder()
     indexer = QdrantIndexer()
 
@@ -79,20 +82,35 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
         meta={
             "current": 2,
             "total": total_scraps,
+            "stage": "EXTRACTION",
+            "inquiry_id": inquiry_id,
+        },
+    )
+    logger.info("starting_extraction_stage", num_chunks=len(all_chunks))
+    extraction_start = time.time()
+    enriched_chunks = extractor.enrich_chunks(all_chunks)
+    extraction_time = time.time() - extraction_start
+    logger.info("extraction_stage_completed", extraction_time_s=extraction_time)
+
+    self.update_state(
+        state="PROGRESS",
+        meta={
+            "current": 3,
+            "total": total_scraps,
             "stage": "EMBEDDING",
             "inquiry_id": inquiry_id,
         },
     )
-    logger.info("starting_embedding_stage", num_chunks=len(all_chunks))
+    logger.info("starting_embedding_stage", num_chunks=len(enriched_chunks))
     embedding_start = time.time()
-    chunks_with_embeddings = embedder.generate_embeddings(all_chunks)
+    chunks_with_embeddings = embedder.generate_embeddings(enriched_chunks)
     embedding_time = time.time() - embedding_start
     logger.info("embedding_stage_completed", embedding_time_s=embedding_time)
 
     self.update_state(
         state="PROGRESS",
         meta={
-            "current": 3,
+            "current": 4,
             "total": total_scraps,
             "stage": "INDEXING",
             "inquiry_id": inquiry_id,
@@ -115,6 +133,7 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
         "timing": {
             "loading": loading_time,
             "chunking": chunking_time,
+            "extraction": extraction_time,
             "embedding": embedding_time,
             "indexing": indexing_time,
             "total": total_time,

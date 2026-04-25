@@ -34,7 +34,7 @@ class Embedder:
         if not chunks:
             return []
 
-        texts = [chunk["text"] for chunk in chunks]
+        texts = [chunk.get("rag_text") or chunk["text"] for chunk in chunks]
         logger.info("generating_embeddings", num_chunks=len(texts))
 
         try:

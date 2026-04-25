@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -6,6 +7,15 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from src.config import settings
 
 logger = structlog.get_logger(__name__)
+
+SOURCE_TYPE_BY_FONTE = {
+    "instagram": "rede_social",
+    "facebook": "rede_social",
+    "x": "rede_social",
+    "twitter": "rede_social",
+    "jusbrasil": "processo",
+    "diario_oficial": "cadastro",
+}
 
 
 class SemanticChunker:
@@ -28,11 +38,21 @@ class SemanticChunker:
             logger.warning("no_text_content", scrap_id=scrap_id)
             return []
 
+        fonte = scrap_data.get("fonte", "unknown")
+        source_type = scrap_data.get("source_type") or SOURCE_TYPE_BY_FONTE.get(fonte, "noticia")
+        source_date = scrap_data.get("data") or scrap_data.get("date") or scrap_data.get("created_at")
         metadata_source = {
-            "fonte": scrap_data.get("fonte", "unknown"),
-            "data": scrap_data.get("data") or scrap_data.get("date") or scrap_data.get("created_at"),
+            "fonte": fonte,
+            "data": source_date,
+            "date": source_date,
             "alvo_id": alvo_id,
             "scrap_id": scrap_id,
+            "source_id": scrap_id,
+            "source_type": source_type,
+            "jurisdiction": scrap_data.get("jurisdiction"),
+            "ingestion_date": datetime.now(UTC).date().isoformat(),
+            "risk_level": scrap_data.get("risk_level", "baixo"),
+            "tags": scrap_data.get("tags", []),
         }
 
         chunks = self.text_splitter.split_text(text)
@@ -40,9 +60,22 @@ class SemanticChunker:
 
         chunked_data = []
         for i, chunk_text in enumerate(chunks):
+            chunk_id = f"{scrap_id}_chunk_{i:03d}"
             chunk_metadata = metadata_source.copy()
             chunk_metadata["chunk_index"] = i
-            chunked_data.append({"text": chunk_text, "metadata": chunk_metadata})
+            chunk_metadata["chunk_id"] = chunk_id
+            chunked_data.append(
+                {
+                    "chunk_id": chunk_id,
+                    "source_id": scrap_id,
+                    "source_type": source_type,
+                    "text": chunk_text,
+                    "entities": [],
+                    "relations": [],
+                    "metadata": chunk_metadata,
+                    "rag_text": chunk_text,
+                }
+            )
 
         return chunked_data
 

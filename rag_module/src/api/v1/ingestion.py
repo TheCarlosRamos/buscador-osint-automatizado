@@ -55,7 +55,7 @@ async def get_ingestion_status(job_id: str):
             response["result"] = task_result.result
             if response["result"]:
                 response["inquiry_id"] = response["result"].get("inquiry_id")
-                response["progress"] = {"current": 3, "total": 3, "stage": "COMPLETED"}
+                response["progress"] = {"current": 4, "total": 4, "stage": "COMPLETED"}
         else:
             response["status"] = "failed"
             response["result"] = {"error": str(task_result.result)}
