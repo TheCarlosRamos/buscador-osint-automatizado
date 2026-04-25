@@ -30,7 +30,7 @@ def test_generate_embeddings(mock_transformer):
 @patch("src.services.ingestion.embedder.SentenceTransformer")
 def test_embedder_vector_size(mock_transformer):
     mock_model = MagicMock()
-    mock_model.get_sentence_embedding_dimension.return_value = 768
+    mock_model.get_embedding_dimension.return_value = 768
     mock_transformer.return_value = mock_model
 
     embedder = Embedder()

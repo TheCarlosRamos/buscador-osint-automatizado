@@ -10,29 +10,34 @@ router = APIRouter()
 async def health_check():
     status = {
         "status": "ok",
-        "neo4j": "unknown",
+        "seaweedfs": "unknown",
         "qdrant": "unknown",
         "redis": "unknown",
         "ollama": "unknown",
     }
 
-    # Check Neo4j
+    # Check SeaweedFS (S3 API)
     try:
-        from neo4j import GraphDatabase
-
-        driver = GraphDatabase.driver(settings.NEO4J_URI, auth=(settings.NEO4J_USER, settings.NEO4J_PASSWORD))
-        driver.verify_connectivity()
-        status["neo4j"] = "ok"
-        driver.close()
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(f"{settings.SEAWEEDFS_ENDPOINT_URL}/status")
+            if resp.status_code == 200:
+                status["seaweedfs"] = "ok"
+            else:
+                status["seaweedfs"] = f"error: status code {resp.status_code}"
+                status["status"] = "error"
     except Exception as e:
-        status["neo4j"] = f"error: {str(e)}"
+        status["seaweedfs"] = f"error: {str(e)}"
         status["status"] = "error"
 
     # Check Qdrant
     try:
         from qdrant_client import QdrantClient
 
-        client = QdrantClient(host=settings.QDRANT_HOST, port=settings.QDRANT_PORT)
+        client = QdrantClient(
+            host=settings.QDRANT_HOST,
+            port=settings.QDRANT_PORT,
+            check_compatibility=False,
+        )
         client.get_collections()
         status["qdrant"] = "ok"
     except Exception as e:

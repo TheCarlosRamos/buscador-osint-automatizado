@@ -1,24 +1,8 @@
 import json
 import os
 
-import pytest
-from loguru import logger
-
-# Note: CI environment now uses real services (MinIO/Qdrant) via Docker.
+# Note: CI environment now uses real services (SeaweedFS/Qdrant) via Docker.
 # Logic bifurcations based on IS_CI are discouraged to maintain dev/prod parity.
-
-
-@pytest.fixture
-def caplog_loguru(caplog):
-    """Fixture para capturar logs do loguru no caplog do pytest."""
-    handler_id = logger.add(
-        caplog.handler,
-        format="{message}",
-        level="INFO",
-        filter=lambda record: record["level"].name != "DEBUG",
-    )
-    yield caplog
-    logger.remove(handler_id)
 
 
 class TestIngestionPipeline:
@@ -73,9 +57,9 @@ class TestIngestionPipeline:
             orig_texts = [s["text"] for s in scraps]
             assert any(p.payload["text"] in ot for ot in orig_texts)
 
-    def test_pipeline_falha_parcial_com_logging(self, pipeline_components, caplog_loguru):
+    def test_pipeline_falha_parcial_com_logging(self, pipeline_components, capsys):
         """
-        Cenário: Um scrap solicitado não existe no MinIO.
+        Cenário: Um scrap solicitado não existe no SeaweedFS.
         Esperado: Erro logado e pipeline prossegue com os demais.
         """
         loader = pipeline_components["loader"]
@@ -86,11 +70,10 @@ class TestIngestionPipeline:
         assert len(scraps) == 2
         assert "scrap_nao_existe" not in [s["id"] for s in scraps]
 
-        # Verificar log detalhado do erro (MinIO/Boto3 reporta NoSuchKey via ClientError)
-        assert any("Failed to download scrap_nao_existe.json" in rec.message for rec in caplog_loguru.records)
-        assert any(
-            "NoSuchKey" in rec.message or "An error occurred (404)" in rec.message for rec in caplog_loguru.records
-        )
+        captured = capsys.readouterr()
+        assert "failed_to_download_scrap" in captured.out
+        assert "scrap_nao_existe" in captured.out
+        assert "NoSuchKey" in captured.out or "An error occurred (404)" in captured.out
 
     def test_pipeline_idempotencia_reprocessamento(self, pipeline_components, managed_collection):
         """
@@ -128,11 +111,13 @@ class TestIngestionPipeline:
         Esperado: Gerar múltiplos chunks vinculados ao mesmo scrap_id.
         """
         loader = pipeline_components["loader"]
-        # Injetar scrap longo no MinIO
+        # Injetar scrap longo no SeaweedFS
         from src.config import settings
 
         loader.s3_client.put_object(
-            Bucket=settings.MINIO_BUCKET_NAME, Key="scrap_longo.json", Body=json.dumps(mock_large_scrap).encode("utf-8")
+            Bucket=settings.SEAWEEDFS_BUCKET_NAME,
+            Key="scrap_longo.json",
+            Body=json.dumps(mock_large_scrap).encode("utf-8"),
         )
 
         alvo_id = "alvo_longo"
@@ -184,7 +169,7 @@ class TestIngestionPipeline:
 
         bad_scrap = {"id": "scrap_bad", "corpo": "Campo não mapeado"}
         loader.s3_client.put_object(
-            Bucket=settings.MINIO_BUCKET_NAME, Key="scrap_bad.json", Body=json.dumps(bad_scrap).encode("utf-8")
+            Bucket=settings.SEAWEEDFS_BUCKET_NAME, Key="scrap_bad.json", Body=json.dumps(bad_scrap).encode("utf-8")
         )
 
         scraps = loader.load_scraps(["scrap_bad"])
@@ -195,7 +180,7 @@ class TestIngestionPipeline:
         emb = pipeline_components["embedder"].generate_embeddings(chunks)
         assert emb == []
 
-    def test_pipeline_falha_embedder(self, pipeline_components, caplog_loguru, monkeypatch):
+    def test_pipeline_falha_embedder(self, pipeline_components, capsys, monkeypatch):
         """
         Cenário: Falha inesperada no serviço/modelo de embedding.
         Esperado: Erro logado, pipeline retorna lista vazia e não explode.
@@ -211,4 +196,5 @@ class TestIngestionPipeline:
         result = embedder.generate_embeddings(chunks)
 
         assert result == []
-        assert any("Error generating embeddings: Embedder Timeout" in rec.message for rec in caplog_loguru.records)
+        captured = capsys.readouterr()
+        assert "error_generating_embeddings" in captured.out

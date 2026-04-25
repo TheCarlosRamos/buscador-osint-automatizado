@@ -35,7 +35,7 @@ Este é o módulo RAG (Retrieval-Augmented Generation) do Buscador OSINT Automat
 
 1.  **Executar o Docker Compose:**
 
-    Inicie os serviços dependentes (Neo4j, Qdrant, Redis, Ollama):
+    Inicie os serviços dependentes (Qdrant, Redis, Ollama, SeaweedFS):
     ```bash
     docker-compose up -d
     ```
@@ -50,10 +50,10 @@ Este é o módulo RAG (Retrieval-Augmented Generation) do Buscador OSINT Automat
     A API estará disponível em `http://localhost:8000`.
     O endpoint de health check pode ser acessado em `http://localhost:8000/api/v1/health`.
 
-    neo4j disponível em http://localhost:7474
     qdrant disponível em http://localhost:6333/dashboard
     redis disponível em http://localhost:6379
     ollama disponível em http://localhost:11434
+    seaweedfs S3 API disponível em http://localhost:8333
 
 ## Testes
 
@@ -81,7 +81,7 @@ Este é o módulo RAG (Retrieval-Augmented Generation) do Buscador OSINT Automat
 
 | Aspecto | Benefício |
 |---------|-----------|
-| **Isolamento** | Não depende de MinIO real, Neo4j, ou Redis para testes de pipeline. |
+| **Isolamento** | Não depende de SeaweedFS real ou Redis para testes de pipeline. |
 | **Velocidade** | Qdrant em memória (`:memory:`), mocks síncronos. |
 | **Resiliência (RNF05)** | Testes validam comportamento com scraps parciais ou inválidos. |
 | **CI/CD friendly** | Roda em container sem infraestrutura externa complexa. |
@@ -91,8 +91,8 @@ Este é o módulo RAG (Retrieval-Augmented Generation) do Buscador OSINT Automat
 | Categoria | Tecnologia | Justificativa |
 |-----------|-----------|---------------|
 | **API** | FastAPI + Pydantic v2 | Contrato limpo com outros módulos |
-| **Graph DB** | Neo4j (sem GDS) | Consultas Cypher + algoritmos manuais |
 | **Vector DB** | Qdrant | Busca semântica simples |
+| **Object Storage** | SeaweedFS (S3 API) | Armazenamento de scraps, leve e S3-compatível |
 | **Embeddings** | `paraphrase-multilingual-MiniLM-L12-v2` via sentence-transformers | Leve, PT-BR, CPU-friendly |
 | **NER** | spaCy `pt_core_news_lg` | Entidades padrão + custom rules |
 | **LLM** | Ollama (local) | **Apenas** para explicar vínculos |
@@ -107,7 +107,7 @@ flowchart LR
     subgraph DS["DATA STORAGE"]
         direction TB
         JSON["JSON Scrapes<br/>(metadados)"]
-        MINIO["MinIO<br/>(prints, PDFs)"]
+        SFS["SeaweedFS<br/>(prints, PDFs)"]
     end
 
     subgraph RAG["MÓDULO RAG (Slim)"]
@@ -120,12 +120,11 @@ flowchart LR
         subgraph Storage["Armazenamento"]
             direction LR
             QDR["Qdrant<br/>(vector store)"]
-            NEO["Neo4j<br/>(knowledge graph)"]
         end
         
         subgraph Processing["Processamento"]
             direction TB
-            INF["Inferência<br/>Regras + Grafo<br/>(sem GDS)"]
+            INF["Inferência<br/>Regras + Vetores"]
             LLM["LLM<br/>Ollama<br/>(só explicação)"]
         end
         
@@ -134,9 +133,7 @@ flowchart LR
         end
         
         ING --> QDR
-        ING --> NEO
         QDR --> INF
-        NEO --> INF
         INF --> LLM
         LLM --> API
     end
@@ -148,7 +145,7 @@ flowchart LR
 
     %% Conexões externas
     JSON -- "carrega" --> ING
-    MINIO -- "referencia" --> ING
+    SFS -- "referencia" --> ING
     API -- "DossieData JSON" --> PDF
     API -- "GraphData JSON" --> DASH
     API -- "consulta" --> EXT
@@ -158,8 +155,8 @@ flowchart LR
     classDef rag fill:#0f3460,stroke:#e94560,color:#eee
     classDef external fill:#2d2d44,stroke:#6c63ff,color:#eee
     
-    class JSON,MINIO storage
-    class ING,QDR,NEO,INF,LLM,API rag
+    class JSON,SFS storage
+    class ING,QDR,INF,LLM,API rag
     class PDF,DASH,ALERT external
 ```
 
@@ -171,8 +168,6 @@ sequenceDiagram
     participant API as FastAPI (RAG Module)
     participant Ingestion as Ingestão
     participant NER as spaCy NER
-    participant Neo4j as Neo4j
-    participant Inference as Inferência (RF06)
     participant Qdrant as Qdrant
     participant Ollama as Ollama (llama3.1:8b)
     
@@ -184,7 +179,6 @@ sequenceDiagram
     
     par Processamento Paralelo
         Ingestion->>NER: extrair entidades (spaCy)
-        NER->>Neo4j: criar nós Pessoa/Org/Local + relações
         Ingestion->>Qdrant: indexar chunks (MiniLM)
     end
     
@@ -197,24 +191,8 @@ sequenceDiagram
     Cliente->>API: GET /dossie/{alvo_id}
     activate API
     
-    API->>Neo4j: buscar grafo do alvo
-    Neo4j-->>API: nós + arestas
-    
-    API->>Inference: inferir_vínculos(alvo_id)
-    activate Inference
-    
-    Inference->>Neo4j: regra_coocorrencia()
-    Neo4j-->>Inference: frequência + fontes_distintas
-    
-    Inference->>Neo4j: regra_caminho_curto()
-    Neo4j-->>Inference: conexões 2-3 graus
-    
-    Inference->>Neo4j: regra_contexto_comum()
-    Neo4j-->>Inference: mesmas orgs/locais
-    
-    Inference->>Inference: consolidar + score<br/>(sem GDS, Cypher puro)
-    Inference-->>API: vínculos com score ≥ 0.5
-    deactivate Inference
+    API->>Qdrant: buscar contexto do alvo
+    Qdrant-->>API: chunks relevantes
     
     %% LLM apenas para explicação
     loop Para cada vínculo relevante
@@ -239,7 +217,7 @@ sequenceDiagram
 | Etapa | Ferramenta | Descrição |
 |-------|-----------|-----------|
 | Recepção de requisição | FastAPI + Pydantic | Validação do payload com IDs dos scrapes |
-| Carregamento de dados | Python + boto3/minio | Leitura de JSON e metadados do Data Storage |
+| Carregamento de dados | Python + boto3 | Leitura de JSON e metadados do SeaweedFS (S3 API) |
 | Divisão de texto | LangChain TextSplitter | Chunking semântico simples (sem overlap complexo) |
 | Geração de embeddings | sentence-transformers | Modelo `paraphrase-multilingual-MiniLM-L12-v2` |
 | Indexação vetorial | Qdrant | Armazenamento de chunks com metadados (fonte, data, alvo_id) |
@@ -260,49 +238,23 @@ sequenceDiagram
 
 ---
 
-### 3. Construção do Grafo
-
-| Etapa | Ferramenta | Descrição |
-|-------|-----------|-----------|
-| Conexão com banco | neo4j-python-driver | Driver oficial síncrono/async |
-| Criação de nós | Cypher CREATE/MERGE | Pessoa, Organizacao, Local, Evento |
-| Criação de arestas | Cypher com propriedades | COOCORRE, MENCIONA, MEMBRO_DE, FREQUENTA |
-| Propriedades das arestas | JSON no Neo4j | fonte, data, contexto_id, peso |
-
-**Schema exemplo:**
-```cypher
-(:Pessoa {id, nome, tipo, cpf_mask, vulgo})
--[:COOCORRE {fonte, data, contexto_id, peso}]->
-(:Pessoa)
-```
-
-**Sem:** Neo4j GDS (algoritmos de grafos complexos).
-
----
-
-### 4. Inferência de Vínculos (RF06)
+### 3. Inferência de Vínculos (RF06)
 
 **Endpoint:** `GET /vinculos/{alvo_id}` (chamado internamente pelo `/dossie`)
 
 | Etapa | Ferramenta | Descrição |
 |-------|-----------|-----------|
-| Regra 1: Co-ocorrência | Cypher query | `MATCH (a)-[r:COOCORRE]-(b)` com agregação COUNT e COLLECT DISTINCT |
-| Regra 2: Caminho curto | Cypher com pattern | `MATCH (a)-[:COOCORRE*2]-(b)` para 2-3 graus |
-| Regra 3: Contexto comum | Cypher com múltiplos MATCH | Mesmas organizações, locais, datas |
+| Regra 1: Co-ocorrência | Qdrant query | Busca por entidades que co-ocorrem nos mesmos chunks |
+| Regra 2: Contexto comum | Python + Qdrant | Mesmas organizações, locais, datas |
 | Consolidação | Python (dict) | Agrupamento por pessoa_id, soma de scores |
 | Scoring | Python (float) | `score_total = min(soma_regras, 1.0)` |
 | Filtragem | Python (list comprehension) | Threshold >= 0.5 |
-
-**Cálculo de score:**
-- Co-ocorrência: `frequencia * sqrt(num_fontes_distintas)`
-- Caminho curto: `forca_caminho * 0.3` (penalidade distância)
-- Contexto: `orgs * 0.4 + locais * 0.2`
 
 **Sem:** Machine learning, embeddings de grafo (Node2Vec), predição de links.
 
 ---
 
-### 5. Geração de Explicações (Único uso do LLM)
+### 4. Geração de Explicações (Único uso do LLM)
 
 | Etapa | Ferramenta | Descrição |
 |-------|-----------|-----------|
@@ -329,14 +281,14 @@ Escreva 2-3 frases objetivas em português.
 
 ---
 
-### 6. Compilação do Dossiê
+### 5. Compilação do Dossiê
 
 **Endpoint:** `GET /dossie/{alvo_id}`
 
 | Etapa | Ferramenta | Descrição |
 |-------|-----------|-----------|
 | Agregação de dados | Python + Pydantic | Montagem do schema `DossieData` |
-| Timeline | Python (sort) | Ordenação cronológica de eventos do Neo4j |
+| Timeline | Python (sort) | Ordenação cronológica de eventos |
 | Cache | Redis (opcional) | TTL de 1 hora para consultas repetidas |
 | Resposta | FastAPI + Pydantic | JSON validado, pronto para consumo |
 
@@ -373,7 +325,7 @@ Escreva 2-3 frases objetivas em português.
 |--------|-------------|-------------------|
 | API | FastAPI, Pydantic, Uvicorn | - |
 | Processamento assíncrono | Celery, Redis | - |
-| Banco de grafos | Neo4j Community (Cypher puro) | Neo4j GDS |
+| Object Storage | SeaweedFS (S3 API) | MinIO |
 | Banco vetorial | Qdrant | - |
 | Embeddings | sentence-transformers (MiniLM) | intfloat/e5-large |
 | NLP/NER | spaCy `pt_core_news_lg` + Matcher | GLiNER, Splink |
@@ -381,6 +333,7 @@ Escreva 2-3 frases objetivas em português.
 | Framework RAG | LangChain (básico) | LlamaIndex, agentes complexos |
 | OCR | **Nenhum** | Tesseract, PaddleOCR |
 | Entity Resolution | **Nenhum** (deduplicação simples) | Splink, Record Linkage |
+| Graph DB | **Removido** | Neo4j |
 
 ---
 
@@ -412,24 +365,17 @@ rag_module/
 │   │   │
 │   │   ├── ingestion/
 │   │   │   ├── __init__.py
-│   │   │   ├── loader.py         # JSON do Data Storage
+│   │   │   ├── loader.py         # JSON do SeaweedFS (S3 API)
 │   │   │   └── chunker.py        # Chunking simples
 │   │   │
 │   │   ├── extraction/
 │   │   │   ├── __init__.py
 │   │   │   └── ner_spacy.py      # spaCy
 │   │   │
-│   │   ├── graph/
-│   │   │   ├── __init__.py
-│   │   │   ├── neo4j_client.py   # Conexão
-│   │   │   ├── schema.py         # Definição nós/arestas
-│   │   │   └── builder.py        # Popula grafo
-│   │   │
-│   │   ├── inference/            # REGRAS + GRAFO
+│   │   ├── inference/            # REGRAS + VETORES
 │   │   │   ├── __init__.py
 │   │   │   ├── engine.py         # Orquestra inferência
 │   │   │   ├── rules.py          # Heurísticas de vínculo
-│   │   │   ├── cypher_queries.py # Queries de análise
 │   │   │   └── scoring.py        # Score simples
 │   │   │
 │   │   ├── llm/                  # SÓ EXPLICAÇÃO
@@ -444,12 +390,11 @@ rag_module/
 │   │
 │   └── db/
 │       ├── __init__.py
-│       ├── neo4j_session.py
 │       └── qdrant_client.py      # Básico
 │
 ├── tests/
 ├── docker-compose.yml
-└── requirements.txt
+└── pyproject.toml
 ```
 
 ---
@@ -458,9 +403,9 @@ rag_module/
 
 | Sprint | Entregável | Complexidade |
 |--------|-----------|--------------|
-| **S1** | Setup + Ingestão JSON → Neo4j | Baixa |
-| **S2** | spaCy NER + Qdrant básico | Média |
-| **S3 (Inferência)** | **Regras de inferência** (co-ocorrência, caminho curto) | Média |
+| **S1** | Setup + Ingestão JSON → Qdrant | Baixa |
+| **S2** | spaCy NER + Qdrant busca semântica | Média |
+| **S3 (Inferência)** | **Regras de inferência** (co-ocorrência, contexto) | Média |
 | **S4** | API `/vinculos` + `/dossie` | Baixa |
 | **S5** | LLM explicação (Ollama) + timeline | Baixa |
 | **S6** | Integração + testes | Baixa |

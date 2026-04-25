@@ -8,11 +8,6 @@ load_dotenv()
 
 
 class Settings(BaseSettings):
-    # Neo4j
-    NEO4J_URI: str = Field(default="bolt://localhost:7687")
-    NEO4J_USER: str = Field(default="neo4j")
-    NEO4J_PASSWORD: str = Field(default="password")  # noqa: S105
-
     # Qdrant
     QDRANT_HOST: str = Field(default="localhost")
     QDRANT_PORT: int = Field(default=6333)
@@ -20,12 +15,12 @@ class Settings(BaseSettings):
     # Redis
     REDIS_URL: str = Field(default="redis://localhost:6380/0")
 
-    # MinIO
-    MINIO_ENDPOINT_URL: str = Field(default="http://localhost:9000")
-    MINIO_ACCESS_KEY: str = Field(default="minioadmin")
-    MINIO_SECRET_KEY: str = Field(default="minioadmin")  # noqa: S105
-    MINIO_BUCKET_NAME: str = Field(default="scraps")
-    MINIO_REGION_NAME: str = Field(default="us-east-1")
+    # SeaweedFS (S3 API)
+    SEAWEEDFS_ENDPOINT_URL: str = Field(default="http://localhost:8333")
+    SEAWEEDFS_ACCESS_KEY: str = Field(default="")
+    SEAWEEDFS_SECRET_KEY: str = Field(default="")  # noqa: S105
+    SEAWEEDFS_BUCKET_NAME: str = Field(default="scraps")
+    SEAWEEDFS_REGION_NAME: str = Field(default="us-east-1")
 
     # Chunking
     CHUNK_SIZE: int = Field(default=512)

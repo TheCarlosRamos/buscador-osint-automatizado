@@ -1,12 +1,14 @@
 import time
 
-from loguru import logger
+import structlog
 
 from src.services.ingestion.chunker import SemanticChunker
 from src.services.ingestion.embedder import Embedder
-from src.services.ingestion.loader import MinIOLoader
+from src.services.ingestion.loader import SeaweedFSLoader
 from src.services.ingestion.qdrant_indexer import QdrantIndexer
 from src.workers.celery_app import celery_app
+
+logger = structlog.get_logger(__name__)
 
 
 @celery_app.task(bind=True, name="ingestion.process_scraps")
@@ -17,7 +19,7 @@ def process_scraps(self, alvo_id: str, scrap_ids: list[str], inquiry_id: str):
 def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: str):
     """
     Etapas do processamento:
-    1. Baixar JSONs do MinIO
+    1. Baixar JSONs do SeaweedFS
     2. Extrair conteúdo textual de cada scrap
     3. Aplicar chunking semântico
     4. Gerar embeddings
@@ -25,7 +27,7 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
     6. Atualizar status do job
     """
     if not scrap_ids:
-        logger.warning(f"[INGESTION] Empty scrap_ids list for inquiry {inquiry_id}")
+        logger.warning("empty_scrap_ids", inquiry_id=inquiry_id)
         return {
             "error": "No scraps to process",
             "total_scraps": 0,
@@ -35,7 +37,7 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
     total_scraps = len(scrap_ids)
     start_time = time.time()
 
-    loader = MinIOLoader()
+    loader = SeaweedFSLoader()
     chunker = SemanticChunker()
     embedder = Embedder()
     indexer = QdrantIndexer()
@@ -51,11 +53,11 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
             "inquiry_id": inquiry_id,
         },
     )
-    logger.info(f"[INGESTION] Starting LOADING stage for {total_scraps} scraps")
+    logger.info("starting_loading_stage", total_scraps=total_scraps)
     loading_start = time.time()
     scraps = loader.load_scraps(scrap_ids)
     loading_time = time.time() - loading_start
-    logger.info(f"[INGESTION] Loading: {loading_time:.2f}s")
+    logger.info("loading_stage_completed", loading_time_s=loading_time)
 
     self.update_state(
         state="PROGRESS",
@@ -66,11 +68,11 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
             "inquiry_id": inquiry_id,
         },
     )
-    logger.info("[INGESTION] Starting CHUNKING stage")
+    logger.info("starting_chunking_stage")
     chunking_start = time.time()
     all_chunks = chunker.chunk_all(scraps, alvo_id)
     chunking_time = time.time() - chunking_start
-    logger.info(f"[INGESTION] Chunking: {chunking_time:.2f}s")
+    logger.info("chunking_stage_completed", chunking_time_s=chunking_time)
 
     self.update_state(
         state="PROGRESS",
@@ -81,11 +83,11 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
             "inquiry_id": inquiry_id,
         },
     )
-    logger.info(f"[INGESTION] Starting EMBEDDING stage for {len(all_chunks)} chunks")
+    logger.info("starting_embedding_stage", num_chunks=len(all_chunks))
     embedding_start = time.time()
     chunks_with_embeddings = embedder.generate_embeddings(all_chunks)
     embedding_time = time.time() - embedding_start
-    logger.info(f"[INGESTION] Embedding: {embedding_time:.2f}s")
+    logger.info("embedding_stage_completed", embedding_time_s=embedding_time)
 
     self.update_state(
         state="PROGRESS",
@@ -96,14 +98,14 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
             "inquiry_id": inquiry_id,
         },
     )
-    logger.info("[INGESTION] Starting INDEXING stage")
+    logger.info("starting_indexing_stage")
     indexing_start = time.time()
     indexer.index_chunks(chunks_with_embeddings, collection_name, inquiry_id, embedder.vector_size)
     indexing_time = time.time() - indexing_start
-    logger.info(f"[INGESTION] Indexing: {indexing_time:.2f}s")
+    logger.info("indexing_stage_completed", indexing_time_s=indexing_time)
 
     total_time = time.time() - start_time
-    logger.info(f"[INGESTION] Task completed in {total_time:.2f}s")
+    logger.info("task_completed", total_time_s=total_time)
 
     return {
         "total_scraps": len(scraps),
