@@ -1,0 +1,7 @@
+{
+  "allowlist": {
+    "default": ["full_name", "phones", "emails", "addresses", "aliases"],
+    "strict": ["full_name"],
+    "extended": ["full_name", "phones", "emails", "addresses", "aliases", "extras"]
+  }
+}
