@@ -30,11 +30,20 @@ def test_index_chunks():
 
     chunks = [
         {
+            "chunk_id": "s1_chunk_000",
+            "source_id": "s1",
+            "source_type": "rede_social",
             "text": "Chunk 1",
-            "metadata": {"alvo_id": "target_1", "scrap_id": "s1"},
+            "rag_text": "Entidades: João Silva. Evidência: Chunk 1",
+            "entities": [{"entity_id": "person_joao_silva_001", "name": "João Silva", "type": "PERSON"}],
+            "relations": [],
+            "metadata": {"alvo_id": "target_1", "scrap_id": "s1", "data": "2024-04-20"},
             "embedding": [0.1, 0.2, 0.3],
         },
         {
+            "chunk_id": "s2_chunk_000",
+            "source_id": "s2",
+            "source_type": "processo",
             "text": "Chunk 2",
             "metadata": {"alvo_id": "target_1", "scrap_id": "s2"},
             "embedding": [0.4, 0.5, 0.6],
@@ -50,4 +59,8 @@ def test_index_chunks():
     assert len(points) == 2
     payloads = [p.payload for p in points]
     assert any(p["text"] == "Chunk 1" for p in payloads)
+    assert any(p["rag_text"] == "Entidades: João Silva. Evidência: Chunk 1" for p in payloads)
+    assert any(p["chunk_id"] == "s1_chunk_000" for p in payloads)
+    assert any(p["source_type"] == "rede_social" for p in payloads)
+    assert any(p["entities"] for p in payloads)
     assert any(p["inquiry_id"] == inquiry_id for p in payloads)
