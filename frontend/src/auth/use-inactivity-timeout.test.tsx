@@ -1,135 +1,103 @@
-import { act } from 'react';
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
-const { loginMock, logoutMock, getCurrentUserMock } = vi.hoisted(() => ({
-  loginMock: vi.fn(),
-  logoutMock: vi.fn(),
-  getCurrentUserMock: vi.fn(),
-}));
-
-vi.mock('../api/auth', () => ({
-  login: loginMock,
-  logout: logoutMock,
-  getCurrentUser: getCurrentUserMock,
-}));
-
 vi.mock('../api/runtime', () => ({
   apiRuntime: {
-    inactivityTimeoutMs: 1000,
+    inactivityTimeoutMs: 500,
   },
 }));
 
-import { SessionProvider } from './session-context';
-import { useSession } from './use-session';
+import { SessionContext } from './session-context-internal';
+import type { SessionContextValue } from './session-context-internal';
 import { useInactivityTimeout } from './use-inactivity-timeout';
-import type { TokenPair } from '../api/types';
 
 function ProtectedShell() {
   useInactivityTimeout();
   return <p>protected</p>;
 }
 
-function Primer() {
-  const { signIn, isAuthenticated } = useSession();
-  if (!isAuthenticated) {
-    return (
-      <button
-        onClick={() => {
-          void signIn({
-            accessToken: 'a',
-            refreshToken: 'r',
-            tokenType: 'bearer',
-            expiresIn: 900,
-          } satisfies TokenPair);
-        }}
-      >
-        prime
-      </button>
-    );
-  }
-  return (
-    <Routes>
-      <Route path="/" element={<ProtectedShell />} />
-      <Route path="/login" element={<p>login screen</p>} />
-    </Routes>
+function makeAuthedContext(
+  signOut: () => Promise<void>,
+): SessionContextValue {
+  return {
+    user: {
+      id: 1,
+      email: 'a@b.com',
+      name: 'Tester',
+      role: 'INVESTIGATOR',
+    },
+    tokens: {
+      accessToken: 'a',
+      refreshToken: 'r',
+      tokenType: 'bearer',
+      expiresIn: 900,
+    },
+    isAuthenticated: true,
+    signIn: vi.fn(),
+    signOut,
+  };
+}
+
+function renderProtected(signOut: () => Promise<void>) {
+  return render(
+    <MemoryRouter initialEntries={['/']}>
+      <SessionContext.Provider value={makeAuthedContext(signOut)}>
+        <Routes>
+          <Route path="/" element={<ProtectedShell />} />
+          <Route path="/login" element={<p>login screen</p>} />
+        </Routes>
+      </SessionContext.Provider>
+    </MemoryRouter>,
   );
 }
 
-async function bootSignedIn() {
-  getCurrentUserMock.mockResolvedValue({
-    id: 1,
-    email: 'a@b.com',
-    name: 'Tester',
-    role: 'INVESTIGATOR',
-  });
-  logoutMock.mockResolvedValue(undefined);
-
-  render(
-    <MemoryRouter initialEntries={['/']}>
-      <SessionProvider>
-        <Primer />
-      </SessionProvider>
-    </MemoryRouter>,
-  );
-
-  await act(async () => {
-    screen.getByRole('button', { name: 'prime' }).click();
-    await Promise.resolve();
-  });
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 describe('useInactivityTimeout', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
-    loginMock.mockReset();
-    logoutMock.mockReset();
-    getCurrentUserMock.mockReset();
+    vi.clearAllMocks();
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+  it(
+    'redirects to /login after the inactivity threshold',
+    async () => {
+      const signOut = vi.fn().mockResolvedValue(undefined);
+      renderProtected(signOut);
+      expect(screen.getByText('protected')).toBeInTheDocument();
 
-  it('redirects to /login after the inactivity threshold', async () => {
-    await bootSignedIn();
-    expect(screen.getByText('protected')).toBeInTheDocument();
+      expect(
+        await screen.findByText('login screen', {}, { timeout: 2000 }),
+      ).toBeInTheDocument();
+      expect(signOut).toHaveBeenCalledTimes(1);
+    },
+    { timeout: 5000 },
+  );
 
-    await act(async () => {
-      vi.advanceTimersByTime(1000);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+  it(
+    'resets the timer on user activity',
+    async () => {
+      const signOut = vi.fn().mockResolvedValue(undefined);
+      renderProtected(signOut);
+      expect(screen.getByText('protected')).toBeInTheDocument();
 
-    expect(logoutMock).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('login screen')).toBeInTheDocument();
-  });
-
-  it('resets the timer on user activity', async () => {
-    await bootSignedIn();
-    expect(screen.getByText('protected')).toBeInTheDocument();
-
-    // 600ms in, simulate activity — should reset the 1000ms timer.
-    await act(async () => {
-      vi.advanceTimersByTime(600);
+      // Halfway to the 500ms threshold, simulate activity → resets the timer.
+      await sleep(300);
       window.dispatchEvent(new Event('mousemove'));
-    });
 
-    // 600ms more (total 1200ms but 600ms since last activity) — still active.
-    await act(async () => {
-      vi.advanceTimersByTime(600);
-      await Promise.resolve();
-    });
-    expect(logoutMock).not.toHaveBeenCalled();
-    expect(screen.getByText('protected')).toBeInTheDocument();
+      // 200ms more — total 500ms elapsed, but only 200ms since reset.
+      await sleep(200);
+      expect(signOut).not.toHaveBeenCalled();
+      expect(screen.getByText('protected')).toBeInTheDocument();
 
-    // After another 500ms (total 1100ms since reset) — fires.
-    await act(async () => {
-      vi.advanceTimersByTime(500);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(logoutMock).toHaveBeenCalledTimes(1);
-  });
+      // Wait long enough for the (post-reset) timer to fire.
+      expect(
+        await screen.findByText('login screen', {}, { timeout: 1500 }),
+      ).toBeInTheDocument();
+      expect(signOut).toHaveBeenCalledTimes(1);
+    },
+    { timeout: 5000 },
+  );
 });

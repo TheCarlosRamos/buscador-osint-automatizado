@@ -23,6 +23,7 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       globals: false,
       setupFiles: ['./src/test/setup.ts'],
+      exclude: ['node_modules', 'dist', 'tests-e2e/**'],
     },
   };
 });
