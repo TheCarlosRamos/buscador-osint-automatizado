@@ -1,2 +1,1 @@
 """Kafka event publishing utilities."""
-
