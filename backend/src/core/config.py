@@ -89,3 +89,25 @@ def get_beat_database_url(settings: CelerySettings | None = None) -> str:
         p = quote_plus(pg.password)
         return f"postgresql+psycopg://{u}:{p}@{pg.host}:{pg.port}/{pg.db}"
     return f"postgresql+psycopg://{u}@{pg.host}:{pg.port}/{pg.db}"
+
+
+class KafkaSettings(BaseSettings):
+    """Kafka broker and topic settings."""
+
+    model_config = {"env_prefix": "KAFKA_"}
+
+    bootstrap_servers: str = "localhost:9092"
+    internal_bootstrap_servers: str = "kafka:29092"
+    client_id: str = "buscador-osint-backend"
+    dossier_events_topic: str = "dossier.events"
+    dossier_events_partitions: int = 3
+    dossier_events_retention_ms: int = 604_800_000
+    search_events_topic: str = "search.events"
+    search_events_partitions: int = 6
+    search_events_retention_ms: int = 259_200_000
+    system_alerts_topic: str = "system.alerts"
+    system_alerts_partitions: int = 1
+    system_alerts_retention_ms: int = 2_592_000_000
+    dead_letter_topic: str = "events.dead-letter"
+    dead_letter_partitions: int = 3
+    dead_letter_retention_ms: int = 2_592_000_000
