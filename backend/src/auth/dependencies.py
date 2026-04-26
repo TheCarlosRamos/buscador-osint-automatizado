@@ -69,6 +69,13 @@ def get_current_user(
     if not sub:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_access_token")
 
+    # Reject access tokens whose session has been revoked. Without this,
+    # logout would not invalidate the still-valid JWT until its TTL expired,
+    # leaving /me and other protected endpoints reachable post-logout.
+    sid = payload.get("sid")
+    if sid is None or repo.get_active_session_by_id(db, int(sid)) is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="session_revoked")
+
     user = repo.get_user_by_id(db, int(sub))
     if user is None or user.status != "active":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_access_token")

@@ -55,14 +55,19 @@ def _issue_token_pair(
     secret: str,
     ctx: RequestContext,
 ) -> TokenPair:
-    """Mint a fresh access + refresh pair and revoke prior un-revoked sessions."""
-    access_token, expires_in = security.create_access_token(user.id, user.role, settings, secret)
+    """Mint a fresh access + refresh pair and revoke prior un-revoked sessions.
+
+    The access token is bound to the new session via a ``sid`` claim so that
+    revoking the session (logout, or a subsequent login) immediately
+    invalidates the access token — without this, the token would remain
+    usable for up to 15 minutes after logout.
+    """
     refresh_token = security.generate_refresh_token()
     refresh_hash = security.hash_refresh_token(refresh_token)
     expires_at = datetime.now(UTC) + timedelta(hours=settings.refresh_token_ttl_hours)
 
     repo.revoke_active_sessions(db, user.id)
-    repo.create_session(
+    session = repo.create_session(
         db,
         user_id=user.id,
         refresh_token_hash=refresh_hash,
@@ -70,6 +75,8 @@ def _issue_token_pair(
         ip=ctx.ip,
         user_agent=ctx.user_agent,
     )
+
+    access_token, expires_in = security.create_access_token(user.id, user.role, session.id, settings, secret)
 
     return TokenPair(access_token=access_token, refresh_token=refresh_token, expires_in=expires_in)
 

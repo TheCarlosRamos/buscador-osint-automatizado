@@ -83,6 +83,21 @@ def get_active_session_by_token_hash(db: Session, token_hash: str) -> UserSessio
     ).scalar_one_or_none()
 
 
+def get_active_session_by_id(db: Session, session_id: int) -> UserSession | None:
+    """Look up a session by primary key, returning None if it has been revoked.
+
+    Used by ``get_current_user`` to invalidate access tokens whose session
+    has been revoked (logout, or a subsequent login that displaces the
+    prior session).
+    """
+    return db.execute(
+        select(UserSession).where(
+            UserSession.id == session_id,
+            UserSession.revoked_at.is_(None),
+        )
+    ).scalar_one_or_none()
+
+
 def revoke_session_by_token_hash(db: Session, token_hash: str) -> bool:
     """Idempotent: returns True if a row was revoked, False if not found / already revoked."""
     result = db.execute(
