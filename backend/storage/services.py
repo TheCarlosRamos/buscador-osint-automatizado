@@ -4,6 +4,9 @@ from datetime import datetime, timedelta
 
 from storage.client import get_s3_client
 
+# TODO(issue-#57): add verify_and_get_evidencia(storage_path) -> bytes that
+# re-hashes on read and raises IntegrityError on mismatch with Evidence.sha256.
+
 # O nome do bucket que vocês definiram
 NOME_DO_BUCKET = "bucket-evidencias-pcdf"
 

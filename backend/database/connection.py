@@ -14,7 +14,7 @@ db = os.getenv("POSTGRES_DB", "osint_dev")
 host = os.getenv("POSTGRES_HOST", "localhost")
 port = os.getenv("POSTGRES_PORT", "5432")
 
-DATABASE_URL = f"postgresql://{user}:{password}@{host}:{port}/{db}"
+DATABASE_URL = f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}"
 
 engine = create_engine(DATABASE_URL)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

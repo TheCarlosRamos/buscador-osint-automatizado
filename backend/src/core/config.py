@@ -53,6 +53,7 @@ class VaultSettings(BaseSettings):
     token: str = ""
     mount_point: str = "secret"
     proxy_path: str = "osint/proxy"
+    tsa_path: str = "osint/icp"
     timeout: int = 5
 
 

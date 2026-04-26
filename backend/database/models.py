@@ -1,1 +1,108 @@
-# Adicionar as models do Postgres com o SQLAlchemy
+"""SQLAlchemy models for the Buscador OSINT persistence layer.
+
+Five core models that the ETL pipeline (issue #19) writes to:
+
+- Inquiry: police case wrapper
+- Search: one crawler run inside an inquiry
+- Evidence: raw media stored in MinIO, the chain-of-custody anchor
+- Person: normalized, deduped individuals extracted from scrapes
+- AuditLog: LGPD-compliant trail of every ETL stage
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from database.connection import Base
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Inquiry(Base):
+    __tablename__ = "inquiries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
+    minimization_profile: Mapped[str] = mapped_column(String(32), nullable=False, default="default")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    searches: Mapped[list[Search]] = relationship("Search", back_populates="inquiry")
+
+
+class Search(Base):
+    __tablename__ = "searches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    inquiry_id: Mapped[int | None] = mapped_column(ForeignKey("inquiries.id"), nullable=True, index=True)
+    query: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="running")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    inquiry: Mapped[Inquiry | None] = relationship("Inquiry", back_populates="searches")
+    evidences: Mapped[list[Evidence]] = relationship("Evidence", back_populates="search")
+    persons: Mapped[list[Person]] = relationship("Person", back_populates="search")
+
+
+class Evidence(Base):
+    __tablename__ = "evidences"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
+    source: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    search: Mapped[Search] = relationship("Search", back_populates="evidences")
+
+
+class Person(Base):
+    __tablename__ = "persons"
+    __table_args__ = (Index("ix_persons_search_name", "search_id", "full_name_normalized"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
+    full_name_normalized: Mapped[str] = mapped_column(String(255), nullable=False)
+    name_dedup_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    names_aliases: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    phones: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    emails: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    addresses: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    extras: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    confidence_score: Mapped[float] = mapped_column(Numeric(4, 3), nullable=False, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+    search: Mapped[Search] = relationship("Search", back_populates="persons")
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    search_id: Mapped[int | None] = mapped_column(ForeignKey("searches.id"), nullable=True, index=True)
+    actor: Mapped[str] = mapped_column(String(128), nullable=False, default="system")
+    action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    entity_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    entity_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

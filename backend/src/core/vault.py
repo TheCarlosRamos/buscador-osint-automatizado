@@ -70,6 +70,19 @@ class VaultClient:
             logger.warning("vault_read_failed", path=path, error=str(exc))
             return {}
 
+    def get_tsa_url(self) -> str:
+        """Resolve the TSA (timestamp authority) URL from Vault or fall back to env var ACT_URL.
+
+        Returns the URL string, defaulting to the FreeTSA public endpoint.
+        """
+        secrets = self.read_secret(self._settings.tsa_path)
+        if secrets and secrets.get("act_url"):
+            logger.info("tsa_url_from_vault")
+            return secrets["act_url"]
+
+        logger.info("tsa_url_from_env")
+        return os.environ.get("ACT_URL", "https://freetsa.org/tsr")
+
     def get_proxy_credentials(self) -> dict[str, str]:
         """Resolve proxy credentials from Vault or fall back to env vars.
 

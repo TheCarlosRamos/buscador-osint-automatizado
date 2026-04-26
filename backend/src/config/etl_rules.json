@@ -1,0 +1,29 @@
+{
+  "normalize_names": {
+    "lowercase_particles": ["de", "da", "do", "dos", "das", "e"]
+  },
+  "normalize_phones": {
+    "default_region": "BR"
+  },
+  "dedup": {
+    "name_similarity_threshold": 88,
+    "phone_exact_match": true
+  },
+  "confidence": {
+    "source_weights": {
+      "dodf": 1.0,
+      "dou": 1.0,
+      "jusbrasil": 0.9,
+      "wikipedia": 0.7,
+      "linkedin": 0.75,
+      "google": 0.6,
+      "facebook": 0.5,
+      "instagram": 0.5,
+      "tiktok": 0.4,
+      "kwai": 0.4,
+      "mock": 0.1
+    },
+    "default_source_weight": 0.5,
+    "completeness_factor": 0.4
+  }
+}
