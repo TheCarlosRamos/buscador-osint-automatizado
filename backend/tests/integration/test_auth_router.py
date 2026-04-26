@@ -102,7 +102,12 @@ def test_login_refresh_logout_happy_path(app_with_sqlite: tuple[TestClient, sess
     # /me
     me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {access}"})
     assert me.status_code == 200
-    assert me.json() == {"id": user_id, "email": "alice@pcdf.example.com", "name": "User INVESTIGATOR", "role": "INVESTIGATOR"}
+    assert me.json() == {
+        "id": user_id,
+        "email": "alice@pcdf.example.com",
+        "name": "User INVESTIGATOR",
+        "role": "INVESTIGATOR",
+    }
 
     # Refresh
     refreshed = client.post("/api/auth/refresh", json={"refresh_token": refresh})
@@ -208,9 +213,7 @@ def test_admin_reset_password_rbac_matrix(
     "actor_role",
     ["INVESTIGATOR", "SUPERVISOR", "ADMINISTRATOR"],
 )
-def test_me_endpoint_works_for_all_roles(
-    app_with_sqlite: tuple[TestClient, sessionmaker], actor_role: str
-) -> None:
+def test_me_endpoint_works_for_all_roles(app_with_sqlite: tuple[TestClient, sessionmaker], actor_role: str) -> None:
     client, SessionLocal = app_with_sqlite
     email = f"me-{actor_role.lower()}@pcdf.example.com"
     password = "strong-pass"

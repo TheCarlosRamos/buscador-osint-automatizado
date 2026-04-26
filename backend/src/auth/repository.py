@@ -22,11 +22,7 @@ def get_user_by_id(db: Session, user_id: int) -> User | None:
 
 
 def update_user_password(db: Session, user_id: int, new_hash: str) -> None:
-    db.execute(
-        update(User)
-        .where(User.id == user_id)
-        .values(password_hash=new_hash, updated_at=datetime.now(UTC))
-    )
+    db.execute(update(User).where(User.id == user_id).values(password_hash=new_hash, updated_at=datetime.now(UTC)))
 
 
 def record_failed_login(db: Session, user: User, threshold: int, lockout_minutes: int) -> bool:
