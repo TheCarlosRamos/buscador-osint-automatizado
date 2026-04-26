@@ -3,16 +3,14 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from .graph_db import Neo4jGraphStore
 from .vector_db import VectorStore, text_to_vector
 
 LOGGER = logging.getLogger(__name__)
 
 
 class VectorGraphBridge:
-    def __init__(self, neo4j_uri: str | None = None, neo4j_user: str | None = None, neo4j_password: str | None = None) -> None:
+    def __init__(self) -> None:
         self.vector_store = VectorStore()
-        self.graph_store = Neo4jGraphStore(uri=neo4j_uri, user=neo4j_user, password=neo4j_password)
 
     def ingest_items(self, aggregated_results: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
         entities = []
@@ -24,30 +22,52 @@ class VectorGraphBridge:
                 entities.append(entity)
                 self.vector_store.add(entity, text_to_vector(entity))
 
-        graph = {
-            "nodes": [{"id": entity} for entity in entities],
-            "edges": self._build_cooccurrence_edges(entities),
-        }
+        # Build simplified relationship model (no graph DB export)
+        relationships = self._build_entity_relationships(entities)
 
-        LOGGER.info("Ingested %d entities into vector graph bridge.", len(entities))
-        return graph
+        LOGGER.info("Ingested %d entities into vector bridge.", len(entities))
+        return {"entities": entities, "relationships": relationships}
 
-    def export_graph(self, graph: dict[str, list[dict[str, Any]]]) -> None:
-        try:
-            self.graph_store.export(graph)
-        except Exception as exc:
-            LOGGER.warning("Graph export failed: %s", exc)
+    def analyze_relationships(self, entities: list[str], context_docs: list[tuple[str, float]]) -> dict[str, Any]:
+        """Analyze relationships using NER/RAG approach instead of graph DB."""
+        relationships = {}
+        for entity, score in context_docs:
+            # Simple relationship inference based on co-occurrence and similarity
+            if score > 0.5:  # Threshold for meaningful relationships
+                relationships[entity] = {
+                    "similarity_score": score,
+                    "type": "inferred",
+                    "confidence": min(score * 100, 95)  # Convert to percentage
+                }
+        return relationships
 
     def query_similar(self, text: str, top_k: int = 5) -> list[tuple[str, float]]:
         vector = text_to_vector(text)
         return self.vector_store.query(vector, top_k=top_k)
 
-    def _build_cooccurrence_edges(self, entities: list[str]) -> list[dict[str, str]]:
-        edges = []
-        for index, source in enumerate(entities):
-            for target in entities[index + 1 :]:
-                edges.append({"source": source, "target": target, "type": "coocorrencia"})
-        return edges
+    def _build_entity_relationships(self, entities: list[str]) -> list[dict[str, Any]]:
+        """Build simple entity relationships without graph database."""
+        relationships = []
+        for index, entity1 in enumerate(entities):
+            for entity2 in entities[index + 1:]:
+                # Simple co-occurrence relationship
+                relationships.append({
+                    "source": entity1,
+                    "target": entity2,
+                    "type": "coocorrencia",
+                    "strength": 0.8  # Default strength for co-occurrence
+                })
+        return relationships
+
+    def extract_entities(self, text: str) -> list[str]:
+        """Simple entity extraction (placeholder for NER implementation)."""
+        # This is a simplified version - real NER would be implemented here
+        words = text.split()
+        entities = []
+        for word in words:
+            if len(word) > 3 and word[0].isupper():  # Simple heuristic
+                entities.append(word)
+        return entities
 
     def _extract_entity_text(self, item: dict[str, Any]) -> str | None:
         for key in ("value", "title", "profile", "url"):

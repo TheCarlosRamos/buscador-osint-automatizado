@@ -2,8 +2,6 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
-if os.getenv("NEO4J_URI") is None:
-    os.environ["NEO4J_URI"] = "bolt://localhost:7687"
 
 from vector_graph_database.integration import VectorGraphBridge
 
@@ -17,16 +15,26 @@ def main() -> None:
     ]
 
     bridge = VectorGraphBridge()
-    graph = bridge.ingest_items(sample_results)
+    result = bridge.ingest_items(sample_results)
 
-    print("Graph model:")
-    print(graph)
+    print("Entity relationships (simplified approach):")
+    print(result)
 
-    print("Similar entities for 'João Silva':")
-    for entity_id, score in bridge.query_similar("João Silva", top_k=3):
+    print("\nSimilar entities for 'João Silva':")
+    similar_docs = bridge.query_similar("João Silva", top_k=3)
+    for entity_id, score in similar_docs:
         print(f"  - {entity_id}: {score:.4f}")
 
-    bridge.export_graph(graph)
+    print("\nRelationship analysis:")
+    relationships = bridge.analyze_relationships(result["entities"], similar_docs)
+    for entity, rel_data in relationships.items():
+        print(f"  - {entity}: {rel_data}")
+
+    print("\nEntity extraction demo:")
+    sample_text = "João Silva trabalha na Acme Corp em Brasília"
+    entities = bridge.extract_entities(sample_text)
+    print(f"  Text: '{sample_text}'")
+    print(f"  Extracted entities: {entities}")
 
 
 if __name__ == "__main__":
