@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from src.core.config import KafkaSettings
 from src.events.kafka import KafkaEventPublisher, KafkaPublishError
-from src.events.schemas import EventSchema
+from src.events.schemas import EventSchema, EventType
 
 
 class FakeProducer:
@@ -29,10 +29,22 @@ class FakeProducer:
 
 @pytest.mark.unit
 class TestEventSchema:
+    def test_event_type_defines_dossier_lifecycle_events(self):
+        assert EventType.DOSSIER_GENERATION_STARTED == "DOSSIER_GENERATION_STARTED"
+        assert EventType.DOSSIER_GENERATION_PROGRESS == "DOSSIER_GENERATION_PROGRESS"
+        assert EventType.DOSSIER_GENERATION_COMPLETED == "DOSSIER_GENERATION_COMPLETED"
+        assert EventType.DOSSIER_GENERATION_FAILED == "DOSSIER_GENERATION_FAILED"
+
+    def test_event_type_defines_search_lifecycle_events(self):
+        assert EventType.SEARCH_STARTED == "SEARCH_STARTED"
+        assert EventType.SCRAPER_COMPLETED == "SCRAPER_COMPLETED"
+        assert EventType.SEARCH_COMPLETED == "SEARCH_COMPLETED"
+        assert EventType.SEARCH_FAILED == "SEARCH_FAILED"
+
     def test_event_schema_uses_required_contract(self):
         timestamp = datetime.now(UTC)
         event = EventSchema(
-            event_type="dossier.completed",
+            event_type=EventType.DOSSIER_GENERATION_COMPLETED,
             search_id="search-123",
             dossier_id="dossier-456",
             timestamp=timestamp,
@@ -41,7 +53,7 @@ class TestEventSchema:
         )
 
         assert event.model_dump() == {
-            "event_type": "dossier.completed",
+            "event_type": EventType.DOSSIER_GENERATION_COMPLETED,
             "search_id": "search-123",
             "dossier_id": "dossier-456",
             "timestamp": timestamp,
@@ -52,7 +64,7 @@ class TestEventSchema:
     def test_event_schema_rejects_missing_details(self):
         with pytest.raises(ValidationError):
             EventSchema(
-                event_type="dossier.completed",
+                event_type=EventType.DOSSIER_GENERATION_COMPLETED,
                 search_id="search-123",
                 dossier_id="dossier-456",
                 timestamp=datetime.now(UTC),
@@ -62,13 +74,24 @@ class TestEventSchema:
     def test_event_schema_rejects_extra_fields(self):
         with pytest.raises(ValidationError):
             EventSchema(
-                event_type="dossier.completed",
+                event_type=EventType.DOSSIER_GENERATION_COMPLETED,
                 search_id="search-123",
                 dossier_id="dossier-456",
                 timestamp=datetime.now(UTC),
                 user_id="user-789",
                 details={},
                 payload={},
+            )
+
+    def test_event_schema_rejects_unknown_event_type(self):
+        with pytest.raises(ValidationError):
+            EventSchema(
+                event_type="DOSSIER_UNKNOWN",
+                search_id="search-123",
+                dossier_id="dossier-456",
+                timestamp=datetime.now(UTC),
+                user_id="user-789",
+                details={},
             )
 
 
@@ -82,7 +105,7 @@ class TestKafkaEventPublisher:
         dead_letter = publisher.capture_unprocessable_event(
             source_topic=settings.dossier_events_topic,
             raw_event={
-                "event_type": "dossier.completed",
+                "event_type": EventType.DOSSIER_GENERATION_COMPLETED,
                 "search_id": "search-123",
                 "dossier_id": "dossier-456",
                 "timestamp": "2026-04-22T18:01:29Z",
