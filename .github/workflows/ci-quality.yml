@@ -4,7 +4,9 @@ on:
   push:
     branches: [main, web_crawlers]
   pull_request:
-    branches: [main, web_crawlers]
+    # Run on every PR regardless of target branch so stacked / feature-to-feature
+    # PRs still get CI coverage before they're auto-retargeted to main.
+    branches: ['**']
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -7,7 +7,8 @@ on:
       - 'frontend/**'
       - '.github/workflows/frontend-e2e.yml'
   pull_request:
-    branches: [main]
+    # Any PR target — stacked PRs get CI before auto-retargeting to main.
+    branches: ['**']
     paths:
       - 'frontend/**'
       - '.github/workflows/frontend-e2e.yml'
