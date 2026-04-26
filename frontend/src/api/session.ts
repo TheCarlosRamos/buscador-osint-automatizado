@@ -1,3 +1,5 @@
+// TODO(#82): move tokens to React context per issue #62 XSS hardening (no localStorage).
+
 export interface SessionTokens {
   accessToken: string;
   refreshToken: string;

@@ -256,7 +256,6 @@ O documento nao menciona nada sobre:
 | Requisito | Descricao |
 |-----------|-----------|
 | RBAC (Controle de Acesso por Papeis) | Nem todo agente deve acessar tudo. Papeis como: investigador (pode buscar), supervisor (pode auditar), administrador (pode configurar). |
-| Autenticacao Multifator (MFA) | Obrigatorio para ferramenta que manipula dados pessoais sensiveis em contexto de aplicacao da lei. |
 | Gerenciamento de sessao | Logout automatico, timeout de sessao, impedir sessoes concorrentes. |
 | Segregacao por investigacao | Agente A nao deve ver as buscas do Agente B a menos que autorizado. Compartimentalizacao de dados por inquerito. |
 
@@ -291,7 +290,7 @@ Nao mencionada em nenhum ponto do documento:
 |------------|--------|-------------------|
 | **Critica** | Sem cadeia de custodia (hashing, timestamps ICP-Brasil) | Evidencia invalidada em juizo |
 | **Critica** | Sem criptografia em repouso/transito | Responsabilidade por violacao de dados sob LGPD |
-| **Critica** | Sem RBAC / MFA | Acesso nao autorizado a investigacoes sensiveis |
+| **Critica** | Sem RBAC | Acesso nao autorizado a investigacoes sensiveis |
 | **Alta** | Sem RIPD (Relatorio de Impacto) | ANPD pode bloquear a operacao da ferramenta |
 | **Alta** | Sem politica de retencao/eliminacao de dados | Violacao da LGPD (Art. 16) |
 | **Alta** | Sem segmentacao de rede | Worker comprometido = acesso a rede PCDF |
@@ -309,7 +308,7 @@ Nao mencionada em nenhum ponto do documento:
 5. **Equipe de manutencao planejada**: Scrapers exigem manutencao continua pos-deploy
 6. **Testes de anonimato rigorosos**: Validar que IPs da PCDF nunca vazam em nenhuma hipotese
 7. **Implementar cadeia de custodia digital desde o Estagio 1**: Hash SHA-256 + carimbo de tempo ICP-Brasil em toda evidencia coletada
-8. **RBAC e MFA obrigatorios**: Controle de acesso por papeis e autenticacao multifator antes de qualquer deploy em producao
+8. **RBAC obrigatorio**: Controle de acesso por papeis antes de qualquer deploy em producao
 9. **Criptografia em todas as camadas**: TLS 1.3 em transito, AES-256 em repouso, gerenciamento de chaves via cofre (Vault)
 10. **Elaborar RIPD antes do deploy**: Relatorio de Impacto a Protecao de Dados exigido pela ANPD para tratamento de alto risco
 11. **Segmentacao de rede**: Isolar a ferramenta da rede interna da PCDF para conter comprometimentos
