@@ -102,29 +102,47 @@ def test_login_refresh_logout_happy_path(app_with_sqlite: tuple[TestClient, sess
     # /me
     me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {access}"})
     assert me.status_code == 200
-    assert me.json() == {"id": user_id, "email": "alice@pcdf.example.com", "name": "User INVESTIGATOR", "role": "INVESTIGATOR"}
+    assert me.json() == {
+        "id": user_id,
+        "email": "alice@pcdf.example.com",
+        "name": "User INVESTIGATOR",
+        "role": "INVESTIGATOR",
+    }
 
-    # Refresh
+    # Refresh — rotates BOTH access and refresh, and revokes the prior session
     refreshed = client.post("/api/auth/refresh", json={"refresh_token": refresh})
     assert refreshed.status_code == 200
+    new_access = refreshed.json()["access_token"]
     new_refresh = refreshed.json()["refresh_token"]
     assert new_refresh != refresh
+    assert new_access != access
 
     # Old refresh now invalid
     stale = client.post("/api/auth/refresh", json={"refresh_token": refresh})
     assert stale.status_code == 401
 
-    # Logout (with new access token from /login still valid)
+    # The prior access token is bound to the revoked session and must also be
+    # rejected — without this, logout would not invalidate any access token
+    # issued before the most recent login (regression for @brenob6 review).
+    me_with_old = client.get("/api/auth/me", headers={"Authorization": f"Bearer {access}"})
+    assert me_with_old.status_code == 401
+
+    # Logout uses the current (rotated) access token
     logout = client.post(
         "/api/auth/logout",
         json={"refresh_token": new_refresh},
-        headers={"Authorization": f"Bearer {access}"},
+        headers={"Authorization": f"Bearer {new_access}"},
     )
     assert logout.status_code == 204
 
     # Refresh after logout returns 401
     after = client.post("/api/auth/refresh", json={"refresh_token": new_refresh})
     assert after.status_code == 401
+
+    # /me with the post-logout access token must also be rejected
+    me_post_logout = client.get("/api/auth/me", headers={"Authorization": f"Bearer {new_access}"})
+    assert me_post_logout.status_code == 401
+    assert me_post_logout.json()["detail"] == "session_revoked"
 
 
 def test_login_wrong_password_returns_401(app_with_sqlite: tuple[TestClient, sessionmaker]) -> None:
@@ -208,9 +226,7 @@ def test_admin_reset_password_rbac_matrix(
     "actor_role",
     ["INVESTIGATOR", "SUPERVISOR", "ADMINISTRATOR"],
 )
-def test_me_endpoint_works_for_all_roles(
-    app_with_sqlite: tuple[TestClient, sessionmaker], actor_role: str
-) -> None:
+def test_me_endpoint_works_for_all_roles(app_with_sqlite: tuple[TestClient, sessionmaker], actor_role: str) -> None:
     client, SessionLocal = app_with_sqlite
     email = f"me-{actor_role.lower()}@pcdf.example.com"
     password = "strong-pass"

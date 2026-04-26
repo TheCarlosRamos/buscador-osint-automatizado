@@ -22,11 +22,7 @@ def get_user_by_id(db: Session, user_id: int) -> User | None:
 
 
 def update_user_password(db: Session, user_id: int, new_hash: str) -> None:
-    db.execute(
-        update(User)
-        .where(User.id == user_id)
-        .values(password_hash=new_hash, updated_at=datetime.now(UTC))
-    )
+    db.execute(update(User).where(User.id == user_id).values(password_hash=new_hash, updated_at=datetime.now(UTC)))
 
 
 def record_failed_login(db: Session, user: User, threshold: int, lockout_minutes: int) -> bool:
@@ -82,6 +78,21 @@ def get_active_session_by_token_hash(db: Session, token_hash: str) -> UserSessio
     return db.execute(
         select(UserSession).where(
             UserSession.refresh_token_hash == token_hash,
+            UserSession.revoked_at.is_(None),
+        )
+    ).scalar_one_or_none()
+
+
+def get_active_session_by_id(db: Session, session_id: int) -> UserSession | None:
+    """Look up a session by primary key, returning None if it has been revoked.
+
+    Used by ``get_current_user`` to invalidate access tokens whose session
+    has been revoked (logout, or a subsequent login that displaces the
+    prior session).
+    """
+    return db.execute(
+        select(UserSession).where(
+            UserSession.id == session_id,
             UserSession.revoked_at.is_(None),
         )
     ).scalar_one_or_none()

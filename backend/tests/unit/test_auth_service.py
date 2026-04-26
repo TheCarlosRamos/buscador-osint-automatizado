@@ -125,9 +125,7 @@ def test_login_revokes_prior_active_session(db: Session, settings: AuthSettings,
     assert db.query(UserSession).filter_by(user_id=user.id, revoked_at=None).count() == 1
 
 
-def test_refresh_rotates_token_and_revokes_old(
-    db: Session, settings: AuthSettings, ctx: RequestContext
-) -> None:
+def test_refresh_rotates_token_and_revokes_old(db: Session, settings: AuthSettings, ctx: RequestContext) -> None:
     user = _make_user(db)
     first = service.login(db, user.email, "hunter2-strong", settings, settings.jwt_secret_key, ctx)
     second = service.refresh(db, first.refresh_token, settings, settings.jwt_secret_key, ctx)

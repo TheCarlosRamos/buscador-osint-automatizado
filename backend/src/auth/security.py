@@ -73,15 +73,23 @@ def resolve_jwt_secret(settings: AuthSettings, vault: VaultClient | None = None)
 def create_access_token(
     user_id: int,
     role: str,
+    session_id: int,
     settings: AuthSettings,
     secret: str,
 ) -> tuple[str, int]:
-    """Returns (token, expires_in_seconds)."""
+    """Returns (token, expires_in_seconds).
+
+    The token carries a ``sid`` (session id) claim so ``get_current_user``
+    can short-circuit when the session has been revoked — even if the JWT
+    itself has not yet expired. Without this, an access token issued before
+    logout would remain usable until its 15-minute TTL.
+    """
     now = datetime.now(UTC)
     expires_in = settings.access_token_ttl_minutes * 60
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "role": role,
+        "sid": session_id,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=expires_in)).timestamp()),
         "type": "access",

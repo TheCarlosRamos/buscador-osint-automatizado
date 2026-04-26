@@ -44,26 +44,31 @@ def test_generate_refresh_token_unique_and_urlsafe() -> None:
 def test_create_and_decode_access_token() -> None:
     settings = AuthSettings(jwt_secret_key="unit-test-secret", access_token_ttl_minutes=15)
     token, expires_in = security.create_access_token(
-        user_id=42, role="ADMINISTRATOR", settings=settings, secret=settings.jwt_secret_key
+        user_id=42,
+        role="ADMINISTRATOR",
+        session_id=7,
+        settings=settings,
+        secret=settings.jwt_secret_key,
     )
     assert expires_in == 15 * 60
     payload = security.decode_access_token(token, settings, settings.jwt_secret_key)
     assert payload["sub"] == "42"
     assert payload["role"] == "ADMINISTRATOR"
+    assert payload["sid"] == 7
     assert payload["type"] == "access"
     assert payload["exp"] > int(datetime.now(UTC).timestamp())
 
 
 def test_decode_access_token_rejects_bad_secret() -> None:
     settings = AuthSettings(jwt_secret_key="real-secret")
-    token, _ = security.create_access_token(1, "INVESTIGATOR", settings, "real-secret")
+    token, _ = security.create_access_token(1, "INVESTIGATOR", 1, settings, "real-secret")
     with pytest.raises(jwt.InvalidSignatureError):
         security.decode_access_token(token, settings, "different-secret")
 
 
 def test_decode_access_token_rejects_expired() -> None:
     settings = AuthSettings(jwt_secret_key="s", access_token_ttl_minutes=0)
-    token, _ = security.create_access_token(1, "INVESTIGATOR", settings, "s")
+    token, _ = security.create_access_token(1, "INVESTIGATOR", 1, settings, "s")
     time.sleep(1)
     with pytest.raises(jwt.ExpiredSignatureError):
         security.decode_access_token(token, settings, "s")
