@@ -1,3 +1,5 @@
+import os
+
 import httpx
 from fastapi import APIRouter
 
@@ -8,7 +10,14 @@ router = APIRouter()
 
 @router.get("/health")
 async def health_check():
-    status = {"status": "ok", "neo4j": "unknown", "qdrant": "unknown", "redis": "unknown", "ollama": "unknown"}
+    status = {
+        "status": "ok",
+        "neo4j": "unknown",
+        "qdrant": "unknown",
+        "redis": "unknown",
+        "kafka": "unknown",
+        "ollama": "unknown",
+    }
 
     # Check Neo4j
     try:
@@ -43,6 +52,50 @@ async def health_check():
         await redis.aclose()
     except Exception as e:
         status["redis"] = f"error: {str(e)}"
+        status["status"] = "error"
+
+    # Check Kafka and required topics
+    try:
+        from confluent_kafka import Producer
+
+        bootstrap_servers = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
+        required_topics = list(
+            dict.fromkeys(
+                [
+                    os.getenv("KAFKA_DOSSIER_EVENTS_TOPIC", "dossier.events"),
+                    os.getenv("KAFKA_SEARCH_EVENTS_TOPIC", "search.events"),
+                    os.getenv("KAFKA_SYSTEM_ALERTS_TOPIC", "system.alerts"),
+                    os.getenv("KAFKA_DEAD_LETTER_TOPIC", "events.dead-letter"),
+                ]
+            )
+        )
+
+        producer = Producer({"bootstrap.servers": bootstrap_servers, "client.id": "rag-health-check"})
+        metadata = producer.list_topics(timeout=10)
+        topics_metadata = metadata.topics or {}
+
+        missing_topics = []
+        inactive_topics = []
+
+        for topic in required_topics:
+            topic_metadata = topics_metadata.get(topic)
+            if topic_metadata is None:
+                missing_topics.append(topic)
+            elif topic_metadata.error is not None:
+                inactive_topics.append(f"{topic} ({topic_metadata.error})")
+
+        if missing_topics or inactive_topics:
+            details = []
+            if missing_topics:
+                details.append(f"missing topics: {', '.join(missing_topics)}")
+            if inactive_topics:
+                details.append(f"inactive topics: {', '.join(inactive_topics)}")
+            status["kafka"] = f"error: {'; '.join(details)}"
+            status["status"] = "error"
+        else:
+            status["kafka"] = "ok"
+    except Exception as e:
+        status["kafka"] = f"error: {str(e)}"
         status["status"] = "error"
 
     # Check Ollama
