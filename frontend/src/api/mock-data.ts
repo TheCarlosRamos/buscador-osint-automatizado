@@ -1,4 +1,3 @@
-import type { SessionTokens } from './session';
 import type { AuthenticatedUser, HealthSnapshot, TokenPair } from './types';
 
 /**
@@ -11,10 +10,10 @@ import type { AuthenticatedUser, HealthSnapshot, TokenPair } from './types';
  * 4. Atualizar integration-map.ts: marcar endpoints como "real"
  */
 
-export const mockSessionTokens: SessionTokens = {
+export const mockSessionTokens = {
   accessToken: 'mock-access-token',
   refreshToken: 'mock-refresh-token',
-};
+} as const;
 
 export const mockTokenPair: TokenPair = {
   accessToken: 'mock-access-token',

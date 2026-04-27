@@ -34,4 +34,8 @@ export const apiRuntime = {
     '/auth/admin/reset-password',
   timeoutMs: parseNumber(import.meta.env.VITE_API_TIMEOUT_MS, 10_000),
   mockDelayMs: parseNumber(import.meta.env.VITE_MOCK_API_DELAY_MS, 250),
+  inactivityTimeoutMs: parseNumber(
+    import.meta.env.VITE_INACTIVITY_TIMEOUT_MS,
+    30 * 60 * 1000,
+  ),
 } as const;

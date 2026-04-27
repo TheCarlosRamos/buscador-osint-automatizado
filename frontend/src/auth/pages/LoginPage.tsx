@@ -1,0 +1,111 @@
+import { useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
+
+import { login } from '../../api/auth';
+import { ApiError } from '../../api/errors';
+import {
+  Alert,
+  Button,
+  Card,
+  FormField,
+  Input,
+} from '../../design-system/components';
+import { useSession } from '../use-session';
+import './auth-pages.css';
+
+function mapLoginError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 423) {
+      return 'Conta bloqueada após 5 tentativas. Aguarde 15 minutos e tente novamente.';
+    }
+    if (error.status === 401) {
+      return 'Credenciais inválidas. Verifique seu e-mail e senha.';
+    }
+    return error.message;
+  }
+  return 'Falha inesperada ao tentar autenticar. Tente novamente.';
+}
+
+export function LoginPage() {
+  const navigate = useNavigate();
+  const { signIn } = useSession();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setErrorMessage(null);
+    setSubmitting(true);
+    try {
+      const tokens = await login({ email, password });
+      await signIn(tokens);
+      navigate('/', { replace: true });
+    } catch (err) {
+      setErrorMessage(mapLoginError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="auth-shell">
+      <Card elevated className="auth-card">
+        <div className="auth-card__brand">
+          <p className="auth-card__eyebrow">PCDF · OSINT</p>
+          <h1 className="auth-card__title">Buscador OSINT</h1>
+          <p className="auth-card__subtitle">
+            Acesse com suas credenciais institucionais.
+          </p>
+        </div>
+
+        {errorMessage ? (
+          <Alert tone="error" title="Não foi possível entrar">
+            {errorMessage}
+          </Alert>
+        ) : null}
+
+        <form className="auth-form" onSubmit={handleSubmit} noValidate>
+          <FormField label="E-mail" htmlFor="login-email">
+            <Input
+              id="login-email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              value={email}
+              required
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={submitting}
+            />
+          </FormField>
+
+          <FormField label="Senha" htmlFor="login-password">
+            <Input
+              id="login-password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              required
+              minLength={1}
+              onChange={(e) => setPassword(e.target.value)}
+              disabled={submitting}
+            />
+          </FormField>
+
+          <div className="auth-form__actions">
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              loading={submitting}
+            >
+              {submitting ? 'Entrando…' : 'Entrar'}
+            </Button>
+          </div>
+        </form>
+      </Card>
+    </main>
+  );
+}
