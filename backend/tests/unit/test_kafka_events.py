@@ -11,11 +11,27 @@ from src.events.kafka import KafkaEventPublisher, KafkaPublishError
 from src.events.schemas import EventSchema, EventType
 
 
+class _FakeTopicMetadata:
+    def __init__(self, error: object | None = None) -> None:
+        self.error = error
+
+
+class _FakeClusterMetadata:
+    def __init__(self, topics: dict[str, _FakeTopicMetadata]) -> None:
+        self.topics = topics
+
+
 class FakeProducer:
-    def __init__(self, delivery_error: str | None = None) -> None:
+    def __init__(
+        self,
+        delivery_error: str | None = None,
+        topics: dict[str, _FakeTopicMetadata] | None = None,
+    ) -> None:
         self.delivery_error = delivery_error
         self.messages: list[dict[str, str | None]] = []
         self.flush_calls: list[float | None] = []
+        self.list_topics_calls: list[float] = []
+        self._topics = topics if topics is not None else {}
 
     def produce(self, topic, value, key=None, on_delivery=None):
         self.messages.append({"topic": topic, "value": value, "key": key})
@@ -25,6 +41,19 @@ class FakeProducer:
     def flush(self, timeout=None):
         self.flush_calls.append(timeout)
         return 0
+
+    def list_topics(self, timeout: float = -1.0) -> _FakeClusterMetadata:
+        self.list_topics_calls.append(timeout)
+        return _FakeClusterMetadata(self._topics)
+
+
+def _all_topics(settings: KafkaSettings) -> dict[str, _FakeTopicMetadata]:
+    return {
+        settings.dossier_events_topic: _FakeTopicMetadata(),
+        settings.search_events_topic: _FakeTopicMetadata(),
+        settings.system_alerts_topic: _FakeTopicMetadata(),
+        settings.dead_letter_topic: _FakeTopicMetadata(),
+    }
 
 
 @pytest.mark.unit
@@ -147,3 +176,60 @@ class TestKafkaEventPublisher:
 
         with pytest.raises(KafkaPublishError, match="broker unavailable"):
             publisher.publish_json("events.dead-letter", {"event": "invalid"})
+
+    def test_publish_json_does_not_keep_delivery_state_on_publisher(self):
+        # Per the race-condition fix, _delivery_errors must be a closure local,
+        # never an instance attribute shared across concurrent calls.
+        producer = FakeProducer()
+        publisher = KafkaEventPublisher(settings=KafkaSettings(), producer=producer)
+
+        publisher.publish_json("dossier.events", {"event": "ok"})
+
+        assert not hasattr(publisher, "_delivery_errors")
+
+
+@pytest.mark.unit
+class TestKafkaEventPublisherHealthCheck:
+    def test_health_check_ok_when_all_required_topics_present(self):
+        settings = KafkaSettings()
+        producer = FakeProducer(topics=_all_topics(settings))
+        publisher = KafkaEventPublisher(settings=settings, producer=producer)
+
+        result = publisher.health_check(timeout=2.0)
+
+        assert result == {"status": "ok"}
+        assert producer.list_topics_calls == [2.0]
+
+    def test_health_check_reports_missing_topics(self):
+        settings = KafkaSettings()
+        topics = _all_topics(settings)
+        del topics[settings.dead_letter_topic]
+        publisher = KafkaEventPublisher(settings=settings, producer=FakeProducer(topics=topics))
+
+        result = publisher.health_check()
+
+        assert result["status"] == "error"
+        assert "missing topics" in result["detail"]
+        assert settings.dead_letter_topic in result["detail"]
+
+    def test_health_check_reports_inactive_topics(self):
+        settings = KafkaSettings()
+        topics = _all_topics(settings)
+        topics[settings.search_events_topic] = _FakeTopicMetadata(error="LEADER_NOT_AVAILABLE")
+        publisher = KafkaEventPublisher(settings=settings, producer=FakeProducer(topics=topics))
+
+        result = publisher.health_check()
+
+        assert result["status"] == "error"
+        assert "inactive topics" in result["detail"]
+        assert "LEADER_NOT_AVAILABLE" in result["detail"]
+
+    def test_health_check_reuses_the_same_producer_across_calls(self):
+        settings = KafkaSettings()
+        producer = FakeProducer(topics=_all_topics(settings))
+        publisher = KafkaEventPublisher(settings=settings, producer=producer)
+
+        for _ in range(5):
+            publisher.health_check()
+
+        assert len(producer.list_topics_calls) == 5

@@ -23,6 +23,9 @@ class KafkaProducerProtocol(Protocol):
     def flush(self, timeout: float | None = None) -> int:
         """Wait for pending messages to be delivered."""
 
+    def list_topics(self, timeout: float = -1.0) -> Any:
+        """Return cluster metadata, including known topics."""
+
 
 def build_kafka_producer(settings: KafkaSettings) -> KafkaProducerProtocol:
     """Build the default Kafka producer."""
@@ -48,20 +51,24 @@ class KafkaEventPublisher:
         self._settings = settings or KafkaSettings()
         self._producer = producer or build_kafka_producer(self._settings)
         self._flush_timeout = flush_timeout
-        self._delivery_errors: list[str] = []
 
     def publish_json(self, topic: str, payload: Mapping[str, Any], key: str | None = None) -> None:
         """Publish a JSON payload to Kafka."""
-        self._delivery_errors.clear()
+        delivery_errors: list[str] = []
+
+        def on_delivery(error: Any, _message: Any) -> None:
+            if error is not None:
+                delivery_errors.append(str(error))
+
         self._producer.produce(
             topic,
             key=key,
             value=json.dumps(payload, default=str, separators=(",", ":")),
-            on_delivery=self._record_delivery_result,
+            on_delivery=on_delivery,
         )
         self._producer.flush(self._flush_timeout)
-        if self._delivery_errors:
-            raise KafkaPublishError("; ".join(self._delivery_errors))
+        if delivery_errors:
+            raise KafkaPublishError("; ".join(delivery_errors))
 
     def capture_unprocessable_event(
         self,
@@ -83,9 +90,36 @@ class KafkaEventPublisher:
         )
         return dead_letter
 
-    def _record_delivery_result(self, error: Any, message: Any) -> None:
-        if error is not None:
-            self._delivery_errors.append(str(error))
+    def health_check(self, *, timeout: float = 5.0) -> dict[str, Any]:
+        """Verify broker connectivity and that all required topics are available.
+
+        Reuses the long-lived producer; never allocates a new one (so polling the
+        endpoint will not leak librdkafka background threads).
+        """
+        metadata = self._producer.list_topics(timeout=timeout)
+        topics_metadata = getattr(metadata, "topics", {}) or {}
+        required = (
+            self._settings.dossier_events_topic,
+            self._settings.search_events_topic,
+            self._settings.system_alerts_topic,
+            self._settings.dead_letter_topic,
+        )
+
+        missing = [t for t in required if t not in topics_metadata]
+        inactive = [
+            f"{t} ({topics_metadata[t].error})"
+            for t in required
+            if t in topics_metadata and getattr(topics_metadata[t], "error", None) is not None
+        ]
+
+        if missing or inactive:
+            details: list[str] = []
+            if missing:
+                details.append(f"missing topics: {', '.join(missing)}")
+            if inactive:
+                details.append(f"inactive topics: {', '.join(inactive)}")
+            return {"status": "error", "detail": "; ".join(details)}
+        return {"status": "ok"}
 
     def _event_key(self, event: Mapping[str, Any]) -> str | None:
         for field in ("search_id", "dossier_id", "user_id"):
