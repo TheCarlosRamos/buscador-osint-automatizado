@@ -2,7 +2,7 @@
 
 **Project:** Buscador OSINT Automatizado (PCDF / UnB)
 **Stack version:** Wazuh 4.9.2
-**Last updated:** 2026-04-22
+**Last updated:** 2026-05-01
 
 ---
 
@@ -76,24 +76,15 @@ Then add `osint-net` to the `networks` section of each existing service in the r
 
 ## 3. Starting the Wazuh Stack
 
-### Step 1 — Generate TLS certificates (first run only)
+### Step 1 — One-time setup (TLS certs + indexer/dashboard config)
 
-Wazuh requires TLS between the manager, indexer, and dashboard. Use the official certificate generator:
+Wazuh requires TLS between the manager, indexer, and dashboard, plus a few YAML config files at fixed paths. The full procedure is documented at [`../../infra/wazuh/SETUP.md`](../../infra/wazuh/SETUP.md). Run it once on each machine.
 
-```bash
-# Clone the official Wazuh Docker repository
-git clone https://github.com/wazuh/wazuh-docker.git -b v4.9.2
-cd wazuh-docker/single-node
-
-# Generate certificates — outputs to config/wazuh_indexer_ssl_certs/
-docker compose -f generate-indexer-certs.yml run --rm generator
-```
-
-Certificates are generated once and persisted in Docker volumes. Do not regenerate them on subsequent starts.
+The generated assets land under `infra/wazuh/config/` and are gitignored — every operator runs the setup on their own host.
 
 ### Step 2 — Set required environment variables
 
-Create or update `.env` in the project root:
+Copy `.env.example` → `.env` (if you haven't already) and override the three Wazuh passwords with strong values:
 
 ```bash
 WAZUH_INDEXER_PASSWORD=<strong-password>
@@ -102,13 +93,15 @@ WAZUH_DASHBOARD_PASSWORD=<strong-password>
 SLACK_WEBHOOK_URL=<webhook-url>     # Optional — for alert notifications
 ```
 
-> Do not commit `.env` to version control. Store production secrets in HashiCorp Vault.
+> The defaults in `.env.example` match the official Wazuh single-node defaults so the stack boots on the first try; **change them before any non-development use**. See [`../../infra/wazuh/SETUP.md`](../../infra/wazuh/SETUP.md) §4 for the password-hash regeneration step if you change `WAZUH_INDEXER_PASSWORD`.
 
-### Step 3 — Start all services
+### Step 3 — Start the SIEM profile
+
+The Wazuh services are gated behind a Docker Compose profile so the default `docker compose up` stays light. Opt in:
 
 ```bash
 # From the project root
-docker compose up -d wazuh.manager wazuh.indexer wazuh.dashboard
+docker compose --profile siem up -d
 
 # Monitor startup logs (indexer takes ~60 seconds on first run)
 docker compose logs -f wazuh.indexer wazuh.manager
@@ -122,28 +115,24 @@ Immediately after the first successful start, change all default passwords via t
 
 ### Step 5 — Enroll the first agent (FastAPI container)
 
+The Wazuh agent is **already installed** inside the backend container (see `backend/Dockerfile`) and self-enrolls on startup. To enable it, set `SIEM_TRANSPORT` to anything other than `noop` in `.env`:
+
 ```bash
-# Inside the FastAPI container
-curl -so wazuh-agent.deb \
-  https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.9.2-1_amd64.deb
+# In .env
+SIEM_TRANSPORT=webhook
+SIEM_WEBHOOK_URL=https://wazuh.manager:55000/security_events  # or your relay
 
-WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='fastapi' \
-  dpkg -i wazuh-agent.deb
-
-systemctl start wazuh-agent
+docker compose up -d backend
+docker compose logs backend | grep -E '(starting Wazuh|wazuh-control)'
 ```
 
-Verify the agent appears as **Active** in the dashboard before enrolling additional agents.
+Then verify the agent appears as **Active** in the dashboard under **Wazuh → Agents** with a recent keep-alive timestamp. The hostname will be `fastapi` (set via the `WAZUH_AGENT_NAME` env var). For the wiring details — what events the agent forwards, where the webhook fires, what to verify locally — see [`agent-deployment.md`](./agent-deployment.md) and [`webhook-relay.md`](./webhook-relay.md).
 
-### Step 6 — Deploy the custom rules file
+### Step 6 — Custom rules are mounted automatically
 
-The custom OSINT rules must be present before the manager starts, or reloaded after being added:
+`infra/wazuh/rules/osint_rules.xml` (issue #30) is mounted read-only into `wazuh.manager` at `/var/ossec/etc/rules/osint_rules.xml` by `docker-compose.yml`. After editing the rules file, reload without restarting the container:
 
 ```bash
-# The rules file is volume-mounted read-only into the manager container:
-# ./infra/wazuh/rules/osint_rules.xml → /var/ossec/etc/rules/osint_rules.xml
-
-# After modifying rules, reload without restart:
 docker exec wazuh.manager /var/ossec/bin/wazuh-control reload
 ```
 
@@ -218,8 +207,12 @@ Expected agent list once fully deployed:
 ```
 infra/
 └── wazuh/
-    └── rules/
-        └── osint_rules.xml      # Custom OSINT alert rules (volume-mounted into manager)
+    ├── SETUP.md                 # One-time TLS / indexer-config / passwords procedure
+    ├── config/                  # Gitignored — TLS certs + indexer/dashboard YAML (per-host)
+    ├── rules/
+    │   └── osint_rules.xml      # Custom OSINT alert rules (volume-mounted into manager)
+    └── tests/
+        └── synthetic_lockout.sh # End-to-end check that rule 100005 fires within 60 s
 
 documentation/
 └── siem/
@@ -227,6 +220,8 @@ documentation/
     ├── custom-rules.md          # Rule descriptions, triggers, and how to add new rules
     ├── dashboard-guide.md       # Dashboard navigation and alert investigation
     ├── incident-response.md     # Severity classification and response procedures
+    ├── agent-deployment.md      # How the FastAPI container's agent self-enrolls
+    ├── webhook-relay.md         # SIEM_TRANSPORT=webhook config and failure modes (#83)
     └── research/
         └── WAZUH_SIEM_RESEARCH.md   # Full research report and implementation TODO table (§10)
 ```

@@ -1,0 +1,115 @@
+"""Wazuh SIEM emitter — issue #83.
+
+The lockout transition in :func:`src.auth.service.login` calls
+:meth:`WazuhEmitter.emit_account_lockout` after ``db.commit()``. The emitter
+always writes a structured ``account_locked`` event via ``structlog`` (the
+Wazuh agent on the FastAPI container picks this up from the application log
+file and the manager evaluates rule 100005 — see
+``documentation/siem/custom-rules.md``). When ``SIEM_TRANSPORT=webhook``, the
+emitter additionally POSTs the same JSON payload to ``SIEM_WEBHOOK_URL`` as a
+second, out-of-band path for environments where the agent is not running.
+
+Failures of either transport must NOT propagate: the audit row in
+``audit_logs`` (written before this is called) is the durable record, and the
+auth flow must keep working when Wazuh is down.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any
+from urllib import error as urllib_error
+from urllib import request as urllib_request
+from urllib.parse import urlparse
+
+import structlog
+
+from src.core.config import SIEMSettings
+
+logger = structlog.get_logger(__name__)
+
+_LOCKOUT_EVENT = "account_locked"
+_ALLOWED_WEBHOOK_SCHEMES = frozenset({"http", "https"})
+
+
+class WazuhEmitter:
+    """Emit security events to the SIEM pipeline.
+
+    Modeled on :class:`src.core.vault.VaultClient` (lazy init, structlog,
+    fallback when disabled). Construct once per process; safe to share.
+    """
+
+    def __init__(self, settings: SIEMSettings | None = None) -> None:
+        self._settings = settings or SIEMSettings()
+
+    @property
+    def settings(self) -> SIEMSettings:
+        return self._settings
+
+    def emit_account_lockout(
+        self,
+        *,
+        user_id: int,
+        email: str,
+        ip: str | None,
+        user_agent: str | None,
+        failed_count: int,
+        locked_until: datetime | None,
+    ) -> None:
+        """Emit a lockout-transition event. Never raises."""
+        fields: dict[str, Any] = {
+            "user_id": user_id,
+            "email": email,
+            "source_ip": ip,
+            "user_agent": user_agent,
+            "failed_login_count": failed_count,
+            "locked_until": locked_until.isoformat() if locked_until is not None else None,
+        }
+
+        # Structlog event — primary path, always emitted. The Wazuh agent
+        # tails the application log file and forwards this to the manager
+        # where rule 100005 evaluates it. structlog's positional name becomes
+        # the JSON ``event`` key automatically.
+        logger.warning(_LOCKOUT_EVENT, **fields)
+
+        if self._settings.transport == "webhook":
+            self._post_webhook({"event": _LOCKOUT_EVENT, **fields})
+
+    def _post_webhook(self, payload: dict[str, Any]) -> None:
+        url = self._settings.webhook_url
+        if not url:
+            logger.warning(
+                "siem_webhook_url_missing",
+                msg="SIEM_TRANSPORT=webhook but SIEM_WEBHOOK_URL is empty; skipping POST",
+            )
+            return
+
+        # Reject non-HTTP(S) schemes up front: ``urllib`` will happily handle
+        # ``file://``, ``ftp://``, etc., which is not what the operator means
+        # by "Wazuh webhook" and what bandit B310 warns about.
+        scheme = urlparse(url).scheme.lower()
+        if scheme not in _ALLOWED_WEBHOOK_SCHEMES:
+            logger.warning("siem_webhook_invalid_scheme", scheme=scheme, url=url)
+            return
+
+        body = json.dumps(payload).encode("utf-8")
+        # nosec B310 / noqa S310: scheme is whitelisted to http(s) above; URL
+        # itself is operator-controlled via SIEM_WEBHOOK_URL env var.
+        req = urllib_request.Request(  # noqa: S310
+            url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib_request.urlopen(  # noqa: S310 # nosec B310
+                req,
+                timeout=self._settings.webhook_timeout_seconds,
+            ) as response:
+                status_code = getattr(response, "status", None)
+                if status_code is not None and status_code >= 400:
+                    logger.warning("siem_webhook_non_2xx", status=status_code, url=url)
+        except (urllib_error.URLError, TimeoutError, OSError) as exc:
+            # Wazuh down or unreachable — do NOT break the auth flow.
+            logger.warning("siem_webhook_failed", error=str(exc), url=url)

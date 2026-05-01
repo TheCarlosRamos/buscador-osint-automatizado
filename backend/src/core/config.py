@@ -3,6 +3,7 @@
 All secrets are loaded from environment variables — never hardcoded.
 """
 
+from typing import Literal
 from urllib.parse import quote_plus
 
 from pydantic_settings import BaseSettings
@@ -57,6 +58,42 @@ class VaultSettings(BaseSettings):
     timeout: int = 5
 
 
+class AuthSettings(BaseSettings):
+    """Authentication settings: JWT, password policy, lockout.
+
+    The JWT secret is resolved with this precedence: Vault (path ``osint/auth``,
+    key ``jwt_secret_key``) -> ``AUTH_JWT_SECRET_KEY`` env var. An empty value is
+    only acceptable in development; production deploys must set one explicitly.
+    """
+
+    model_config = {"env_prefix": "AUTH_"}
+
+    jwt_algorithm: str = "HS256"
+    jwt_secret_key: str = ""
+    access_token_ttl_minutes: int = 15
+    refresh_token_ttl_hours: int = 8
+    failed_login_threshold: int = 5
+    lockout_minutes: int = 15
+
+
+class SIEMSettings(BaseSettings):
+    """SIEM/Wazuh integration settings — issue #83.
+
+    The emitter writes a structured ``account_locked`` event via ``structlog``
+    on every lockout transition (the Wazuh agent picks it up from the
+    application log file). When ``transport="webhook"``, the emitter also
+    POSTs the same payload to ``webhook_url`` as an out-of-band path for
+    environments where the agent is not running. ``transport="noop"`` (the
+    default) keeps the auth flow working in dev without any Wazuh stack.
+    """
+
+    model_config = {"env_prefix": "SIEM_"}
+
+    transport: Literal["noop", "webhook"] = "noop"
+    webhook_url: str = ""
+    webhook_timeout_seconds: float = 2.0
+
+
 class CelerySettings(BaseSettings):
     """Celery application settings."""
 
@@ -89,3 +126,25 @@ def get_beat_database_url(settings: CelerySettings | None = None) -> str:
         p = quote_plus(pg.password)
         return f"postgresql+psycopg://{u}:{p}@{pg.host}:{pg.port}/{pg.db}"
     return f"postgresql+psycopg://{u}@{pg.host}:{pg.port}/{pg.db}"
+
+
+class KafkaSettings(BaseSettings):
+    """Kafka broker and topic settings."""
+
+    model_config = {"env_prefix": "KAFKA_"}
+
+    bootstrap_servers: str = "localhost:9092"
+    internal_bootstrap_servers: str = "kafka:29092"
+    client_id: str = "buscador-osint-backend"
+    dossier_events_topic: str = "dossier.events"
+    dossier_events_partitions: int = 3
+    dossier_events_retention_ms: int = 604_800_000
+    search_events_topic: str = "search.events"
+    search_events_partitions: int = 6
+    search_events_retention_ms: int = 259_200_000
+    system_alerts_topic: str = "system.alerts"
+    system_alerts_partitions: int = 1
+    system_alerts_retention_ms: int = 2_592_000_000
+    dead_letter_topic: str = "events.dead-letter"
+    dead_letter_partitions: int = 3
+    dead_letter_retention_ms: int = 2_592_000_000

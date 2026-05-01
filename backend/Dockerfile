@@ -1,0 +1,79 @@
+# syntax=docker/dockerfile:1.7
+
+FROM python:3.12-slim AS builder
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /app
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        build-essential \
+        gcc \
+        libpq-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY pyproject.toml ./
+COPY src ./src
+
+RUN python -m pip install --upgrade pip \
+ && python -m pip install . \
+ && python -m pip install "uvicorn[standard]>=0.30.0" "alembic>=1.13.0"
+
+
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
+
+ARG WAZUH_AGENT_VERSION=4.9.2-1
+
+WORKDIR /app
+
+# Runtime apt deps + Wazuh agent install (issue #30). The agent is dormant
+# unless backend/entrypoint.sh starts it (it only starts when SIEM_TRANSPORT
+# is set to anything other than `noop`), so dev workflows that don't run the
+# Wazuh stack still work without modification.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        curl \
+        libpq5 \
+        gnupg \
+ && curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_amd64.deb" \
+        -o /tmp/wazuh-agent.deb \
+ && WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='fastapi' \
+        dpkg -i /tmp/wazuh-agent.deb \
+ && rm -f /tmp/wazuh-agent.deb \
+ && apt-get purge -y --auto-remove gnupg \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --system osint \
+ && useradd --system --gid osint --home-dir /app --shell /usr/sbin/nologin osint
+
+COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
+
+COPY --chown=osint:osint src ./src
+COPY --chown=osint:osint database ./database
+COPY --chown=osint:osint migrations ./migrations
+COPY --chown=osint:osint alembic.ini ./alembic.ini
+COPY --chown=osint:osint entrypoint.sh ./entrypoint.sh
+RUN chmod +x ./entrypoint.sh
+
+# The Wazuh agent must run as root to bind 1514/udp etc.; entrypoint drops
+# to the unprivileged `osint` user before starting uvicorn (see entrypoint.sh).
+USER root
+
+ENV WAZUH_MANAGER=wazuh.manager \
+    WAZUH_AGENT_NAME=fastapi \
+    SIEM_TRANSPORT=noop
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD curl -fsS http://localhost:8000/health || exit 1
+
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]

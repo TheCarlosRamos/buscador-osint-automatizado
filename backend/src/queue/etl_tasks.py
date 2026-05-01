@@ -18,11 +18,11 @@ from typing import Any
 
 import structlog
 from celery import chain
-from database.connection import SessionLocal
-from database.models import AuditLog, Evidence, Person
 from pydantic import ValidationError
 from storage.services import fazer_upload_evidencia
 
+from database.connection import SessionLocal
+from database.models import AuditLog, Evidence, Person
 from src.core.celery_app import app
 from src.etl import confidence, dedupe, entities, minimize, normalize
 from src.etl.schemas import ScraperResult

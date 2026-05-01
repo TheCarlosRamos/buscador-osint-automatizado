@@ -1,9 +1,8 @@
-import type { SessionTokens } from './session';
-import type { HealthSnapshot } from './types';
+import type { AuthenticatedUser, HealthSnapshot, TokenPair } from './types';
 
 /**
  * MOCK: dados de exemplo
- * 
+ *
  * Quando o backend estiver pronto:
  * 1. Remover este arquivo
  * 2. Em client.ts: implementar fluxo real de POST /auth/refresh com credenciais
@@ -11,9 +10,23 @@ import type { HealthSnapshot } from './types';
  * 4. Atualizar integration-map.ts: marcar endpoints como "real"
  */
 
-export const mockSessionTokens: SessionTokens = {
+export const mockSessionTokens = {
   accessToken: 'mock-access-token',
   refreshToken: 'mock-refresh-token',
+} as const;
+
+export const mockTokenPair: TokenPair = {
+  accessToken: 'mock-access-token',
+  refreshToken: 'mock-refresh-token',
+  tokenType: 'bearer',
+  expiresIn: 15 * 60,
+};
+
+export const mockAuthenticatedUser: AuthenticatedUser = {
+  id: 1,
+  email: 'admin@pcdf.test',
+  name: 'Administrador Mock',
+  role: 'ADMINISTRATOR',
 };
 
 export function createMockHealthSnapshot(): HealthSnapshot {
