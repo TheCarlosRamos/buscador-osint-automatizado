@@ -1,14 +1,10 @@
 import axios, { AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 
 import { ApiError, normalizeApiError } from './errors';
-import { apiRuntime } from './runtime';
-import {
-  clearSessionTokens,
-  getSessionTokens,
-  setSessionTokens,
-} from './session';
-import type { SessionTokens } from './session';
 import { mockSessionTokens } from './mock-data';
+import { apiRuntime } from './runtime';
+import { clearTokens, setTokens, tokenStore } from './token-store';
+import type { TokenPair } from './types';
 
 const contentTypeHeader = { 'Content-Type': 'application/json' };
 
@@ -24,7 +20,7 @@ export const apiClient = axios.create({
   headers: contentTypeHeader,
 });
 
-let refreshPromise: Promise<SessionTokens> | null = null;
+let refreshPromise: Promise<TokenPair> | null = null;
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => {
@@ -37,18 +33,25 @@ function shouldTryRefreshToken(config: InternalAxiosRequestConfig): boolean {
   return requestUrl !== apiRuntime.refreshEndpoint;
 }
 
-async function refreshSessionTokens(): Promise<SessionTokens> {
-  // MOCK: retorna dados simulados se useMockApi ativo
-  // Quando backend estiver pronto:
-  // 1. Remover este if/else
-  // 2. Implementar POST para /auth/refresh com { refreshToken } real
-  // 3. Guardar novo accessToken em localStorage via setSessionTokens()
+interface RefreshApiResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: 'bearer';
+  expires_in: number;
+}
+
+async function refreshSessionTokens(): Promise<TokenPair> {
   if (apiRuntime.useMockApi) {
     await delay(apiRuntime.mockDelayMs);
-    return mockSessionTokens;
+    return {
+      accessToken: mockSessionTokens.accessToken,
+      refreshToken: mockSessionTokens.refreshToken,
+      tokenType: 'bearer',
+      expiresIn: 15 * 60,
+    };
   }
 
-  const { refreshToken } = getSessionTokens();
+  const refreshToken = tokenStore.refreshToken;
   if (!refreshToken) {
     throw new ApiError({
       message: 'Nao ha refresh token salvo para renovar a sessao.',
@@ -61,19 +64,24 @@ async function refreshSessionTokens(): Promise<SessionTokens> {
     });
   }
 
-  const response = await refreshTransport.post<SessionTokens>(
+  const response = await refreshTransport.post<RefreshApiResponse>(
     apiRuntime.refreshEndpoint,
     {
-      refreshToken,
+      refresh_token: refreshToken,
     },
   );
 
-  return response.data;
+  return {
+    accessToken: response.data.access_token,
+    refreshToken: response.data.refresh_token,
+    tokenType: response.data.token_type,
+    expiresIn: response.data.expires_in,
+  };
 }
 
 apiClient.interceptors.request.use((config) => {
   config.headers = AxiosHeaders.from(config.headers);
-  const { accessToken } = getSessionTokens();
+  const accessToken = tokenStore.accessToken;
 
   if (accessToken) {
     config.headers.set('Authorization', `Bearer ${accessToken}`);
@@ -108,17 +116,17 @@ apiClient.interceptors.response.use(
           });
         }
 
-        const sessionTokens = await refreshPromise;
-        setSessionTokens(sessionTokens);
+        const tokens = await refreshPromise;
+        setTokens(tokens);
         originalConfig.headers = AxiosHeaders.from(originalConfig.headers);
         originalConfig.headers.set(
           'Authorization',
-          `Bearer ${sessionTokens.accessToken}`,
+          `Bearer ${tokens.accessToken}`,
         );
 
         return apiClient.request(originalConfig);
       } catch {
-        clearSessionTokens();
+        clearTokens();
       }
     }
 

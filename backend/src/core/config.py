@@ -57,6 +57,24 @@ class VaultSettings(BaseSettings):
     timeout: int = 5
 
 
+class AuthSettings(BaseSettings):
+    """Authentication settings: JWT, password policy, lockout.
+
+    The JWT secret is resolved with this precedence: Vault (path ``osint/auth``,
+    key ``jwt_secret_key``) -> ``AUTH_JWT_SECRET_KEY`` env var. An empty value is
+    only acceptable in development; production deploys must set one explicitly.
+    """
+
+    model_config = {"env_prefix": "AUTH_"}
+
+    jwt_algorithm: str = "HS256"
+    jwt_secret_key: str = ""
+    access_token_ttl_minutes: int = 15
+    refresh_token_ttl_hours: int = 8
+    failed_login_threshold: int = 5
+    lockout_minutes: int = 15
+
+
 class CelerySettings(BaseSettings):
     """Celery application settings."""
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
+
 from src.core.config import VaultSettings
 from src.core.vault import VaultClient
 

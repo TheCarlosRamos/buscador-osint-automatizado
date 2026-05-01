@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 
 import pytest
+
 from src.core.config import VaultSettings
 from src.core.vault import VaultClient
 

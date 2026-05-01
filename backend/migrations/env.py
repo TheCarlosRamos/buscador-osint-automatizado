@@ -2,11 +2,11 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
+from dotenv import load_dotenv
+from sqlalchemy import engine_from_config, pool
 
 # Importar os Models do backend e definir os Metadados
 from database.connection import Base
-from dotenv import load_dotenv
-from sqlalchemy import engine_from_config, pool
 
 caminho_env = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.env"))
 load_dotenv(caminho_env)

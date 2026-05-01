@@ -29,7 +29,6 @@
 - papel (ENUM: INVESTIGADOR, SUPERVISOR, ADMINISTRADOR)
 - ultimoLogin
 - bloqueadoAte
-- totpSegredoCifrado
 - criadoEm
 - atualizadoEm
 
