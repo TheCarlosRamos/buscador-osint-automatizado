@@ -3,6 +3,7 @@
 All secrets are loaded from environment variables — never hardcoded.
 """
 
+from typing import Literal
 from urllib.parse import quote_plus
 
 from pydantic_settings import BaseSettings
@@ -73,6 +74,24 @@ class AuthSettings(BaseSettings):
     refresh_token_ttl_hours: int = 8
     failed_login_threshold: int = 5
     lockout_minutes: int = 15
+
+
+class SIEMSettings(BaseSettings):
+    """SIEM/Wazuh integration settings — issue #83.
+
+    The emitter writes a structured ``account_locked`` event via ``structlog``
+    on every lockout transition (the Wazuh agent picks it up from the
+    application log file). When ``transport="webhook"``, the emitter also
+    POSTs the same payload to ``webhook_url`` as an out-of-band path for
+    environments where the agent is not running. ``transport="noop"`` (the
+    default) keeps the auth flow working in dev without any Wazuh stack.
+    """
+
+    model_config = {"env_prefix": "SIEM_"}
+
+    transport: Literal["noop", "webhook"] = "noop"
+    webhook_url: str = ""
+    webhook_timeout_seconds: float = 2.0
 
 
 class CelerySettings(BaseSettings):

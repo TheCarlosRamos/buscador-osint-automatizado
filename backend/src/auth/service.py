@@ -17,6 +17,7 @@ from src.auth import repository as repo
 from src.auth import security
 from src.auth.schemas import TokenPair
 from src.core.config import AuthSettings
+from src.observability.wazuh import WazuhEmitter
 
 logger = structlog.get_logger(__name__)
 
@@ -88,6 +89,7 @@ def login(
     settings: AuthSettings,
     secret: str,
     ctx: RequestContext,
+    emitter: WazuhEmitter,
 ) -> TokenPair:
     user = repo.get_user_by_email(db, email)
 
@@ -142,6 +144,14 @@ def login(
         # counter and audit row survive the router's HTTPException rollback.
         db.commit()
         if locked:
+            emitter.emit_account_lockout(
+                user_id=user.id,
+                email=user.email,
+                ip=ctx.ip,
+                user_agent=ctx.user_agent,
+                failed_count=user.failed_login_count,
+                locked_until=user.locked_until,
+            )
             raise AuthError("account_locked", status_code=423)
         raise AuthError("invalid_credentials", status_code=401)
 

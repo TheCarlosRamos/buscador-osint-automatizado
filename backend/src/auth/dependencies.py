@@ -16,6 +16,7 @@ from src.auth import repository as repo
 from src.auth import security as auth_security
 from src.auth.service import RequestContext
 from src.core.config import AuthSettings
+from src.observability.wazuh import WazuhEmitter
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -40,6 +41,12 @@ def get_auth_settings() -> AuthSettings:
 @lru_cache(maxsize=1)
 def get_jwt_secret() -> str:
     return auth_security.resolve_jwt_secret(get_auth_settings())
+
+
+@lru_cache(maxsize=1)
+def get_wazuh_emitter() -> WazuhEmitter:
+    """Process-wide SIEM emitter. Configured via SIEM_* env vars."""
+    return WazuhEmitter()
 
 
 def get_request_context(request: Request) -> RequestContext:

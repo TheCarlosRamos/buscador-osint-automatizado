@@ -26,14 +26,18 @@ def update_user_password(db: Session, user_id: int, new_hash: str) -> None:
 
 
 def record_failed_login(db: Session, user: User, threshold: int, lockout_minutes: int) -> bool:
-    """Increment failed counter; lock account if threshold reached. Returns True if locked."""
+    """Increment failed counter; lock account if threshold reached. Returns True if locked.
+
+    The Wazuh alert for the lockout transition is emitted from
+    :func:`src.auth.service.login` after ``db.commit()`` so the durable audit
+    row exists before the alert fires.
+    """
     user.failed_login_count = (user.failed_login_count or 0) + 1
     locked = user.failed_login_count >= threshold
     if locked:
         from datetime import timedelta  # noqa: PLC0415
 
         user.locked_until = datetime.now(UTC) + timedelta(minutes=lockout_minutes)
-        # TODO(#83): emit Wazuh alert when account transitions to locked.
     db.add(user)
     return locked
 

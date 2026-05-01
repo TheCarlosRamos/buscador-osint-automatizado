@@ -17,6 +17,7 @@ from src.auth.dependencies import (
     get_db,
     get_jwt_secret,
     get_request_context,
+    get_wazuh_emitter,
     require_role,
 )
 from src.auth.schemas import (
@@ -29,6 +30,7 @@ from src.auth.schemas import (
 )
 from src.auth.service import AuthError, RequestContext
 from src.core.config import AuthSettings
+from src.observability.wazuh import WazuhEmitter
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -46,9 +48,10 @@ def login_endpoint(
     db: Session = Depends(get_db),
     settings: AuthSettings = Depends(get_auth_settings),
     secret: str = Depends(get_jwt_secret),
+    emitter: WazuhEmitter = Depends(get_wazuh_emitter),
 ) -> TokenPair:
     try:
-        return service.login(db, payload.email, payload.password, settings, secret, ctx)
+        return service.login(db, payload.email, payload.password, settings, secret, ctx, emitter)
     except AuthError as exc:
         _raise_from_auth_error(exc)
 
