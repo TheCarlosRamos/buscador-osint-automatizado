@@ -2,7 +2,13 @@
 
 import pytest
 
-from src.core.config import CelerySettings, PostgresSettings, RedisSettings, get_beat_database_url
+from src.core.config import (
+    CelerySettings,
+    KafkaSettings,
+    PostgresSettings,
+    RedisSettings,
+    get_beat_database_url,
+)
 
 
 # Test fixtures
@@ -106,3 +112,59 @@ class TestBeatDatabaseUrl:
         pg = PostgresSettings()
         assert pg.host == "localhost"
         assert pg.port == 5432
+
+
+@pytest.mark.unit
+class TestKafkaSettings:
+    def test_defaults(self):
+        settings = KafkaSettings()
+        assert settings.bootstrap_servers == "localhost:9092"
+        assert settings.internal_bootstrap_servers == "kafka:29092"
+        assert settings.client_id == "buscador-osint-backend"
+        assert settings.dossier_events_topic == "dossier.events"
+        assert settings.dossier_events_partitions == 3
+        assert settings.dossier_events_retention_ms == 604_800_000
+        assert settings.search_events_topic == "search.events"
+        assert settings.search_events_partitions == 6
+        assert settings.search_events_retention_ms == 259_200_000
+        assert settings.system_alerts_topic == "system.alerts"
+        assert settings.system_alerts_partitions == 1
+        assert settings.system_alerts_retention_ms == 2_592_000_000
+        assert settings.dead_letter_topic == "events.dead-letter"
+        assert settings.dead_letter_partitions == 3
+        assert settings.dead_letter_retention_ms == 2_592_000_000
+
+    def test_from_env(self, monkeypatch):
+        monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:19092")
+        monkeypatch.setenv("KAFKA_INTERNAL_BOOTSTRAP_SERVERS", "broker:9092")
+        monkeypatch.setenv("KAFKA_CLIENT_ID", "custom-client")
+        monkeypatch.setenv("KAFKA_DOSSIER_EVENTS_TOPIC", "custom.dossier")
+        monkeypatch.setenv("KAFKA_DOSSIER_EVENTS_PARTITIONS", "4")
+        monkeypatch.setenv("KAFKA_DOSSIER_EVENTS_RETENTION_MS", "1000")
+        monkeypatch.setenv("KAFKA_SEARCH_EVENTS_TOPIC", "custom.search")
+        monkeypatch.setenv("KAFKA_SEARCH_EVENTS_PARTITIONS", "8")
+        monkeypatch.setenv("KAFKA_SEARCH_EVENTS_RETENTION_MS", "2000")
+        monkeypatch.setenv("KAFKA_SYSTEM_ALERTS_TOPIC", "custom.alerts")
+        monkeypatch.setenv("KAFKA_SYSTEM_ALERTS_PARTITIONS", "2")
+        monkeypatch.setenv("KAFKA_SYSTEM_ALERTS_RETENTION_MS", "3000")
+        monkeypatch.setenv("KAFKA_DEAD_LETTER_TOPIC", "custom.dead-letter")
+        monkeypatch.setenv("KAFKA_DEAD_LETTER_PARTITIONS", "5")
+        monkeypatch.setenv("KAFKA_DEAD_LETTER_RETENTION_MS", "4000")
+
+        settings = KafkaSettings()
+
+        assert settings.bootstrap_servers == "localhost:19092"
+        assert settings.internal_bootstrap_servers == "broker:9092"
+        assert settings.client_id == "custom-client"
+        assert settings.dossier_events_topic == "custom.dossier"
+        assert settings.dossier_events_partitions == 4
+        assert settings.dossier_events_retention_ms == 1000
+        assert settings.search_events_topic == "custom.search"
+        assert settings.search_events_partitions == 8
+        assert settings.search_events_retention_ms == 2000
+        assert settings.system_alerts_topic == "custom.alerts"
+        assert settings.system_alerts_partitions == 2
+        assert settings.system_alerts_retention_ms == 3000
+        assert settings.dead_letter_topic == "custom.dead-letter"
+        assert settings.dead_letter_partitions == 5
+        assert settings.dead_letter_retention_ms == 4000
