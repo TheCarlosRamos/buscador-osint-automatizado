@@ -3,8 +3,8 @@ Cache Redis estratégico para OSINT
 Camada inteligente de cache com TTL diferenciado por fonte
 """
 
-import hashlib
 import fnmatch
+import hashlib
 import json
 import os
 from datetime import timedelta
