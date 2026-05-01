@@ -300,3 +300,197 @@ def test_admin_reset_password_rejects_wrong_admin_confirmation(
     )
     assert resp.status_code == 401
     assert resp.json()["detail"] == "admin_password_invalid"
+
+
+# ----------------------------------------------------------------------------
+# Issue #71 follow-up — admin user-management endpoints
+# (POST /admin/users, PATCH /admin/users/{user_id}/status).
+# ----------------------------------------------------------------------------
+
+
+def _seed_admin_and_login(
+    session_factory: sessionmaker,
+    client: TestClient,
+    *,
+    role: str = "ADMINISTRATOR",
+    email: str = "admin-actor@pcdf.example.com",
+    password: str = "admin-strong-1",
+) -> str:
+    _seed_user(session_factory, email=email, password=password, role=role)
+    return _login(client, email, password)
+
+
+@pytest.mark.parametrize(
+    "actor_role, expected_status",
+    [
+        ("INVESTIGATOR", 403),
+        ("SUPERVISOR", 403),
+        ("ADMINISTRATOR", 201),
+    ],
+)
+def test_admin_create_user_rbac_matrix(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+    actor_role: str,
+    expected_status: int,
+) -> None:
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(
+        SessionLocal,
+        client,
+        role=actor_role,
+        email=f"actor-create-{actor_role.lower()}@pcdf.example.com",
+    )
+    resp = client.post(
+        "/api/auth/admin/users",
+        headers={"Authorization": f"Bearer {access}"},
+        json={
+            "name": "New Investigator",
+            "email": f"new-{actor_role}@pcdf.example.com",
+            "plain_password": "strong-pass-1",
+            "role": "INVESTIGATOR",
+        },
+    )
+    assert resp.status_code == expected_status
+    if expected_status == 201:
+        body = resp.json()
+        assert body["email"] == f"new-{actor_role}@pcdf.example.com"
+        assert body["role"] == "INVESTIGATOR"
+        assert body["id"] > 0
+
+
+def test_admin_create_user_duplicate_email_returns_409(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+) -> None:
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(SessionLocal, client)
+    body = {
+        "name": "Dup",
+        "email": "dup@pcdf.example.com",
+        "plain_password": "strong-pass-1",
+        "role": "INVESTIGATOR",
+    }
+    first = client.post("/api/auth/admin/users", headers={"Authorization": f"Bearer {access}"}, json=body)
+    assert first.status_code == 201
+
+    second = client.post("/api/auth/admin/users", headers={"Authorization": f"Bearer {access}"}, json=body)
+    assert second.status_code == 409
+    assert second.json()["detail"] == "email_already_exists"
+
+
+def test_admin_create_user_invalid_role_returns_422(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+) -> None:
+    """Pydantic ``Literal`` catches typos at the API boundary — the (B)
+    follow-up issue closes the same gap at the service layer."""
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(SessionLocal, client)
+    resp = client.post(
+        "/api/auth/admin/users",
+        headers={"Authorization": f"Bearer {access}"},
+        json={
+            "name": "Typo",
+            "email": "typo@pcdf.example.com",
+            "plain_password": "strong-pass-1",
+            "role": "ADMIM",
+        },
+    )
+    assert resp.status_code == 422
+
+
+def test_admin_update_user_status_happy_path_blocks_subsequent_login(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+) -> None:
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(SessionLocal, client)
+    target_id = _seed_user(
+        SessionLocal,
+        email="target-soft-delete@pcdf.example.com",
+        password="strong-pass-1",
+        role="INVESTIGATOR",
+    )
+
+    resp = client.patch(
+        f"/api/auth/admin/users/{target_id}/status",
+        headers={"Authorization": f"Bearer {access}"},
+        json={"status": "inactive"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["id"] == target_id
+
+    blocked = client.post(
+        "/api/auth/login",
+        json={"email": "target-soft-delete@pcdf.example.com", "password": "strong-pass-1"},
+    )
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"] == "account_disabled"
+
+
+def test_admin_update_user_status_unknown_user_returns_404(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+) -> None:
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(SessionLocal, client)
+    resp = client.patch(
+        "/api/auth/admin/users/999999/status",
+        headers={"Authorization": f"Bearer {access}"},
+        json={"status": "inactive"},
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "user_not_found"
+
+
+@pytest.mark.parametrize(
+    "actor_role, expected_status",
+    [
+        ("INVESTIGATOR", 403),
+        ("SUPERVISOR", 403),
+        ("ADMINISTRATOR", 200),
+    ],
+)
+def test_admin_update_user_status_rbac_matrix(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+    actor_role: str,
+    expected_status: int,
+) -> None:
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(
+        SessionLocal,
+        client,
+        role=actor_role,
+        email=f"actor-status-{actor_role.lower()}@pcdf.example.com",
+    )
+    target_id = _seed_user(
+        SessionLocal,
+        email=f"target-status-{actor_role}@pcdf.example.com",
+        password="strong-pass-1",
+        role="INVESTIGATOR",
+    )
+
+    resp = client.patch(
+        f"/api/auth/admin/users/{target_id}/status",
+        headers={"Authorization": f"Bearer {access}"},
+        json={"status": "suspended"},
+    )
+    assert resp.status_code == expected_status
+
+
+def test_admin_update_user_status_invalid_status_returns_422(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+) -> None:
+    """Pydantic ``Literal`` catches the invalid value at the API boundary;
+    the service-layer ``ValueError("invalid_status")`` mapped to 400 only
+    fires for callers that bypass the schema (defense in depth)."""
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(SessionLocal, client)
+    target_id = _seed_user(
+        SessionLocal,
+        email="target-bad-status@pcdf.example.com",
+        password="strong-pass-1",
+        role="INVESTIGATOR",
+    )
+    resp = client.patch(
+        f"/api/auth/admin/users/{target_id}/status",
+        headers={"Authorization": f"Bearer {access}"},
+        json={"status": "banned"},
+    )
+    assert resp.status_code == 422

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Iterable, Iterator
 from functools import lru_cache
 
@@ -17,6 +18,11 @@ from src.auth import security as auth_security
 from src.auth.service import RequestContext
 from src.core.config import AuthSettings
 from src.observability.wazuh import WazuhEmitter
+
+# ``user_sessions.user_agent`` is ``String(512)``. Truncating at the request
+# boundary keeps the column constraint enforced consistently and prevents a
+# pathological UA header from raising at insert time.
+_USER_AGENT_MAX_LENGTH = 512
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -50,8 +56,26 @@ def get_wazuh_emitter() -> WazuhEmitter:
 
 
 def get_request_context(request: Request) -> RequestContext:
-    client_ip = request.client.host if request.client else None
-    return RequestContext(ip=client_ip, user_agent=request.headers.get("user-agent"))
+    """Build the audit/auth context for a request, with field-level validation.
+
+    IP: parsed via :func:`ipaddress.ip_address` (handles v4 and v6); on parse
+    failure the ip is set to ``None`` instead of failing the request — a
+    malformed forwarded header should never DoS the auth flow, and the audit
+    row's ``ip=null`` is itself a clear forensic signal.
+
+    User-Agent: truncated to ``_USER_AGENT_MAX_LENGTH`` to match the column
+    constraint on ``user_sessions.user_agent``.
+    """
+    raw_ip = request.client.host if request.client else None
+    try:
+        ip: str | None = str(ipaddress.ip_address(raw_ip)) if raw_ip else None
+    except ValueError:
+        ip = None
+
+    raw_user_agent = request.headers.get("user-agent")
+    user_agent = raw_user_agent[:_USER_AGENT_MAX_LENGTH] if raw_user_agent else None
+
+    return RequestContext(ip=ip, user_agent=user_agent)
 
 
 def get_current_user(
