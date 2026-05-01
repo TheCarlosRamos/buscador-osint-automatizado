@@ -107,3 +107,11 @@ logs/
 *.key
 credentials.json
 secrets.json
+
+# =========================
+# Wazuh — local-only generated assets (issue #30)
+# Certs + cluster config files are produced by the cert generator (see
+# infra/wazuh/SETUP.md); they are environment-specific and must not land
+# in git. Rules and SETUP.md ARE committed (whitelisted).
+# =========================
+infra/wazuh/config/

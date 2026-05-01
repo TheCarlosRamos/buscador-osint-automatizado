@@ -47,7 +47,7 @@ graph TB
         TRIVY["Trivy<br/>Scan de Imagens Docker"]
         SONAR["SonarQube CE<br/>Análise Estática de Código"]
         TLS["TLS 1.3 + AES-256<br/>Criptografia em Trânsito e Repouso"]
-        RBAC_MFA["RBAC + MFA<br/>Controle de Acesso"]
+        RBAC_AUTH["RBAC<br/>Controle de Acesso"]
         EVIDENCE["SHA-256 + ICP-Brasil<br/>Integridade de Evidências"]
     end
 
@@ -89,7 +89,7 @@ graph TB
     class NGINX,PROXY_FARM,NET_SEG network
     class REACT,FASTAPI,CELERY,REDIS app
     class PG,MINIO storage
-    class VAULT,WAZUH,TRIVY,SONAR,TLS,RBAC_MFA,EVIDENCE security
+    class VAULT,WAZUH,TRIVY,SONAR,TLS,RBAC_AUTH,EVIDENCE security
     class GITHUB,GH_ACTIONS cicd
     class PG_POL,MINIO_POL,REDIS_POL,DOCKER_POL,LOG_POL cleanup
 ```
@@ -103,12 +103,12 @@ graph TB
 ```mermaid
 graph LR
     subgraph USER["ZONA DO USUÁRIO"]
-        INV["Investigador PCDF<br/>Browser + MFA"]
+        INV["Investigador PCDF<br/>Browser"]
     end
 
     subgraph AUTH["AUTENTICAÇÃO E ACESSO"]
         NGINX_GW["Nginx<br/>TLS 1.3 Termination"]
-        AUTH_SVC["Serviço de Auth<br/>RBAC + MFA + Sessão"]
+        AUTH_SVC["Serviço de Auth<br/>RBAC + Sessão"]
         AUDIT["Audit Logger<br/>Quem buscou + Quando<br/>Nº do Inquérito"]
     end
 
@@ -150,7 +150,7 @@ graph LR
 
     EXT["Fontes Externas<br/>Internet Pública"]
 
-    INV -->|"1. Login MFA"| NGINX_GW
+    INV -->|"1. Login"| NGINX_GW
     NGINX_GW -->|"2. Autenticar"| AUTH_SVC
     AUTH_SVC -->|"3. Verificar RBAC"| API
     API -->|"4. Registrar busca"| AUDIT

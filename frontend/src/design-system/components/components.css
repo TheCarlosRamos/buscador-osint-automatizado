@@ -1,0 +1,233 @@
+/* Buscador OSINT — design-system primitives.
+   All colors and tokens come from frontend/src/index.css. */
+
+/* ====================== Button ====================== */
+.ds-button {
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  display: inline-flex;
+  font-family: var(--font-body);
+  font-weight: 600;
+  gap: var(--space-2);
+  justify-content: center;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    opacity 120ms ease;
+  white-space: nowrap;
+}
+
+.ds-button:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+.ds-button:disabled,
+.ds-button[aria-busy='true'] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* sizes */
+.ds-button--lg {
+  font-size: 16px;
+  height: 44px;
+  padding: 0 var(--space-6);
+}
+
+.ds-button--sm {
+  font-size: 14px;
+  height: 32px;
+  padding: 0 var(--space-4);
+}
+
+/* variants */
+.ds-button--primary {
+  background-color: var(--color-brand-primary);
+  border-color: var(--color-brand-primary);
+  color: var(--color-text-primary);
+}
+
+.ds-button--primary:not(:disabled):hover {
+  background-color: var(--color-brand-primary-hover);
+  border-color: var(--color-brand-primary-hover);
+}
+
+.ds-button--secondary {
+  background-color: transparent;
+  border-color: var(--color-brand-primary);
+  color: var(--color-brand-primary);
+}
+
+.ds-button--secondary:not(:disabled):hover {
+  background-color: rgba(46, 100, 192, 0.12);
+}
+
+.ds-button--gold {
+  background-color: var(--color-brand-gold);
+  border-color: var(--color-brand-gold);
+  color: var(--color-text-inverse);
+}
+
+.ds-button--gold:not(:disabled):hover {
+  background-color: var(--color-brand-gold-hover);
+  border-color: var(--color-brand-gold-hover);
+}
+
+.ds-button--danger {
+  background-color: var(--color-status-error);
+  border-color: var(--color-status-error);
+  color: var(--color-text-primary);
+}
+
+.ds-button--danger:not(:disabled):hover {
+  filter: brightness(1.08);
+}
+
+.ds-button--ghost {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--color-text-secondary);
+}
+
+.ds-button--ghost:not(:disabled):hover {
+  background-color: var(--color-bg-surface-2);
+  color: var(--color-text-primary);
+}
+
+/* ====================== Input ====================== */
+.ds-input {
+  background-color: var(--color-bg-surface-1);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  font-family: var(--font-body);
+  font-size: 14px;
+  height: 44px;
+  padding: 0 var(--space-4);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+  width: 100%;
+}
+
+.ds-input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.ds-input:focus {
+  border-color: var(--color-border-focus);
+  box-shadow: 0 0 0 3px rgba(46, 100, 192, 0.25);
+  outline: none;
+}
+
+.ds-input--mono {
+  font-family: var(--font-mono);
+  letter-spacing: 0.05em;
+}
+
+.ds-input--invalid,
+.ds-input[aria-invalid='true'] {
+  border-color: var(--color-status-error);
+}
+
+.ds-input--invalid:focus,
+.ds-input[aria-invalid='true']:focus {
+  box-shadow: 0 0 0 3px rgba(229, 72, 72, 0.25);
+}
+
+.ds-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* ====================== FormField ====================== */
+.ds-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.ds-form-field__label {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.ds-form-field__helper,
+.ds-form-field__error {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ds-form-field__helper {
+  color: var(--color-text-muted);
+}
+
+.ds-form-field__error {
+  color: var(--color-status-error);
+}
+
+/* ====================== Card ====================== */
+.ds-card {
+  background-color: var(--color-bg-surface-1);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+}
+
+.ds-card--elevated {
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+/* ====================== Alert ====================== */
+.ds-alert {
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+}
+
+.ds-alert__title {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.ds-alert__body {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.ds-alert--success {
+  background-color: var(--color-status-success-bg);
+  border-color: var(--color-status-success);
+  color: var(--color-status-success);
+}
+
+.ds-alert--warning {
+  background-color: var(--color-status-warning-bg);
+  border-color: var(--color-status-warning);
+  color: var(--color-status-warning);
+}
+
+.ds-alert--error {
+  background-color: var(--color-status-error-bg);
+  border-color: var(--color-status-error);
+  color: var(--color-status-error);
+}
+
+.ds-alert--info {
+  background-color: var(--color-status-info-bg);
+  border-color: var(--color-status-info);
+  color: var(--color-status-info);
+}
