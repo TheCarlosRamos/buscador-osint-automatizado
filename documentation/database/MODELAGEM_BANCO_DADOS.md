@@ -274,3 +274,182 @@ Cardinalidade: 1:n
 ## Diagrama Lógico de Dados
 
 ![Diagrama Lógico de Dados](../diagrams/Diagrama_Logico_Dados.png)
+
+## Fonte canônica para regeneração dos diagramas (#81)
+
+Os dois PNGs acima são renderizados a partir do bloco `erDiagram` abaixo
+usando `mermaid-cli`. O passo-a-passo de regeneração está em
+`documentation/diagrams/REGENERATING_DIAGRAMS.md`.
+
+```mermaid
+erDiagram
+    USUARIO ||--o{ SESSAO : tem
+    USUARIO ||--o{ INQUERITO : cria
+    USUARIO ||--o{ BUSCA : realiza
+    USUARIO ||--o{ AUDITORIA : registra
+    USUARIO ||--o{ NOTIFICACAO : recebe
+    USUARIO ||--o{ EXPORTACAO_DADOS : solicita
+    INQUERITO ||--o{ BUSCA : agrupa
+    BUSCA ||--o{ CRITERIO_BUSCA : define
+    BUSCA ||--o{ RESULTADO_COLETA_TEMPORARIA : gera
+    BUSCA ||--o{ PESSOA : identifica
+    BUSCA ||--o| DOSSIE : consolida
+    RESULTADO_COLETA_TEMPORARIA ||--|| RESULTADO_COLETA : promove
+    FONTE ||--o{ RESULTADO_COLETA : alimenta
+    RESULTADO_COLETA ||--o{ EVIDENCIA : origina
+
+    USUARIO {
+        int idUsuario PK
+        string email UK
+        string nome
+        string senhaHash
+        string status
+        string papel "INVESTIGADOR | SUPERVISOR | ADMINISTRADOR"
+        timestamptz ultimoLogin
+        timestamptz bloqueadoAte
+        timestamptz criadoEm
+        timestamptz atualizadoEm
+    }
+    SESSAO {
+        int idSessao PK
+        int idUsuario FK
+        string refreshTokenHash UK
+        timestamptz expiraEm
+        timestamptz revogadaEm
+        string ip
+        string userAgent
+    }
+    INQUERITO {
+        int idInquerito PK
+        string numeroInquerito UK
+        string autoridadeRequisitante
+        date prazo
+        string classificacao
+        int idAgenteResponsavel FK
+        string status
+        timestamptz criadoEm
+    }
+    BUSCA {
+        int idBusca PK
+        int idUsuario FK
+        int idInquerito FK
+        string status
+        timestamptz criadoEm
+        timestamptz concluidaEm
+    }
+    CRITERIO_BUSCA {
+        int idCriterio PK
+        int idBusca FK
+        string tipoCriterio
+        string valorCriterio
+    }
+    RESULTADO_COLETA_TEMPORARIA {
+        int idResultado PK
+        int idBusca FK
+        int idFonte FK
+        string status
+        json dadosBrutosJSON
+        int tamanhoBytes
+        string hashConteudo
+        int tentativas
+        text ultimoErro
+        timestamptz coletadoEm
+        timestamptz expiraEm
+    }
+    RESULTADO_COLETA {
+        int idResultado PK
+        int idBusca FK
+        int idFonte FK
+        string status
+        json dadosBrutosJSON
+        int tamanhoBytes
+        string hashConteudo
+        int tentativas
+        text ultimoErro
+        timestamptz coletadoEm
+    }
+    FONTE {
+        int idFonte PK
+        string nome UK
+        string tipo
+        bool ativa
+        int prioridade
+        string statusSaude
+        decimal taxaSucesso
+        int tempoMedioMs
+        timestamptz ultimaVerificacao
+    }
+    EVIDENCIA {
+        int idEvidencia PK
+        int idResultado FK
+        int idColetadoPor FK
+        string hashArquivo
+        string tokenTempo
+        text caminhoStorage
+        timestamptz coletadoEm
+        bool somenteLeitura
+        text urlOrigem
+        string tipoConteudo
+        text tsaTokenRfc3161
+        timestamptz verificadoEm
+        string statusVerificacao
+    }
+    DOSSIE {
+        int idDossie PK
+        int idBusca FK
+        int idGeradoPor FK
+        string status
+        string classificacao
+        int tamanhoBytes
+        text tsaTokenRfc3161
+        text caminhoStorage
+        string hash
+        timestamptz criadoEm
+    }
+    AUDITORIA {
+        int idAuditoria PK
+        int idUsuario FK
+        string acao
+        string tabelaAlvo
+        int idTabelaAlvo
+        json detalhesJSON
+        string ipOrigem
+        text userAgent
+        int idEvidencia FK
+        timestamptz criadoEm
+    }
+    PESSOA {
+        int idPessoa PK
+        int idBusca FK
+        string nomeNormalizado
+        string dedupKey
+        json aliasJSON
+        json telefonesJSON
+        json emailsJSON
+        json enderecosJSON
+        decimal scoreConfianca
+        timestamptz criadoEm
+        timestamptz atualizadoEm
+    }
+    NOTIFICACAO {
+        int idNotificacao PK
+        int idDestinatario FK
+        string tipo
+        string assunto
+        text corpo
+        string status
+        timestamptz enviadoEm
+        text erro
+        timestamptz criadoEm
+    }
+    EXPORTACAO_DADOS {
+        int idExportacao PK
+        int idSolicitante FK
+        int idTitular FK
+        json escopoJSON
+        string status
+        string hashArquivo
+        text caminhoStorage
+        timestamptz geradoEm
+    }
+```
