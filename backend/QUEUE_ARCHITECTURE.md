@@ -1,4 +1,4 @@
-# Queue System Architecture — Celery + Redis
+# Queue System Architecture — Celery, Redis + Kafka
 
 Reference: [Issue #25 — Queue System](https://github.com/FCTE-UNB-EPS5/buscador-osint-automatizado-eps_2026_1_grupo_1/issues/25)
 
@@ -6,26 +6,23 @@ Reference: [Issue #25 — Queue System](https://github.com/FCTE-UNB-EPS5/buscado
 
 ## Overview
 
-The queue system is a decoupled module that powers all asynchronous operations in the Buscador OSINT backend: scraper task dispatch, result collection, retry logic, dead letter queue management, and monitoring. It is built on **Celery 5.4+** with **Redis 7** as both broker and result backend.
+The queue system is a decoupled module that powers asynchronous operations in the Buscador OSINT backend: scraper task dispatch, result collection, retry logic, dead letter queue management, monitoring, and event notification. Task execution is built on **Celery 5.4+** with **Redis 7** as both broker and result backend. Domain notifications are published through **Kafka 3.8 in KRaft mode** so the dossier/search lifecycle can be consumed by real-time clients such as SSE/WebSocket endpoints.
 
 ```
 ┌─────────────┐     ┌───────────┐     ┌──────────────────┐
-│  FastAPI     │────>│  Celery   │────>│  Redis 7         │
-│  (dispatch)  │     │  Worker   │     │  (broker +        │
-│              │     │           │     │   result backend) │
-└─────────────┘     └─────┬─────┘     └──────────────────┘
-                          │
-              ┌───────────┼───────────┐
-              │           │           │
-         ┌────▼───┐  ┌───▼────┐  ┌───▼──────┐
-         │scrapers│  │evidence│  │  default  │
-         │ queue  │  │ queue  │  │  queue    │
-         └────────┘  └────────┘  └──────────┘
-                          │
-                    ┌─────▼─────┐
-                    │dead_letter│
-                    │  queue    │
-                    └───────────┘
+│  FastAPI    │────>│  Celery   │────>│  Redis 7         │
+│  (dispatch) │     │  Worker   │     │  (broker +       │
+│             │     │           │     │   result backend)│
+└──────┬──────┘     └─────┬─────┘     └──────────────────┘
+       │                  │
+       │                  ├── scrapers / evidence / default queues
+       │                  └── Redis dead_letter queue
+       │
+       ▼
+┌─────────────┐
+│ Kafka 3.8   │── dossier.events / search.events / system.alerts
+│ KRaft       │── events.dead-letter
+└─────────────┘
 ```
 
 ## Module Structure
@@ -33,8 +30,11 @@ The queue system is a decoupled module that powers all asynchronous operations i
 ```
 backend/src/
 ├── core/
-│   ├── config.py          # Pydantic Settings (RedisSettings, CelerySettings)
+│   ├── config.py          # Pydantic Settings (RedisSettings, CelerySettings, KafkaSettings)
 │   └── celery_app.py      # Celery instance, broker config, task routes
+├── events/
+│   ├── schemas.py         # Kafka event schema + supported event types
+│   └── kafka.py           # Kafka publisher + dead-letter publishing
 └── queue/
     ├── retry.py           # Exponential backoff policy
     ├── base_task.py       # BaseScraperTask with retry, audit logging, DLQ hooks
@@ -45,7 +45,7 @@ backend/src/
     └── beat_schedules.py  # Periodic tasks (health check, data retention purge)
 ```
 
-The `queue/` package is intentionally self-contained. All inter-module dependencies flow inward (core -> queue), making it straightforward to extract or test independently.
+The `queue/` package is intentionally self-contained for Celery/Redis task execution. The `events/` package is the Kafka-facing notification layer and keeps event schemas, producer concerns, and dead-letter publishing separate from task execution internals.
 
 ---
 
@@ -53,12 +53,14 @@ The `queue/` package is intentionally self-contained. All inter-module dependenc
 
 ### Configuration (`core/config.py`)
 
-Two Pydantic Settings classes load all configuration from environment variables:
+Pydantic Settings classes load all configuration from environment variables:
 
 | Class | Env prefix | Key fields |
 |---|---|---|
+| `PostgresSettings` | `POSTGRES_` | `user`, `password`, `host`, `port`, `db` |
 | `RedisSettings` | `REDIS_` | `host`, `port`, `db`, `password`, `max_memory` |
-| `CelerySettings` | `CELERY_` | `broker_url`, `result_backend`, `task_serializer`, `accept_content` |
+| `CelerySettings` | `CELERY_` | `broker_url`, `result_backend`, `task_serializer`, `accept_content`, `beat_dburi`, `beat_schema` |
+| `KafkaSettings` | `KAFKA_` | `bootstrap_servers`, `client_id`, topic names, partition counts, retention, dead-letter topic |
 
 No secrets are hardcoded. The `RedisSettings.url` property builds the connection string dynamically.
 
@@ -71,6 +73,65 @@ No secrets are hardcoded. The `RedisSettings.url` property builds the connection
   - `src.queue.*evidence*` -> `evidence` queue
   - Everything else -> `default` queue
 - Auto-discovers tasks in `src.queue`
+
+### Kafka Event Publishing (`events/`)
+
+Kafka is used for asynchronous domain notifications consumed by real-time clients. It does not replace Celery/Redis task execution; it publishes lifecycle events that describe search and dossier progress.
+
+The canonical event schema is:
+
+```json
+{
+  "event_type": "DOSSIER_GENERATION_COMPLETED",
+  "search_id": "search-123",
+  "dossier_id": "dossier-456",
+  "timestamp": "2026-04-22T18:01:29Z",
+  "user_id": "user-789",
+  "details": {}
+}
+```
+
+Supported event types are defined in `EventType`:
+
+| Lifecycle | Event types |
+|---|---|
+| Dossier generation | `DOSSIER_GENERATION_STARTED`, `DOSSIER_GENERATION_PROGRESS`, `DOSSIER_GENERATION_COMPLETED`, `DOSSIER_GENERATION_FAILED` |
+| Search | `SEARCH_STARTED`, `SEARCH_COMPLETED`, `SEARCH_FAILED` |
+| Scraper | `SCRAPER_STARTED`, `SCRAPER_COMPLETED`, `SCRAPER_FAILED` |
+| ETL | `ETL_STARTED`, `ETL_COMPLETED`, `ETL_FAILED` |
+
+`KafkaEventPublisher` publishes JSON messages through `confluent-kafka`. It is producer-injectable so unit tests can validate behavior without a live Kafka broker.
+
+### Kafka Topics
+
+Kafka topics are provisioned by the `kafka-init` service in `docker-compose.yml` using `--if-not-exists`, so startup is idempotent.
+
+| Topic | Partitions | Retention | Purpose |
+|---|---:|---:|---|
+| `dossier.events` | 3 | 7 days | Dossier generation lifecycle notifications |
+| `search.events` | 6 | 3 days | Search and scraper lifecycle notifications |
+| `system.alerts` | 1 | 30 days | Ordered operational/system alerts |
+| `events.dead-letter` | 3 | 30 days | Unprocessable Kafka event envelopes |
+
+The default host bootstrap server is `localhost:9092`. Containers use the internal listener `kafka:29092`.
+
+### Kafka Dead Letter Topic
+
+Kafka event dead letters are separate from the Redis/Celery task DLQ. `events.dead-letter` captures event payloads that cannot be processed by an event consumer or publisher pipeline.
+
+Dead-letter envelope:
+
+```json
+{
+  "id": "uuid",
+  "source_topic": "dossier.events",
+  "error": "consumer validation failed",
+  "raw_event": {},
+  "timestamp": "2026-04-22T18:01:29Z"
+}
+```
+
+`KafkaEventPublisher.capture_unprocessable_event(...)` publishes this envelope to the configured dead-letter topic.
 
 ### Retry Policy (`queue/retry.py`)
 
@@ -136,6 +197,8 @@ FastAPI router mounted at `/api/admin/dlq`:
 - **`check_redis_health(client)`** — Runs `PING`, queries `INFO memory` and `INFO server`. Returns `{"status": "healthy/unhealthy", "memory_used", "memory_peak", "uptime_seconds"}`.
 - **`check_queue_depths(client)`** — Returns `LLEN` for each queue: `default`, `scrapers`, `evidence`, `dead_letter`. Returns `-1` on error.
 
+Kafka currently has a Docker Compose health check that lists topics through the broker. A FastAPI Kafka connectivity health endpoint is still a planned integration point.
+
 ### Monitoring (`queue/monitoring.py`)
 
 Prometheus-compatible metrics:
@@ -163,19 +226,21 @@ Prometheus-compatible metrics:
 ### Prerequisites
 
 - Python 3.12+
-- Docker and Docker Compose (for Redis)
+- Docker and Docker Compose (for Redis and Kafka)
 
-### 1. Start Redis
+### 1. Start Infrastructure
 
 ```bash
 # From the repository root
-docker compose up redis -d
+docker compose up redis kafka kafka-init -d
 ```
 
 This starts Redis 7 Alpine with:
 - AOF persistence enabled
 - `maxmemory 512mb` / `allkeys-lru` eviction
 - Health check via `redis-cli ping`
+
+It also starts Kafka 3.8 in KRaft mode and runs `kafka-init` to create all event topics.
 
 ### 2. Install Dependencies
 
@@ -201,6 +266,12 @@ Key variables:
 | `REDIS_PASSWORD` | (empty) | Redis password |
 | `CELERY_BROKER_URL` | `redis://localhost:6379/0` | Celery broker |
 | `CELERY_RESULT_BACKEND` | `redis://localhost:6379/0` | Celery result store |
+| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Kafka bootstrap for host processes |
+| `KAFKA_INTERNAL_BOOTSTRAP_SERVERS` | `kafka:29092` | Kafka bootstrap for Compose services |
+| `KAFKA_DOSSIER_EVENTS_TOPIC` | `dossier.events` | Dossier lifecycle topic |
+| `KAFKA_SEARCH_EVENTS_TOPIC` | `search.events` | Search lifecycle topic |
+| `KAFKA_SYSTEM_ALERTS_TOPIC` | `system.alerts` | System alert topic |
+| `KAFKA_DEAD_LETTER_TOPIC` | `events.dead-letter` | Kafka dead-letter topic |
 
 ### 4. Start a Celery Worker
 
@@ -230,6 +301,7 @@ backend/tests/
 │   ├── test_base_task.py    # BaseScraperTask lifecycle hooks
 │   ├── test_dlq.py          # DLQManager with fakeredis
 │   ├── test_health.py       # Health checks with mocks
+│   ├── test_kafka_events.py # Kafka event schema + publisher behavior
 │   └── test_monitoring.py   # Prometheus metrics
 └── integration/             # Requires running Redis
     ├── conftest.py          # Real Redis connection, auto-skip if unavailable
@@ -270,6 +342,8 @@ Integration tests **skip gracefully** if Redis is not available — they won't f
 | Module | Unit Tests | Integration Tests | Coverage |
 |---|---|---|---|
 | `config.py` | Defaults, env loading, URL construction, json-only enforcement | — | 100% |
+| `events/schemas.py` | Event contract, event type validation, dead-letter envelope | — | Covered via `test_kafka_events.py` |
+| `events/kafka.py` | JSON publishing, delivery errors, unprocessable-event dead letters | — | Covered via `test_kafka_events.py` |
 | `retry.py` | All delay values, clamping, spec compliance | — | 100% |
 | `base_task.py` | Execution, max_retries, acks_late, retry_with_backoff, hooks | Worker execution, retry against Redis | 92% |
 | `dlq.py` | send, list, get, paginate, purge, replay, count | send/retrieve, purge, ordering against Redis | 95% |
@@ -331,5 +405,6 @@ Redis is configured with both AOF (Append-Only File) and RDB snapshots for produ
 - **No hardcoded secrets** — All credentials loaded from environment variables via Pydantic Settings
 - **No eval/exec** — Task deserialization is JSON-only
 - **DLQ stores exception messages only** — Full tracebacks are omitted because they may contain PII from search queries (LGPD compliance)
+- **Kafka dead-letter envelopes preserve raw event payloads** — Consumers should avoid placing sensitive data in `details`; use IDs and minimal error context whenever possible.
 - **Redis AOF persistence** — Queue state survives Redis restarts, critical for evidence chain of custody (CPP Art. 158-B)
 - **Audit logging** — Every task start, completion, retry, and failure is logged with structured fields (task_name, task_id, timestamp)

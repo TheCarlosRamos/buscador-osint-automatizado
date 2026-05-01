@@ -70,7 +70,7 @@ The table shows one row per alert with columns:
 |--------|-------------|
 | **Time** | Alert timestamp |
 | **Agent** | Container that generated the event (e.g., `fastapi`, `worker-2`) |
-| **Rule ID** | Numeric rule identifier (100001–100004 for custom OSINT rules) |
+| **Rule ID** | Numeric rule identifier (100001–100005 for custom OSINT rules) |
 | **Rule description** | Human-readable alert text |
 | **Level** | Wazuh severity level (1–15) |
 | **Groups** | Compliance and classification tags |
@@ -79,11 +79,11 @@ Click any column header to sort. The feed auto-refreshes every 30 seconds by def
 
 ### Filtering to custom OSINT rules only
 
-To isolate the 4 custom OSINT rules from built-in Wazuh alerts:
+To isolate the 5 custom OSINT rules from built-in Wazuh alerts:
 
 1. In the search bar at the top of the Security Events page, type:
    ```
-   rule.id: (100001 OR 100002 OR 100003 OR 100004)
+   rule.id: (100001 OR 100002 OR 100003 OR 100004 OR 100005)
    ```
 2. Press Enter. The table now shows only OSINT-specific alerts.
 
@@ -261,7 +261,7 @@ Recommended panels for an OSINT operations view:
 
 | Panel type | Query | Purpose |
 |------------|-------|---------|
-| Metric | `rule.id: (100001 OR 100002 OR 100003 OR 100004)` count | Total OSINT alerts today |
+| Metric | `rule.id: (100001 OR 100002 OR 100003 OR 100004 OR 100005)` count | Total OSINT alerts today |
 | Bar chart | Group by `rule.id`, count | Alert distribution by rule |
 | Data table | Top 10 `data.srcip` for rule 100001 | Brute-force source IPs |
 | Timeline | `rule.level >= 10` count over time | High/Critical alert trend |
@@ -288,7 +288,7 @@ Save frequently-used queries to avoid retyping them during incident investigatio
 
 | Name | Query | Use case |
 |------|-------|----------|
-| `OSINT rules — all` | `rule.id: (100001 OR 100002 OR 100003 OR 100004)` | Daily review |
+| `OSINT rules — all` | `rule.id: (100001 OR 100002 OR 100003 OR 100004 OR 100005)` | Daily review |
 | `Brute force attempts` | `rule.id: 100001` | Security monitoring |
 | `Missing inquiry — today` | `rule.id: 100002` | Compliance audit |
 | `Critical — last hour` | `rule.level >= 13 AND @timestamp >= now-1h` | Active incident |

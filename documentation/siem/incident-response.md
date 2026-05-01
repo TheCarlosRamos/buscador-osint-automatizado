@@ -2,7 +2,7 @@
 
 **Project:** Buscador OSINT Automatizado (PCDF / UnB)
 **Standard:** LGPD Art. 48 / CPP Art. 158-B
-**Last updated:** 2026-04-22
+**Last updated:** 2026-05-01
 
 ---
 
@@ -15,6 +15,7 @@
    - [Search Without Inquiry (Rule 100002)](#search-without-inquiry-rule-100002)
    - [Unauthorized Network Access (Rule 100003)](#unauthorized-network-access-rule-100003)
    - [Evidence Tampering (Rule 100004)](#evidence-tampering-rule-100004)
+   - [Account Lockout (Rule 100005)](#account-lockout-rule-100005)
 4. [LGPD Art. 48 — Data Breach Notification Requirements](#4-lgpd-art-48--data-breach-notification-requirements)
 5. [Post-Incident Procedures](#5-post-incident-procedures)
 6. [Contact Directory](#6-contact-directory)
@@ -40,6 +41,7 @@ Wazuh uses a numeric severity level (1–15). The following table maps Wazuh lev
 | 100002 | Search without inquiry | 7 | Medium |
 | 100003 | Unauthorized network access by worker | 14 | Critical |
 | 100004 | Evidence tampering in MinIO | 14 | Critical |
+| 100005 | Account-lockout transition | 12 | High |
 
 ---
 
@@ -319,6 +321,60 @@ Wazuh Alert fires
 - Forensic artifacts captured, hashed, and stored securely
 - Incident report filed (see Section 5)
 - Chain-of-custody log entry created (CPP Art. 158-B)
+
+---
+
+### Account Lockout (Rule 100005)
+
+**Severity:** High (level 12)
+**Alert description:** A user account just transitioned to "locked" because it crossed `AUTH_FAILED_LOGIN_THRESHOLD` (default: 5 failed logins) and is now locked for `AUTH_LOCKOUT_MINUTES` (default: 15 minutes)
+
+> **Note:** Where rule 100001 fires from the **source-IP angle** (5+ failures from one IP across any users), 100005 fires from the **user-account angle** (one user crossed the threshold, regardless of IP distribution). Both can fire on the same incident; treat them as complementary signals.
+
+#### Immediate actions (within 4 hours)
+
+1. **Identify the affected user** from `data.email` and `data.user_id` in the alert. Cross-reference with PCDF directory to confirm whether this is a real investigator account or a synthetic/test account.
+
+2. **Check for a successful login afterward** — if the attacker had the correct password and was locked out by rate-limiting, the auth service rejects them with HTTP 423 even with valid credentials until the lockout expires. Look for a successful `auth_success` event from any IP **after** `data.locked_until`:
+   ```bash
+   docker exec backend grep '"event":"login_success"' /var/log/osint/app.log | \
+     grep '"user_id":42'  # replace with actual user_id from the alert
+   ```
+
+3. **Review the source IP distribution** of the failures by querying the `audit_logs` table:
+   ```sql
+   SELECT payload->>'ip' AS ip, count(*)
+   FROM audit_logs
+   WHERE action = 'login_failed'
+     AND entity_type = 'User'
+     AND entity_id = '<user_id>'
+     AND created_at >= now() - interval '30 minutes'
+   GROUP BY 1
+   ORDER BY 2 DESC;
+   ```
+   - If failures cluster on **one IP** → likely a single attacker; correlate with rule 100001.
+   - If failures are spread across **many IPs** → distributed attack (credential stuffing); rule 100001 will not fire, and 100005 is the only signal.
+
+4. **Notify the affected user** out-of-band (phone / Teams / Slack — not email if the account is suspected compromised) so they can reset their password as soon as the lockout expires.
+
+5. **Force a password reset** via the admin API if there is any indication the password was guessed (e.g., a prior `auth_success` from an unfamiliar IP):
+   ```http
+   POST /api/auth/admin/reset-password
+   { "target_user_id": 42, "new_password": "...", "admin_password_confirmation": "..." }
+   ```
+
+#### Investigation
+
+- **Pattern check** — pull the user's full failed-login history for the last 30 days to detect a recurring brute-force pattern against the same account.
+- **Cross-rule correlation** — search the dashboard for any 100001 alert in the same 10-minute window targeting the same `data.email`. If both fired, the attacker is a single IP source against a single user (highest-confidence signal).
+- **No re-fire on subsequent attempts** — by design, 100005 fires **once** per lockout transition, not on every login attempt against an already-locked account. If you see multiple 100005 events for the same user within `AUTH_LOCKOUT_MINUTES`, the lockout was released and re-triggered, which usually means an attacker is grinding past the rate limit; treat as escalation.
+
+#### Resolution criteria
+
+- Source IPs reviewed; blocked at Nginx if appropriate (see rule 100001 procedure)
+- User contacted out-of-band; password reset if compromise suspected
+- No `auth_success` from unfamiliar IPs after the lockout expires
+- Incident documented in the audit log; if any successful login from an attacker is confirmed, escalate to LGPD Art. 48 (Section 4)
 
 ---
 

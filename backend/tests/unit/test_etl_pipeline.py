@@ -6,11 +6,11 @@ import base64
 from datetime import UTC, datetime
 
 import pytest
-from database import connection as db_connection
-from database.models import AuditLog, Evidence, Inquiry, Person, Search
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from database import connection as db_connection
+from database.models import AuditLog, Evidence, Inquiry, Person, Search
 from src.core.celery_app import app as celery_app
 from src.etl.schemas import ScrapedMedia, ScraperResult
 

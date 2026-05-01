@@ -1,0 +1,75 @@
+<!--
+  infra/wazuh/rules/osint_rules.xml
+  Custom Wazuh rules for the Buscador OSINT stack — issue #30.
+  Volume-mounted read-only at /var/ossec/etc/rules/osint_rules.xml inside the
+  manager container.
+
+  Reference / source of truth for rule semantics:
+    documentation/siem/custom-rules.md
+-->
+<group name="osint,pcdf,">
+
+  <!-- Rule 100001: Failed login brute-force detection -->
+  <rule id="100001" level="10" frequency="5" timeframe="600">
+    <if_matched_sid>5503</if_matched_sid>
+    <same_source_ip />
+    <description>OSINT: 5+ failed authentication attempts in 10 minutes from same IP</description>
+    <mitre>
+      <id>T1110</id>  <!-- Brute Force -->
+    </mitre>
+    <group>authentication_failures,pci_dss_10.2.4,gdpr_IV_35.7.d,</group>
+  </rule>
+
+  <!-- Rule 100002: Search API called without inquiry reference -->
+  <rule id="100002" level="7">
+    <decoded_as>json</decoded_as>
+    <field name="event">search_request</field>
+    <field name="inquiry_id">^$</field>
+    <description>OSINT: Search performed without valid inquiry number reference</description>
+    <group>osint_compliance,lgpd_audit,</group>
+  </rule>
+
+  <!-- Rule 100003: Worker accessing internal PCDF network -->
+  <rule id="100003" level="14">
+    <decoded_as>json</decoded_as>
+    <field name="event">outbound_connection</field>
+    <field name="dest_ip">^10\.|^172\.(1[6-9]|2[0-9]|3[01])\.</field>
+    <field name="container_role">worker</field>
+    <description>OSINT: Worker container attempted unauthorized access to PCDF internal network</description>
+    <mitre>
+      <id>T1071</id>  <!-- Application Layer Protocol -->
+    </mitre>
+    <group>network_access,lateral_movement,</group>
+  </rule>
+
+  <!-- Rule 100004: Evidence tampering in MinIO -->
+  <rule id="100004" level="14">
+    <decoded_as>json</decoded_as>
+    <field name="event_type">^(PUT|DELETE)$</field>
+    <field name="bucket">evidence</field>
+    <field name="authorized_workflow">^false$</field>
+    <description>OSINT: Unauthorized modification or deletion attempt on evidence bucket</description>
+    <mitre>
+      <id>T1565</id>  <!-- Data Manipulation -->
+    </mitre>
+    <group>evidence_integrity,cpp_art158b,chain_of_custody,</group>
+  </rule>
+
+  <!--
+    Rule 100005: Account-lockout transition
+    Emitted by the FastAPI auth service (see backend/src/observability/wazuh.py)
+    via structlog when a user crosses AUTH_FAILED_LOGIN_THRESHOLD. The payload
+    carries user_id, email, source_ip, user_agent, failed_login_count, and
+    locked_until. Closes #83.
+  -->
+  <rule id="100005" level="12">
+    <decoded_as>json</decoded_as>
+    <field name="event">account_locked</field>
+    <description>OSINT: Account locked after failed-login threshold reached</description>
+    <mitre>
+      <id>T1110</id>  <!-- Brute Force (lockout is the response signal) -->
+    </mitre>
+    <group>authentication_failures,osint_compliance,lgpd_audit,</group>
+  </rule>
+
+</group>

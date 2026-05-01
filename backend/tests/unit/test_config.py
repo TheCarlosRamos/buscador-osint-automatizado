@@ -2,7 +2,32 @@
 
 import pytest
 
-from src.core.config import CelerySettings, PostgresSettings, RedisSettings, get_beat_database_url
+from src.core.config import (
+    CelerySettings,
+    KafkaSettings,
+    PostgresSettings,
+    RedisSettings,
+    get_beat_database_url,
+)
+
+
+# Test fixtures
+@pytest.fixture
+def redis_test_password():
+    """Test password for Redis settings."""
+    return "s3cret"
+
+
+@pytest.fixture
+def redis_short_password():
+    """Short test password."""
+    return "pw"
+
+
+@pytest.fixture
+def redis_env_password():
+    """Environment-based password."""
+    return "env-pw"
 
 
 @pytest.mark.unit
@@ -11,9 +36,9 @@ class TestRedisSettings:
         settings = RedisSettings(host="localhost", port=6379, db=0, password="")
         assert settings.url == "redis://localhost:6379/0"
 
-    def test_url_with_password(self):
-        settings = RedisSettings(host="redis.internal", port=6380, db=2, password="s3cret")
-        assert settings.url == "redis://:s3cret@redis.internal:6380/2"
+    def test_url_with_password(self, redis_test_password):
+        settings = RedisSettings(host="redis.internal", port=6380, db=2, password=redis_test_password)
+        assert settings.url == f"redis://:{redis_test_password}@redis.internal:6380/2"
 
     def test_default_values(self):
         settings = RedisSettings()
@@ -23,20 +48,20 @@ class TestRedisSettings:
         assert settings.password == ""
         assert settings.max_memory == "512mb"
 
-    def test_custom_values(self):
-        settings = RedisSettings(host="10.0.0.1", port=6380, db=3, password="pw", max_memory="1gb")
+    def test_custom_values(self, redis_short_password):
+        settings = RedisSettings(host="10.0.0.1", port=6380, db=3, password=redis_short_password, max_memory="1gb")
         assert settings.host == "10.0.0.1"
         assert settings.port == 6380
         assert settings.db == 3
         assert settings.max_memory == "1gb"
 
-    def test_from_env(self, monkeypatch):
+    def test_from_env(self, monkeypatch, redis_env_password):
         monkeypatch.setenv("REDIS_HOST", "env-host")
         monkeypatch.setenv("REDIS_PORT", "7777")
         monkeypatch.setenv("REDIS_DB", "5")
-        monkeypatch.setenv("REDIS_PASSWORD", "env-pw")
+        monkeypatch.setenv("REDIS_PASSWORD", redis_env_password)
         settings = RedisSettings()
-        assert settings.url == "redis://:env-pw@env-host:7777/5"
+        assert settings.url == f"redis://:{redis_env_password}@env-host:7777/5"
 
 
 @pytest.mark.unit
@@ -87,3 +112,59 @@ class TestBeatDatabaseUrl:
         pg = PostgresSettings()
         assert pg.host == "localhost"
         assert pg.port == 5432
+
+
+@pytest.mark.unit
+class TestKafkaSettings:
+    def test_defaults(self):
+        settings = KafkaSettings()
+        assert settings.bootstrap_servers == "localhost:9092"
+        assert settings.internal_bootstrap_servers == "kafka:29092"
+        assert settings.client_id == "buscador-osint-backend"
+        assert settings.dossier_events_topic == "dossier.events"
+        assert settings.dossier_events_partitions == 3
+        assert settings.dossier_events_retention_ms == 604_800_000
+        assert settings.search_events_topic == "search.events"
+        assert settings.search_events_partitions == 6
+        assert settings.search_events_retention_ms == 259_200_000
+        assert settings.system_alerts_topic == "system.alerts"
+        assert settings.system_alerts_partitions == 1
+        assert settings.system_alerts_retention_ms == 2_592_000_000
+        assert settings.dead_letter_topic == "events.dead-letter"
+        assert settings.dead_letter_partitions == 3
+        assert settings.dead_letter_retention_ms == 2_592_000_000
+
+    def test_from_env(self, monkeypatch):
+        monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:19092")
+        monkeypatch.setenv("KAFKA_INTERNAL_BOOTSTRAP_SERVERS", "broker:9092")
+        monkeypatch.setenv("KAFKA_CLIENT_ID", "custom-client")
+        monkeypatch.setenv("KAFKA_DOSSIER_EVENTS_TOPIC", "custom.dossier")
+        monkeypatch.setenv("KAFKA_DOSSIER_EVENTS_PARTITIONS", "4")
+        monkeypatch.setenv("KAFKA_DOSSIER_EVENTS_RETENTION_MS", "1000")
+        monkeypatch.setenv("KAFKA_SEARCH_EVENTS_TOPIC", "custom.search")
+        monkeypatch.setenv("KAFKA_SEARCH_EVENTS_PARTITIONS", "8")
+        monkeypatch.setenv("KAFKA_SEARCH_EVENTS_RETENTION_MS", "2000")
+        monkeypatch.setenv("KAFKA_SYSTEM_ALERTS_TOPIC", "custom.alerts")
+        monkeypatch.setenv("KAFKA_SYSTEM_ALERTS_PARTITIONS", "2")
+        monkeypatch.setenv("KAFKA_SYSTEM_ALERTS_RETENTION_MS", "3000")
+        monkeypatch.setenv("KAFKA_DEAD_LETTER_TOPIC", "custom.dead-letter")
+        monkeypatch.setenv("KAFKA_DEAD_LETTER_PARTITIONS", "5")
+        monkeypatch.setenv("KAFKA_DEAD_LETTER_RETENTION_MS", "4000")
+
+        settings = KafkaSettings()
+
+        assert settings.bootstrap_servers == "localhost:19092"
+        assert settings.internal_bootstrap_servers == "broker:9092"
+        assert settings.client_id == "custom-client"
+        assert settings.dossier_events_topic == "custom.dossier"
+        assert settings.dossier_events_partitions == 4
+        assert settings.dossier_events_retention_ms == 1000
+        assert settings.search_events_topic == "custom.search"
+        assert settings.search_events_partitions == 8
+        assert settings.search_events_retention_ms == 2000
+        assert settings.system_alerts_topic == "custom.alerts"
+        assert settings.system_alerts_partitions == 2
+        assert settings.system_alerts_retention_ms == 3000
+        assert settings.dead_letter_topic == "custom.dead-letter"
+        assert settings.dead_letter_partitions == 5
+        assert settings.dead_letter_retention_ms == 4000

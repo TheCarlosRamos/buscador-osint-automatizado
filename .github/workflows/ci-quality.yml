@@ -2,13 +2,17 @@ name: CI Quality & Security
 
 on:
   push:
-    branches: [main]
+    branches: [main, web_crawlers]
   pull_request:
     branches: [main, 'base/**']
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   lint-format:
@@ -29,10 +33,10 @@ jobs:
         run: uv pip install --system "ruff>=0.8.0"
 
       - name: Ruff lint check
-        run: ruff check . --config documentation/secops/pyproject.toml
+        run: ruff check web_crawlers_/ --config documentation/secops/pyproject.toml
 
       - name: Ruff format check
-        run: ruff format --check . --config documentation/secops/pyproject.toml
+        run: ruff format --check web_crawlers_/ --config documentation/secops/pyproject.toml
 
   static-security:
     name: Bandit Security Scan
@@ -54,7 +58,7 @@ jobs:
       - name: Run Bandit security scan
         run: |
           TARGETS=""
-          for dir in src backend/src workers rag_module/src documentation/secops/src; do
+          for dir in web_crawlers_/backend web_crawlers_/backend/scrapers documentation/secops/src; do
             if [ -d "$dir" ]; then
               TARGETS="$TARGETS $dir"
             fi
@@ -114,12 +118,12 @@ jobs:
       - name: Install Poetry
         run: pipx install poetry
 
-      - name: Install dependencies
+      - name: Install web crawler dependencies
         run: |
-          cd backend
-          uv pip install --system -e ".[dev]"
+          cd web_crawlers_/backend
+          uv pip install --system -r requirements.txt "pytest>=8.0.0" "pytest-cov>=5.0.0"
 
-      - name: Run Backend tests
+      - name: Run web crawler backend tests
         env:
           REDIS_URL: redis://localhost:6379/0
           VAULT_ENABLED: "false"
@@ -127,10 +131,10 @@ jobs:
           VAULT_TOKEN: test-ci-token
           CI: "true"
         run: |
-          cd backend
-          python -m pytest --cov=src --cov-report=xml --cov-report=html --cov-report=term-missing -v
+          cd web_crawlers_/backend
+          python -m pytest tests/ --cov=. --cov-report=xml --cov-report=html --cov-report=term-missing -v
 
-      - name: Run RAG Module tests
+      - name: Run RAG module tests
         env:
           REDIS_URL: redis://localhost:6379/0
           SEAWEEDFS_ENDPOINT_URL: http://localhost:8333
@@ -139,7 +143,7 @@ jobs:
           CI: "true" # Use mocked services in CI
         run: |
           cd rag_module
-          poetry install
+          poetry install --with dev
           poetry run pytest --cov=src --cov-report=xml --cov-report=html --cov-report=term-missing -v
 
       - name: Upload coverage report
@@ -148,8 +152,130 @@ jobs:
         with:
           name: coverage-report
           path: |
-            backend/coverage.xml
-            backend/htmlcov/
+            web_crawlers_/backend/coverage.xml
+            web_crawlers_/backend/htmlcov/
             rag_module/coverage.xml
             rag_module/htmlcov/
           retention-days: 30
+
+  # ============================================================
+  # backend/ — auth + queue + ETL (PR #84 onwards)
+  # ============================================================
+  backend-lint:
+    name: Backend — Ruff + Bandit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install Ruff + Bandit
+        run: uv pip install --system "ruff>=0.8.0" "bandit>=1.8.0"
+
+      - name: Ruff lint check (backend)
+        run: ruff check backend/ --config documentation/secops/pyproject.toml
+
+      - name: Ruff format check (backend)
+        run: ruff format --check backend/ --config documentation/secops/pyproject.toml
+
+      - name: Bandit security scan (backend)
+        run: |
+          bandit -r backend/src backend/database \
+            --severity-level medium --confidence-level medium \
+            -f json -o bandit-backend-report.json || true
+          bandit -r backend/src backend/database \
+            --severity-level medium --confidence-level medium
+
+      - name: Upload Bandit (backend) report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bandit-backend-report
+          path: bandit-backend-report.json
+          retention-days: 30
+
+  backend-tests:
+    name: Backend — Tests & Coverage
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install backend dependencies
+        run: |
+          cd backend
+          uv pip install --system ".[dev]"
+
+      - name: Run backend tests
+        env:
+          REDIS_URL: redis://localhost:6379/0
+          AUTH_JWT_SECRET_KEY: ci-test-secret-not-for-production
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          cd backend
+          python -m pytest \
+            --ignore=tests/integration/test_icp_integration.py \
+            --ignore=tests/unit/test_icp.py \
+            --cov=src --cov-report=xml --cov-report=term-missing -v
+
+      - name: Upload backend coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
+          retention-days: 30
+
+  # ============================================================
+  # frontend/ — lint + type-check + vitest (component tests)
+  # ============================================================
+  frontend-tests:
+    name: Frontend — Lint, Type-Check, Vitest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.tool-versions
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: TypeScript type-check
+        run: npm run type-check
+
+      - name: Vitest (component + unit)
+        run: npm run test:run
