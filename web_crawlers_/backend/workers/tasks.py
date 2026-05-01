@@ -1,3 +1,7 @@
+# TODO(issue-#97): install the Wazuh agent in the worker Dockerfile (when one
+# lands) so rules 100002 / 100003 actually fire in production. The backend
+# container already has the agent — see backend/Dockerfile + entrypoint.sh.
+
 import json
 import os
 import sys
