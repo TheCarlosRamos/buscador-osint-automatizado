@@ -1,10 +1,12 @@
 import hashlib
 import os
 import time
+from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-EVIDENCE_DIR = os.getenv("EVIDENCE_DIR", "/app/evidence_files")
+DEFAULT_EVIDENCE_DIR = Path(__file__).resolve().parents[1] / "evidence_files"
+EVIDENCE_DIR = os.getenv("EVIDENCE_DIR", str(DEFAULT_EVIDENCE_DIR))
 
 
 def capture(url: str, task_id: str = "unknown", scraper_name: str = "scraper") -> dict:

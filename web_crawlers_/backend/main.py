@@ -1,11 +1,13 @@
 import json
 import os
+import threading
 import time
+from pathlib import Path
 from typing import Annotated
 
 import jwt
 from api.schemas import SearchRequest
-from auth import get_current_user
+from auth import SECRET, get_current_user
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -13,9 +15,12 @@ from models import Investigacao
 from pdf_service import gerar_pdf
 
 app = FastAPI(title="OSINT Automatizado – PCDF")
+_search_cache_lock = threading.Lock()
+_pending_search_cache_keys: set[str] = set()
 
 # Servir screenshots de evidências capturadas pelos workers
-_evidence_dir = os.getenv("EVIDENCE_DIR", "/app/evidence_files")
+_default_evidence_dir = Path(__file__).resolve().parent / "evidence_files"
+_evidence_dir = os.getenv("EVIDENCE_DIR", str(_default_evidence_dir))
 os.makedirs(_evidence_dir, exist_ok=True)
 app.mount("/evidence", StaticFiles(directory=_evidence_dir), name="evidence")
 
@@ -43,15 +48,27 @@ def login():
         "iat": int(time.time()),
         "exp": int(time.time()) + 3600,  # 1 hora
     }
-    token = jwt.encode(payload, "pcdf-secret", algorithm="HS256")
+    token = jwt.encode(payload, SECRET, algorithm="HS256")
     return {"access_token": token, "token_type": "bearer"}
 
 
 @app.post("/search")
 def search(req: SearchRequest, user: Annotated[dict, Depends(get_current_user)]):
+    from core.cache import cache
+    from core.intent import parse_intent
     from workers.tasks import run_search  # import lazy — API sobe mesmo se scrapers falharem
 
+    intent = parse_intent(req.query, req.search_type)
+    cached = cache.get(intent)
+    if cached:
+        return {"task_id": cached.get("task_id"), "cached": True, "user": user}
+
     task = run_search.delay(req.query, user, req.search_type)
+    cache_key = cache._generate_cache_key(intent)
+    with _search_cache_lock:
+        if cache_key not in _pending_search_cache_keys:
+            _pending_search_cache_keys.add(cache_key)
+            cache.set(intent, {"task_id": task.id, "status": "PENDING"}, ttl_minutes=5)
     return {"task_id": task.id, "user": user}
 
 

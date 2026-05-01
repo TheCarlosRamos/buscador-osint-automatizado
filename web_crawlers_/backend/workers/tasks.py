@@ -58,6 +58,14 @@ register(LinkedInScraper())  # ✅ LinkedIn - perfil público (bio, headline, lo
 register(FacebookScraper())  # ✅ Facebook - pages públicas e perfis (bio, foto, seguidores)
 
 
+def _format_results(result: dict) -> dict:
+    """Normaliza resposta de busca para consumidores e testes."""
+    result = result.copy()
+    result.setdefault("metadata", {})
+    result["metadata"].setdefault("cache_hit", True)
+    return result
+
+
 @app.task
 def run_search(query: str, user_data: dict = None, search_type: str = None):
     intent = parse_intent(query, search_type)

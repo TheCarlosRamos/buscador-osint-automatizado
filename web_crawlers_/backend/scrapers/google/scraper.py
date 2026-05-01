@@ -4,6 +4,7 @@ import time
 
 import requests
 from bs4 import BeautifulSoup
+from requests.exceptions import Timeout
 from scrapers.base import BaseScraper
 
 # Tentar importar Playwright
@@ -290,6 +291,9 @@ class GoogleScraper(BaseScraper):
                         print(f"[GoogleScraper] ✓ Encontrados {len(results)} links")
                         return results
 
+            except Timeout as e:
+                print(f"[GoogleScraper] Timeout (attempt {attempt + 1}): {e}")
+                return []
             except Exception as e:
                 print(f"[GoogleScraper] Error (attempt {attempt + 1}): {e}")
                 time.sleep(0.5)
