@@ -181,9 +181,11 @@ Pipeline de integração contínua com gates de segurança em todos os PRs.
 
 | Issue | Título                                                    | Prioridade | Status  |
 |-------|-----------------------------------------------------------|------------|---------|
-| #10   | Epic: Integracao SIEM (Wazuh)                             | —          | Aberta  |
-| #30   | [SIEM] Wazuh System Setup — Deploy, Dashboard, Alerts     | Crítica    | Aberta  |
-| #31   | [SIEM] Documentation — Guides, Custom Rules, Procedures   | —          | Aberta  |
+| #10   | Epic: Integracao SIEM (Wazuh)                             | —          | Concluída |
+| #30   | [SIEM] Wazuh System Setup — Deploy, Dashboard, Alerts     | Crítica    | Concluída |
+| #31   | [SIEM] Documentation — Guides, Custom Rules, Procedures   | —          | Concluída |
+| #83   | [SIEM] Emit Wazuh alert on account lockout (5 failed logins) | Alta    | Concluída |
+| #97   | [SIEM] Wazuh agents on Celery workers / web_crawlers      | —          | Aberta (deferred) |
 
 #### Épico 8 — RAG (Prioridade: Alta) — Grupo 17
 

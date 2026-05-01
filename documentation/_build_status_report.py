@@ -66,7 +66,7 @@ def _diagram_in_progress() -> io.BytesIO:
         ("Crawlers", "#FF9800", "PR #49\nSocial/Legal"),
         ("Backend",  "#4CAF50", "PR #43 Assinatura\nPR #52 Kafka"),
         ("Database", "#2196F3", "PR #60\nVector/Graph"),
-        ("SIEM",     "#9C27B0", "PR #50 Docs Wazuh"),
+        ("SIEM",     "#9C27B0", "Wazuh deployed\n(#30/#31/#83)"),
     ]
     box_w, box_h = 2.1, 2.3
     gap = 0.25
@@ -137,11 +137,11 @@ def _diagram_roadmap() -> io.BytesIO:
             "title": "Integracao final",
             "color": "#2E7D32",
             "items": [
-                "Deploy Wazuh SIEM (#30)",
                 "Proxy / VPN (#24)",
                 "Kafka eventos (#18)",
                 "NER com spaCy (#53)",
                 "Branch protection (#40)",
+                "Agentes Wazuh em workers (#97)",
             ],
         },
     ]
@@ -305,7 +305,7 @@ def page_1_done(c: Canvas) -> None:
         ("Web Crawlers",  1, 4),
         ("Database",      2, 2),
         ("RAG",           2, 3),
-        ("SIEM",          0, 2),
+        ("SIEM",          3, 1),
         ("CI/CD + Infra", 2, 2),
     ])
     draw_image(c, chart, MARGIN_X, y - 5.4 * cm, PAGE_W - 2 * MARGIN_X, 5.2 * cm)
@@ -348,7 +348,7 @@ def page_2_in_progress(c: Canvas) -> None:
     y = draw_bullets(c, y, [
         "<b>PR #43 — Backend (Grupo 16):</b> camada de assinatura (timestamps ICP-Brasil, hash SHA-256, deteccao de adulteracao).",
         "<b>PR #49 — Crawlers (Grupo 26):</b> scrapers modulares para redes sociais e fontes juridicas.",
-        "<b>PR #50 — SIEM (Grupo 32):</b> documentacao do Wazuh, regras customizadas e procedimentos de resposta.",
+        "<b>PRs SIEM (Grupo 32 / cross-grupo):</b> emissor de alerta no lockout (#83), stack Wazuh + regras 100001-100005 (#30), documentacao reconciliada (#31).",
         "<b>PR #52 — Backend (Grupo 15):</b> setup do Kafka em modo KRaft para notificacoes assincronas.",
         "<b>PR #60 — Database (Grupo 11):</b> integracao de bancos vetorial e de grafo para analise OSINT.",
     ], bullet_color=C_ACCENT)
@@ -386,7 +386,7 @@ def page_3_next(c: Canvas) -> None:
     y = draw_section_title(c, y, "Marcos planejados", color=C_ACCENT)
     y = draw_bullets(c, y, [
         "<b>Integracao end-to-end:</b> Frontend -> API -> Celery -> Crawlers -> ETL -> PostgreSQL/MinIO -> PDF assinado.",
-        "<b>Seguranca e conformidade:</b> Wazuh SIEM em producao (#30), branch protection com rulesets (#40), assinatura ICP-Brasil.",
+        "<b>Seguranca e conformidade:</b> branch protection com rulesets (#40), assinatura ICP-Brasil, agentes Wazuh em workers (#97).",
         "<b>Enriquecimento OSINT:</b> NER com spaCy (#53), parsing de nomes brasileiros (#55), dedup global de pessoas (#54), confidence scores no UI (#56).",
         "<b>RAG avancado:</b> busca semantica com LLM sobre dossies (#32) e integracao NER + Qdrant (#59).",
     ], bullet_color=C_ACCENT)
