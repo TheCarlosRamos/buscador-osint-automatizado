@@ -1,9 +1,59 @@
+# Project name explícito — sem isso, o Compose deriva o nome do diretório
+# (`web_crawlers_`) e gera tags inválidas tipo `web_crawlers_-worker-...`
+# (regex de referência Docker rejeita a sequência `_-`).
+name: osint-workers
+
+# Anchor base reusada por todos os workers Celery — uma imagem só (multi-stage
+# Dockerfile em backend/Dockerfile), N services com filas dedicadas. Cada
+# scraper escala de forma independente via `docker compose up --scale
+# worker-google=3`. Healthcheck usa `celery inspect ping` no node local.
+x-worker: &worker
+  build: backend
+  environment:
+    - REDIS_HOST=redis
+  volumes:
+    - evidence_vol:/app/evidence_files
+  depends_on:
+    - redis
+    - tor
+    - minio
+    - neo4j
+
+x-worker-healthcheck: &worker-healthcheck
+  interval: 30s
+  timeout: 10s
+  retries: 3
+  start_period: 40s
 
 services:
   tor:
     image: osminogin/tor-simple:latest
     ports:
       - "9050:9050"
+
+  redis:
+    image: redis:7
+
+  minio:
+    image: minio/minio:latest
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    command: server /data --console-address ":9001"
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin
+
+  neo4j:
+    image: neo4j:latest
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      - NEO4J_AUTH=neo4j/osint123
+      - NEO4J_PLUGINS=["apoc"]
+    volumes:
+      - neo4j_data:/data
 
   api:
     build: backend
@@ -17,39 +67,86 @@ services:
       - redis
       - minio
       - neo4j
-  worker:
-    build: backend
-    command: celery -A workers.tasks worker --loglevel=info
-    environment:
-      - REDIS_HOST=redis
-    volumes:
-      - evidence_vol:/app/evidence_files
-    depends_on:
-      - redis
-      - minio
-      - neo4j
-      - tor
-  redis:
-    image: redis:7
-  minio:
-    image: minio/minio:latest
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    command: server /data --console-address ":9001"
-    environment:
-      - MINIO_ROOT_USER=minioadmin
-      - MINIO_ROOT_PASSWORD=minioadmin
-  neo4j:
-    image: neo4j:latest
-    ports:
-      - "7474:7474"
-      - "7687:7687"
-    environment:
-      - NEO4J_AUTH=neo4j/osint123
-      - NEO4J_PLUGINS=["apoc"]
-    volumes:
-      - neo4j_data:/data
+
+  # Coordenador: recebe run_search da API, faz fan-out via chord, e roda
+  # finalize (agregação + grafo + PDF + cache Redis).
+  worker-coordinator:
+    <<: *worker
+    command: celery -A workers.tasks worker -Q coordinator -n coordinator@%h --concurrency=4 --loglevel=info
+    healthcheck:
+      <<: *worker-healthcheck
+      test: ["CMD-SHELL", "celery -A workers.tasks inspect ping -d coordinator@$$HOSTNAME -t 5 || exit 1"]
+
+  worker-google:
+    <<: *worker
+    command: celery -A workers.tasks worker -Q google -n google@%h --concurrency=2 --loglevel=info
+    healthcheck:
+      <<: *worker-healthcheck
+      test: ["CMD-SHELL", "celery -A workers.tasks inspect ping -d google@$$HOSTNAME -t 5 || exit 1"]
+
+  worker-instagram:
+    <<: *worker
+    command: celery -A workers.tasks worker -Q instagram -n instagram@%h --concurrency=2 --loglevel=info
+    healthcheck:
+      <<: *worker-healthcheck
+      test: ["CMD-SHELL", "celery -A workers.tasks inspect ping -d instagram@$$HOSTNAME -t 5 || exit 1"]
+
+  worker-jusbrasil:
+    <<: *worker
+    command: celery -A workers.tasks worker -Q jusbrasil -n jusbrasil@%h --concurrency=2 --loglevel=info
+    healthcheck:
+      <<: *worker-healthcheck
+      test: ["CMD-SHELL", "celery -A workers.tasks inspect ping -d jusbrasil@$$HOSTNAME -t 5 || exit 1"]
+
+  worker-dou:
+    <<: *worker
+    command: celery -A workers.tasks worker -Q dou -n dou@%h --concurrency=2 --loglevel=info
+    healthcheck:
+      <<: *worker-healthcheck
+      test: ["CMD-SHELL", "celery -A workers.tasks inspect ping -d dou@$$HOSTNAME -t 5 || exit 1"]
+
+  worker-dodf:
+    <<: *worker
+    command: celery -A workers.tasks worker -Q dodf -n dodf@%h --concurrency=2 --loglevel=info
+    healthcheck:
+      <<: *worker-healthcheck
+      test: ["CMD-SHELL", "celery -A workers.tasks inspect ping -d dodf@$$HOSTNAME -t 5 || exit 1"]
+
+  worker-wikipedia:
+    <<: *worker
+    command: celery -A workers.tasks worker -Q wikipedia -n wikipedia@%h --concurrency=2 --loglevel=info
+    healthcheck:
+      <<: *worker-healthcheck
+      test: ["CMD-SHELL", "celery -A workers.tasks inspect ping -d wikipedia@$$HOSTNAME -t 5 || exit 1"]
+
+  worker-tiktok:
+    <<: *worker
+    command: celery -A workers.tasks worker -Q tiktok -n tiktok@%h --concurrency=2 --loglevel=info
+    healthcheck:
+      <<: *worker-healthcheck
+      test: ["CMD-SHELL", "celery -A workers.tasks inspect ping -d tiktok@$$HOSTNAME -t 5 || exit 1"]
+
+  worker-kwai:
+    <<: *worker
+    command: celery -A workers.tasks worker -Q kwai -n kwai@%h --concurrency=2 --loglevel=info
+    healthcheck:
+      <<: *worker-healthcheck
+      test: ["CMD-SHELL", "celery -A workers.tasks inspect ping -d kwai@$$HOSTNAME -t 5 || exit 1"]
+
+  worker-linkedin:
+    <<: *worker
+    command: celery -A workers.tasks worker -Q linkedin -n linkedin@%h --concurrency=2 --loglevel=info
+    healthcheck:
+      <<: *worker-healthcheck
+      test: ["CMD-SHELL", "celery -A workers.tasks inspect ping -d linkedin@$$HOSTNAME -t 5 || exit 1"]
+
+  worker-facebook:
+    <<: *worker
+    command: celery -A workers.tasks worker -Q facebook -n facebook@%h --concurrency=2 --loglevel=info
+    healthcheck:
+      <<: *worker-healthcheck
+      test: ["CMD-SHELL", "celery -A workers.tasks inspect ping -d facebook@$$HOSTNAME -t 5 || exit 1"]
+
   frontend:
     build: frontend
     ports:
