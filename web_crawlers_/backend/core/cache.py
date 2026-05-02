@@ -3,8 +3,10 @@ Cache Redis estratégico para OSINT
 Camada inteligente de cache com TTL diferenciado por fonte
 """
 
+import fnmatch
 import hashlib
 import json
+import os
 from datetime import timedelta
 from typing import Any
 
@@ -12,16 +14,30 @@ import redis
 
 
 class OSINTCache:
-    def __init__(self, host="redis", port=6379, db=0):
-        self.redis = redis.Redis(host=host, port=port, db=0, decode_responses=True)
+    def __init__(self, host=None, port=6379, db=0):
+        host = host or os.getenv("REDIS_HOST", "redis")
+        self._memory_cache = {}
+        self._redis_available = None
+        self.redis = redis.Redis(
+            host=host,
+            port=port,
+            db=db,
+            decode_responses=True,
+            socket_connect_timeout=0.2,
+            socket_timeout=0.2,
+        )
         self._test_connection()
 
     def _test_connection(self):
         """Testa conexão com Redis"""
+        if self._redis_available is False:
+            return False
         try:
             self.redis.ping()
+            self._redis_available = True
             return True
         except Exception as e:
+            self._redis_available = False
             print(f"Redis connection failed: {e}")
             return False
 
@@ -40,10 +56,10 @@ class OSINTCache:
 
     def get(self, intent: dict[str, Any]) -> dict[str, Any] | None:
         """Busca resultados em cache"""
-        if not self._test_connection():
-            return None
-
         cache_key = self._generate_cache_key(intent)
+        if not self._test_connection():
+            return self._memory_cache.get(cache_key)
+
         try:
             cached = self.redis.get(cache_key)
             if cached:
@@ -57,10 +73,11 @@ class OSINTCache:
 
     def set(self, intent: dict[str, Any], results: dict[str, Any], ttl_minutes: int = 30):
         """Armazena resultados em cache com TTL"""
-        if not self._test_connection():
-            return False
-
         cache_key = self._generate_cache_key(intent)
+        if not self._test_connection():
+            self._memory_cache[cache_key] = results
+            return True
+
         try:
             # TTL diferente por fonte
             if "google" in str(results):
@@ -80,7 +97,10 @@ class OSINTCache:
     def invalidate_pattern(self, pattern: str):
         """Invalida cache por padrão"""
         if not self._test_connection():
-            return False
+            for key in list(self._memory_cache):
+                if fnmatch.fnmatch(key, pattern):
+                    del self._memory_cache[key]
+            return True
 
         try:
             keys = self.redis.keys(pattern)

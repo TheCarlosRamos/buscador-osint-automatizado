@@ -47,10 +47,19 @@ class QdrantIndexer:
         points = []
         for chunk in chunks:
             metadata = chunk["metadata"]
+            chunk_id = chunk.get("chunk_id") or metadata.get("chunk_id")
+            source_id = chunk.get("source_id") or metadata.get("source_id") or metadata.get("scrap_id")
             payload = {
+                "chunk_id": chunk_id,
+                "source_id": source_id,
+                "source_type": chunk.get("source_type") or metadata.get("source_type"),
                 "text": chunk["text"],
+                "rag_text": chunk.get("rag_text") or chunk["text"],
+                "entities": chunk.get("entities", []),
+                "relations": chunk.get("relations", []),
+                "metadata": metadata,
                 "fonte": metadata.get("fonte"),
-                "data_criacao": metadata.get("data"),
+                "data_criacao": metadata.get("data") or metadata.get("date"),
                 "alvo_id": metadata.get("alvo_id"),
                 "scrap_id": metadata.get("scrap_id"),
                 "inquiry_id": inquiry_id,
@@ -60,7 +69,7 @@ class QdrantIndexer:
             # Gerar ID determinístico baseado no scrap_id e chunk_index para evitar duplicatas
             # Usamos um namespace fixo para garantir consistência
             namespace = uuid.NAMESPACE_DNS
-            deterministic_id = str(uuid.uuid5(namespace, f"{metadata.get('scrap_id')}_{metadata.get('chunk_index')}"))
+            deterministic_id = str(uuid.uuid5(namespace, str(chunk_id or f"{source_id}_{metadata.get('chunk_index')}")))
 
             points.append(models.PointStruct(id=deterministic_id, vector=chunk["embedding"], payload=payload))
 
