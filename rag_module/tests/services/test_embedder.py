@@ -28,6 +28,20 @@ def test_generate_embeddings(mock_transformer):
 
 
 @patch("src.services.ingestion.embedder.SentenceTransformer")
+def test_generate_embeddings_prefers_rag_text(mock_transformer):
+    mock_model = MagicMock()
+    mock_model.encode.return_value = np.random.rand(1, 384)
+    mock_transformer.return_value = mock_model
+
+    embedder = Embedder(model_name="mock-model")
+    chunks = [{"text": "texto original", "rag_text": "texto enriquecido", "metadata": {}}]
+
+    embedder.generate_embeddings(chunks)
+
+    mock_model.encode.assert_called_once_with(["texto enriquecido"], show_progress_bar=False)
+
+
+@patch("src.services.ingestion.embedder.SentenceTransformer")
 def test_embedder_vector_size(mock_transformer):
     mock_model = MagicMock()
     mock_model.get_embedding_dimension.return_value = 768

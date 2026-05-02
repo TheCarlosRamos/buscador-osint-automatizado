@@ -20,6 +20,13 @@ def test_chunk_scrap():
     assert chunks[0]["metadata"]["alvo_id"] == alvo_id
     assert chunks[0]["metadata"]["scrap_id"] == scrap_id
     assert chunks[0]["metadata"]["fonte"] == "test_source"
+    assert chunks[0]["chunk_id"] == "scrap_456_chunk_000"
+    assert chunks[0]["source_id"] == scrap_id
+    assert chunks[0]["source_type"] == "noticia"
+    assert chunks[0]["entities"] == []
+    assert chunks[0]["relations"] == []
+    assert chunks[0]["rag_text"] == chunks[0]["text"]
+    assert chunks[0]["metadata"]["ingestion_date"]
     assert "text" in chunks[0]
 
 
