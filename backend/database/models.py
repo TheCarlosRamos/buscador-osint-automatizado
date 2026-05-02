@@ -167,3 +167,55 @@ class ScraperHealth(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
     )
+
+
+class TemporaryCollectionResult(Base):
+    """Staging area for raw scrape output before ETL promotion.
+
+    Maps to RESULTADO_COLETA_TEMPORARIA in the modelling document. Eligible for
+    pruning by #79 once ``expires_at`` is in the past.
+    """
+
+    __tablename__ = "temporary_collection_results"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
+    # TODO(issue-#105): add FK constraint to sources.id once the FONTE table lands.
+    source_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    raw_data: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class DataExport(Base):
+    """LGPD data-export packet metadata. Binary lives in object storage.
+
+    Maps to EXPORTACAO_DADOS in the modelling document. Eligible for pruning by
+    #79 once ``generated_at`` is older than the configured retention window.
+    """
+
+    __tablename__ = "data_exports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    subject_id: Mapped[int | None] = mapped_column(ForeignKey("persons.id"), nullable=True, index=True)
+    scope: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    file_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    storage_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)
+
+
+# Tables in the modelling document that are deferred to follow-up issues. Each
+# becomes a model + Alembic migration when its consuming epic schedules it.
+#
+# TODO(issue-#105): FONTE -> sources (scraper catalogue, used by Web Crawlers epic)
+# TODO(issue-#106): CRITERIO_BUSCA -> search_criteria (structured search criteria)
+# TODO(issue-#107): RESULTADO_COLETA -> collection_results (promoted scrape results)
+# TODO(issue-#108): DOSSIE -> dossiers (generated PDF dossier metadata)
+# TODO(issue-#109): NOTIFICACAO -> notifications (outgoing notifications log)
