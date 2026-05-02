@@ -136,6 +136,10 @@ class AuditLog(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     search_id: Mapped[int | None] = mapped_column(ForeignKey("searches.id"), nullable=True, index=True)
+    # Optional chain-of-custody link added by #75 / migration 0009. The FK is
+    # ON DELETE SET NULL so the audit row survives when an evidence row is
+    # purged — the trigger from #26-B forbids hard-deleting audit rows anyway.
+    evidence_id: Mapped[int | None] = mapped_column(ForeignKey("evidences.id"), nullable=True, index=True)
     actor: Mapped[str] = mapped_column(String(128), nullable=False, default="system")
     action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     entity_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
