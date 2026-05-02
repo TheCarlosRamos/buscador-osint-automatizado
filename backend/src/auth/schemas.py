@@ -9,8 +9,22 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-Role = Literal["INVESTIGATOR", "SUPERVISOR", "ADMINISTRATOR"]
+from database.models import Role  # re-exported so the API and the DB use the same enum (#101)
+
 UserStatus = Literal["active", "inactive", "suspended"]
+
+__all__ = [
+    "AdminResetPasswordRequest",
+    "AuthenticatedUser",
+    "CreateUserRequest",
+    "LoginRequest",
+    "LogoutRequest",
+    "RefreshRequest",
+    "Role",
+    "TokenPair",
+    "UpdateUserStatusRequest",
+    "UserStatus",
+]
 
 
 class LoginRequest(BaseModel):

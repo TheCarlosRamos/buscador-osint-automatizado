@@ -12,7 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from database.connection import SessionLocal
-from database.models import User
+from database.models import Role, User
 from src.auth import repository as repo
 from src.auth import security as auth_security
 from src.auth.service import RequestContext
@@ -113,17 +113,28 @@ def get_current_user(
     return user
 
 
-def require_role(*allowed_roles: str):
-    """Dependency factory enforcing RBAC: 401 (unauth) handled upstream, 403 here."""
-    allowed: frozenset[str] = frozenset(allowed_roles)
+def require_role(*allowed_roles: Role | str):
+    """Dependency factory enforcing RBAC: 401 (unauth) handled upstream, 403 here.
+
+    Accepts both :class:`Role` members and raw strings (#101); unknown / typo'd
+    entries are silently dropped so a misspelled allow-list never grants access.
+    """
+    allowed: set[str] = set()
+    for entry in allowed_roles:
+        try:
+            allowed.add(Role(entry).value if not isinstance(entry, Role) else entry.value)
+        except ValueError:
+            continue
 
     def _checker(user: User = Depends(get_current_user)) -> User:
-        if user.role not in allowed:
+        user_role = user.role.value if isinstance(user.role, Role) else user.role
+        if user_role not in allowed:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
         return user
 
     return _checker
 
 
-def role_iter() -> Iterable[str]:
-    return ("INVESTIGATOR", "SUPERVISOR", "ADMINISTRATOR")
+def role_iter() -> Iterable[Role]:
+    """Iterator over every defined :class:`Role`. Stable order matches enum declaration."""
+    return tuple(Role)

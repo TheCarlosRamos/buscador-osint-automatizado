@@ -17,6 +17,7 @@ needs them (each tracked in its own GitHub issue, see TODO markers below).
 
 from __future__ import annotations
 
+import enum
 from datetime import UTC, datetime
 
 from sqlalchemy import (
@@ -31,9 +32,32 @@ from sqlalchemy import (
     Text,
     true,
 )
+from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database.connection import Base
+
+
+class Role(enum.StrEnum):
+    """RBAC roles. The single source of truth for role values across the stack.
+
+    ``StrEnum`` (Python 3.11+) makes every member a real ``str`` instance, so
+    existing code paths that compare with raw strings keep working
+    (``user.role == "ADMINISTRATOR"`` is still True when ``user.role`` is
+    ``Role.ADMINISTRATOR``). Used by:
+
+    - ``User.role`` (this module) — column type ``Enum(Role, native_enum=False)``
+      so SQLAlchemy validates writes at the application boundary regardless of
+      caller (#101). The DB column stays VARCHAR — no migration needed.
+    - ``src.auth.schemas.Role`` — re-exports the enum for the Pydantic layer.
+    - ``src.auth.service.create_user`` / ``has_role``,
+      ``src.auth.dependencies.require_role`` — accept either ``Role`` members
+      or raw strings to keep call-site compatibility.
+    """
+
+    INVESTIGATOR = "INVESTIGATOR"
+    SUPERVISOR = "SUPERVISOR"
+    ADMINISTRATOR = "ADMINISTRATOR"
 
 
 def _utcnow() -> datetime:
@@ -128,7 +152,13 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
-    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    role: Mapped[Role] = mapped_column(
+        # Enforced at the SQLAlchemy boundary, not the DB level (#101). The DB
+        # column stays VARCHAR(32) so no migration is needed; ``native_enum=False``
+        # + ``create_constraint=False`` keeps SQLite test fixtures working too.
+        SAEnum(Role, native_enum=False, length=32, create_constraint=False, validate_strings=True),
+        nullable=False,
+    )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

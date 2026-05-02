@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 import structlog
 from sqlalchemy.orm import Session
 
-from database.models import User
+from database.models import Role, User
 from src.auth import repository as repo
 from src.auth import security
 from src.auth.schemas import TokenPair
@@ -21,6 +21,28 @@ from src.core.config import AuthSettings
 from src.observability.wazuh import WazuhEmitter
 
 logger = structlog.get_logger(__name__)
+
+
+class InvalidRoleError(ValueError):
+    """Raised by :func:`create_user` when ``role`` is not a valid :class:`Role`.
+
+    Subclasses ``ValueError`` so existing callers that catch ``ValueError``
+    keep working. The router maps this to HTTP 400.
+    """
+
+
+def _coerce_role(value: Role | str) -> Role:
+    """Accept both raw strings and :class:`Role` members; reject anything else.
+
+    Centralised so :func:`create_user`, :func:`has_role`, and
+    :func:`src.auth.dependencies.require_role` share the same coercion rule.
+    """
+    if isinstance(value, Role):
+        return value
+    try:
+        return Role(value)
+    except ValueError as exc:
+        raise InvalidRoleError(f"invalid_role: {value!r}") from exc
 
 
 class AuthError(Exception):
@@ -277,7 +299,7 @@ def create_user(
     name: str,
     email: str,
     plain_password: str,
-    role: str,
+    role: Role | str,
     actor: str,
     status: str = "active",
 ) -> User:
@@ -287,25 +309,31 @@ def create_user(
     the router maps that to HTTP 409. The audit payload deliberately omits the
     email and password (LGPD minimization) — ``entity_id`` carries the user id
     once it's created.
+
+    Raises :class:`InvalidRoleError` when ``role`` is neither a :class:`Role`
+    member nor one of its string values (#101). This guards non-HTTP callers
+    (CLI, Celery, REPL) from inserting a typo'd role that would silently lock
+    the user out of every protected route.
     """
+    role_enum = _coerce_role(role)
     password_hash = security.hash_password(plain_password)
     user = repo.create_user(
         db,
         name=name,
         email=email,
         password_hash=password_hash,
-        role=role,
+        role=role_enum.value,
         status=status,
     )
     repo.write_audit(
         db,
         actor=actor,
         action="user_created",
-        payload={"role": role, "status": status},
+        payload={"role": role_enum.value, "status": status},
         entity_type="User",
         entity_id=str(user.id),
     )
-    logger.info("user_created", user_id=user.id, role=role)
+    logger.info("user_created", user_id=user.id, role=role_enum.value)
     return user
 
 
@@ -345,11 +373,20 @@ def update_user_status(
     return user
 
 
-def has_role(user: User, allowed_roles: Iterable[str]) -> bool:
+def has_role(user: User, allowed_roles: Iterable[Role | str]) -> bool:
     """Plain-Python RBAC check. Maps to ``has_permission`` in #71.
 
     Mirrors :func:`src.auth.dependencies.require_role`'s membership check, but
     is callable from anywhere — CLI tools, Celery tasks, tests — without a
-    FastAPI request context.
+    FastAPI request context. Accepts both :class:`Role` members and raw strings
+    in ``allowed_roles`` (#101); unknown / typo'd entries are silently dropped
+    so a misspelled allow-list never grants access.
     """
-    return user.role in frozenset(allowed_roles)
+    allowed: set[str] = set()
+    for entry in allowed_roles:
+        try:
+            allowed.add(_coerce_role(entry).value)
+        except InvalidRoleError:
+            continue
+    user_role = user.role.value if isinstance(user.role, Role) else user.role
+    return user_role in allowed
