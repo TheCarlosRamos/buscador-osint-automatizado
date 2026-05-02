@@ -9,6 +9,10 @@ Models that the application writes to:
 - AuditLog: LGPD-compliant trail of every ETL stage and auth event
 - User: authenticated principal with role (issue #62)
 - UserSession: refresh-token-backed session, single-active enforced (issue #62)
+- ScraperHealth: per-scraper health snapshot (issue #26)
+
+Tables required by the modelling document but deferred until a consuming epic
+needs them (each tracked in its own GitHub issue, see TODO markers below).
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -24,6 +29,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -65,11 +71,15 @@ class Evidence(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
+    inquiry_id: Mapped[int | None] = mapped_column(ForeignKey("inquiries.id"), nullable=True, index=True)
+    collected_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     source: Mapped[str] = mapped_column(String(64), nullable=False)
     source_url: Mapped[str] = mapped_column(Text, nullable=False)
     storage_path: Mapped[str] = mapped_column(Text, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     content_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    tsa_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    read_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     search: Mapped[Search] = relationship("Search", back_populates="evidences")
@@ -143,3 +153,17 @@ class UserSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     user: Mapped[User] = relationship("User", back_populates="sessions")
+
+
+class ScraperHealth(Base):
+    __tablename__ = "scraper_health"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scraper_name: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="ACTIVE")
+    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
