@@ -30,6 +30,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-osint}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-osint_dev}
       POSTGRES_DB: ${POSTGRES_DB:-osint_dev}
+      # The FastAPI runtime connects as the least-privilege api_worker role
+      # (issue #78). Alembic migrations still use POSTGRES_USER (superuser).
+      APP_DB_USER: ${APP_DB_USER:-api_worker}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-api_worker_dev}
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_DB: ${REDIS_DB:-0}
@@ -71,10 +75,20 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-osint}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-osint_dev}
       POSTGRES_DB: ${POSTGRES_DB:-osint_dev}
+      # Password assigned to the api_worker runtime role created by
+      # init_roles.sh on first boot (issue #78). The migration superuser
+      # (POSTGRES_USER above) keeps full DDL privileges; the application
+      # connects as api_worker through APP_DB_USER/APP_DB_PASSWORD.
+      API_WORKER_PASSWORD: ${API_WORKER_PASSWORD:-api_worker_dev}
     ports:
       - "5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      # init_roles.sh runs first (creates the role), init_roles.sql is
+      # loaded by the shell script via the same /docker-entrypoint-initdb.d
+      # mount so REVOKE/GRANT defaults apply on first boot.
+      - ./backend/database/init_roles.sh:/docker-entrypoint-initdb.d/01_init_roles.sh:ro
+      - ./backend/database/init_roles.sql:/docker-entrypoint-initdb.d/init_roles.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-osint}"]
       interval: 10s
