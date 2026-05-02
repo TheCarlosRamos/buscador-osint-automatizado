@@ -18,20 +18,29 @@ The PNGs under this directory are rendered from mermaid sources kept in two mark
 - No global install needed — `npx` pulls `@mermaid-js/mermaid-cli` on demand.
 - Either Chrome or Chromium installed locally so puppeteer (used by mmdc) can launch a headless browser. macOS / most Linux distros already have one.
 
-## Quick re-render (all four diagrams)
+## Quick re-render (all five diagrams)
 
-From the repository root:
+From the repository root. Block extraction is **delimiter-based** (not by line numbers) so adding prose around the mermaid blocks doesn't break the regen — every block bounded by ` ```mermaid ` ... ` ``` ` is addressable by its index in the file:
 
 ```bash
 mkdir -p /tmp/mermaid_render
 
-# 1. Architecture diagrams (mermaid blocks 1 and 2 inside Diagramas_Buscador_OSINT.md).
-sed -n '12,94p'   documentation/diagrams/Diagramas_Buscador_OSINT.md > /tmp/mermaid_render/diagrama_01.mmd
-sed -n '104,221p' documentation/diagrams/Diagramas_Buscador_OSINT.md > /tmp/mermaid_render/diagrama_02.mmd
+# extract_block <markdown-file> <1-based-block-index>
+extract_block() {
+    awk -v target="$2" '
+        /^```mermaid[[:space:]]*$/ { n++; if (n == target) { inside = 1; next } }
+        /^```[[:space:]]*$/ { if (inside) { exit } }
+        inside { print }
+    ' "$1"
+}
+
+# 1. Architecture diagrams (3 mermaid blocks inside Diagramas_Buscador_OSINT.md).
+extract_block documentation/diagrams/Diagramas_Buscador_OSINT.md 1 > /tmp/mermaid_render/diagrama_01.mmd
+extract_block documentation/diagrams/Diagramas_Buscador_OSINT.md 2 > /tmp/mermaid_render/diagrama_02.mmd
+extract_block documentation/diagrams/Diagramas_Buscador_OSINT.md 3 > /tmp/mermaid_render/diagrama_03.mmd
 
 # 2. Data-model diagram (the erDiagram block at the bottom of MODELAGEM_BANCO_DADOS.md).
-#    The exact line range may shift if the doc grows; use `grep -n '^```' ...` to confirm.
-sed -n '285,454p' documentation/database/MODELAGEM_BANCO_DADOS.md > /tmp/mermaid_render/erdiagram.mmd
+extract_block documentation/database/MODELAGEM_BANCO_DADOS.md 1 > /tmp/mermaid_render/erdiagram.mmd
 
 # 3. Render with mermaid-cli (npx auto-installs the CLI).
 cd /tmp/mermaid_render
@@ -39,6 +48,8 @@ npx -y -p @mermaid-js/mermaid-cli mmdc -i diagrama_01.mmd \
     -o "$OLDPWD/documentation/diagrams/Diagrama_01_Infraestrutura.png"        -s 2 -t default
 npx -y -p @mermaid-js/mermaid-cli mmdc -i diagrama_02.mmd \
     -o "$OLDPWD/documentation/diagrams/Diagrama_02_Arquitetura.png"           -s 2 -t default
+npx -y -p @mermaid-js/mermaid-cli mmdc -i diagrama_03.mmd \
+    -o "$OLDPWD/documentation/diagrams/Diagrama_03_Ciclo_Desenvolvimento.png" -s 2 -t default
 npx -y -p @mermaid-js/mermaid-cli mmdc -i erdiagram.mmd \
     -o "$OLDPWD/documentation/diagrams/Diagrama_Entidade_Relacionamento.png"  -s 2 -t default
 npx -y -p @mermaid-js/mermaid-cli mmdc -i erdiagram.mmd \
@@ -53,6 +64,7 @@ The `-s 2` flag doubles the output resolution (the renderer downscales the SVG t
 ```bash
 for png in documentation/diagrams/Diagrama_01_Infraestrutura.png \
            documentation/diagrams/Diagrama_02_Arquitetura.png \
+           documentation/diagrams/Diagrama_03_Ciclo_Desenvolvimento.png \
            documentation/diagrams/Diagrama_Logico_Dados.png \
            documentation/diagrams/Diagrama_Entidade_Relacionamento.png; do
     echo "=== $png ==="
