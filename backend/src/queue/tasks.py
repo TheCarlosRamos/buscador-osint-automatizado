@@ -6,6 +6,8 @@ They must exist and be registered, otherwise Celery Beat will raise `NotRegister
 
 from __future__ import annotations
 
+import os
+
 import redis as redis_lib
 import structlog
 from celery import shared_task
@@ -48,11 +50,27 @@ def health_check_scrapers() -> dict[str, object]:
 
 
 @shared_task(name="src.queue.tasks.data_retention_purge")
-def data_retention_purge() -> dict[str, str]:
-    """Periodic retention purge.
+def data_retention_purge() -> dict[str, object]:
+    """Periodic retention purge — see :mod:`src.lifecycle.pruning` (#79).
 
-    The actual retention policy (what to delete, how to audit, and how to avoid deleting evidence)
-    should be implemented in a dedicated service/module. For now, keep the Beat schedule healthy.
+    Runs the three pruning routines (temporary_collection_results, user_sessions,
+    data_exports) inside a single SQLAlchemy session. Storage-side deletes for
+    data_exports use the existing SeaweedFS client; the bucket name is read from
+    ``EXPORTS_BUCKET`` (defaults to ``osint-exports``).
     """
-    logger.warning("data_retention_purge_not_implemented")
-    return {"status": "skipped", "reason": "not_implemented"}
+    from database.connection import SessionLocal  # noqa: PLC0415
+    from src.lifecycle import run_all  # noqa: PLC0415
+
+    bucket = os.environ.get("EXPORTS_BUCKET", "osint-exports")
+    s3_client = None
+    try:
+        from storage.client import get_s3_client  # noqa: PLC0415
+
+        s3_client = get_s3_client()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("pruning.s3_client_unavailable", error=str(exc))
+
+    with SessionLocal() as session:
+        summary = run_all(session, s3_client=s3_client, bucket=bucket)
+    logger.info("data_retention_purge_completed", **{k: str(v) for k, v in summary.items()})
+    return summary
