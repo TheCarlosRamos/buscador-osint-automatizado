@@ -6,6 +6,7 @@ status codes without leaking internals.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -82,15 +83,24 @@ def _issue_token_pair(
     return TokenPair(access_token=access_token, refresh_token=refresh_token, expires_in=expires_in)
 
 
-def login(
+def authenticate_user(
     db: Session,
     email: str,
     password: str,
     settings: AuthSettings,
-    secret: str,
     ctx: RequestContext,
     emitter: WazuhEmitter,
-) -> TokenPair:
+) -> User:
+    """Validate credentials + lockout, update ``last_login_at``, return the User.
+
+    Maps to ``autenticar_usuario`` in issue #71. On any validation failure raises
+    :class:`AuthError` so the router can map it to the right HTTP status without
+    leaking internals. On success, ``user.failed_login_count`` is reset and
+    ``last_login_at`` is bumped via :func:`repo.reset_failed_login`.
+
+    The lockout-emit hook for SIEM (#83) fires here at the threshold transition,
+    after the durable ``audit_logs`` row is committed.
+    """
     user = repo.get_user_by_email(db, email)
 
     if user is None:
@@ -156,6 +166,19 @@ def login(
         raise AuthError("invalid_credentials", status_code=401)
 
     repo.reset_failed_login(db, user)
+    return user
+
+
+def login(
+    db: Session,
+    email: str,
+    password: str,
+    settings: AuthSettings,
+    secret: str,
+    ctx: RequestContext,
+    emitter: WazuhEmitter,
+) -> TokenPair:
+    user = authenticate_user(db, email, password, settings, ctx, emitter)
     pair = _issue_token_pair(db, user, settings, secret, ctx)
     repo.write_audit(
         db,
@@ -246,3 +269,87 @@ def admin_reset_password(
         entity_id=str(target.id),
     )
     logger.info("admin_password_reset", admin_id=admin.id, target_user_id=target.id)
+
+
+def create_user(
+    db: Session,
+    *,
+    name: str,
+    email: str,
+    plain_password: str,
+    role: str,
+    actor: str,
+    status: str = "active",
+) -> User:
+    """Hash password, create active user, audit. Maps to ``create_usuario`` in #71.
+
+    Raises :class:`UserAlreadyExistsError` if ``email`` is already registered;
+    the router maps that to HTTP 409. The audit payload deliberately omits the
+    email and password (LGPD minimization) — ``entity_id`` carries the user id
+    once it's created.
+    """
+    password_hash = security.hash_password(plain_password)
+    user = repo.create_user(
+        db,
+        name=name,
+        email=email,
+        password_hash=password_hash,
+        role=role,
+        status=status,
+    )
+    repo.write_audit(
+        db,
+        actor=actor,
+        action="user_created",
+        payload={"role": role, "status": status},
+        entity_type="User",
+        entity_id=str(user.id),
+    )
+    logger.info("user_created", user_id=user.id, role=role)
+    return user
+
+
+def update_user_status(
+    db: Session,
+    user_id: int,
+    new_status: str,
+    *,
+    actor: str,
+) -> User:
+    """Soft-delete primitive: flip ``status`` (e.g. ``"active"`` → ``"inactive"``).
+
+    Maps to ``update_status_usuario`` in #71. Validates ``new_status`` against
+    :data:`repo.ALLOWED_USER_STATUSES` first (raises ``ValueError("invalid_status")``)
+    so that the audit row never reflects a rejected change; then raises
+    ``ValueError("user_not_found")`` when ``user_id`` does not exist. The
+    router maps these to HTTP 400 and 404 respectively (Pydantic catches the
+    invalid status at the API boundary as 422 — this guard is for non-HTTP
+    callers).
+    """
+    if new_status not in repo.ALLOWED_USER_STATUSES:
+        raise ValueError("invalid_status")
+
+    user = repo.update_user_status(db, user_id, new_status)
+    if user is None:
+        raise ValueError("user_not_found")
+
+    repo.write_audit(
+        db,
+        actor=actor,
+        action="user_status_changed",
+        payload={"new_status": new_status},
+        entity_type="User",
+        entity_id=str(user.id),
+    )
+    logger.info("user_status_changed", user_id=user.id, new_status=new_status)
+    return user
+
+
+def has_role(user: User, allowed_roles: Iterable[str]) -> bool:
+    """Plain-Python RBAC check. Maps to ``has_permission`` in #71.
+
+    Mirrors :func:`src.auth.dependencies.require_role`'s membership check, but
+    is callable from anywhere — CLI tools, Celery tasks, tests — without a
+    FastAPI request context.
+    """
+    return user.role in frozenset(allowed_roles)

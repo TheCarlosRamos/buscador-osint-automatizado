@@ -20,13 +20,16 @@ from src.auth.dependencies import (
     get_wazuh_emitter,
     require_role,
 )
+from src.auth.repository import UserAlreadyExistsError
 from src.auth.schemas import (
     AdminResetPasswordRequest,
     AuthenticatedUser,
+    CreateUserRequest,
     LoginRequest,
     LogoutRequest,
     RefreshRequest,
     TokenPair,
+    UpdateUserStatusRequest,
 )
 from src.auth.service import AuthError, RequestContext
 from src.core.config import AuthSettings
@@ -105,3 +108,56 @@ def admin_reset_password_endpoint(
     except AuthError as exc:
         _raise_from_auth_error(exc)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/admin/users", status_code=status.HTTP_201_CREATED, response_model=AuthenticatedUser)
+def admin_create_user_endpoint(
+    payload: CreateUserRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(_require_admin),
+) -> AuthenticatedUser:
+    """Create a user. ADMINISTRATOR-only. Maps duplicate emails to HTTP 409."""
+    try:
+        user = service.create_user(
+            db,
+            name=payload.name,
+            email=payload.email,
+            plain_password=payload.plain_password,
+            role=payload.role,
+            status=payload.status,
+            actor=f"user:{admin.id}",
+        )
+    except UserAlreadyExistsError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="email_already_exists") from exc
+    return AuthenticatedUser(id=user.id, email=user.email, name=user.name, role=user.role)
+
+
+@router.patch("/admin/users/{user_id}/status", response_model=AuthenticatedUser)
+def admin_update_user_status_endpoint(
+    user_id: int,
+    payload: UpdateUserStatusRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(_require_admin),
+) -> AuthenticatedUser:
+    """Soft-delete primitive. ADMINISTRATOR-only.
+
+    Maps ``ValueError("user_not_found")`` → 404. ``invalid_status`` is normally
+    caught by the Pydantic ``Literal`` on ``payload.status`` (returns 422); the
+    400 path here only fires for callers that bypass the schema (defense in
+    depth — should be unreachable in practice).
+    """
+    try:
+        user = service.update_user_status(
+            db,
+            user_id=user_id,
+            new_status=payload.status,
+            actor=f"user:{admin.id}",
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        if msg == "user_not_found":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user_not_found") from exc
+        if msg == "invalid_status":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_status") from exc
+        raise
+    return AuthenticatedUser(id=user.id, email=user.email, name=user.name, role=user.role)

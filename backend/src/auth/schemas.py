@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 Role = Literal["INVESTIGATOR", "SUPERVISOR", "ADMINISTRATOR"]
+UserStatus = Literal["active", "inactive", "suspended"]
 
 
 class LoginRequest(BaseModel):
@@ -37,6 +38,26 @@ class AdminResetPasswordRequest(BaseModel):
     target_user_id: int = Field(..., gt=0)
     new_password: str = Field(..., min_length=8, max_length=256)
     admin_password_confirmation: str = Field(..., min_length=1, max_length=256)
+
+
+class CreateUserRequest(BaseModel):
+    """Body for ``POST /api/auth/admin/users`` — issue #71 (admin user CRUD)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=255)
+    email: EmailStr
+    plain_password: str = Field(..., min_length=8, max_length=256)
+    role: Role
+    status: UserStatus = "active"
+
+
+class UpdateUserStatusRequest(BaseModel):
+    """Body for ``PATCH /api/auth/admin/users/{user_id}/status`` — issue #71."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: UserStatus
 
 
 class TokenPair(BaseModel):
