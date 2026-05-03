@@ -9,9 +9,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from database.models import Role  # re-exported so the API and the DB use the same enum (#101)
-
-UserStatus = Literal["active", "inactive", "suspended"]
+# Re-exported so the API, the ORM and the service layer share one source of
+# truth for these enums (#101 / #125).
+from database.models import Role, UserStatus
 
 __all__ = [
     "AdminResetPasswordRequest",
@@ -63,7 +63,7 @@ class CreateUserRequest(BaseModel):
     email: EmailStr
     plain_password: str = Field(..., min_length=8, max_length=256)
     role: Role
-    status: UserStatus = "active"
+    status: UserStatus = UserStatus.ACTIVE
 
 
 class UpdateUserStatusRequest(BaseModel):

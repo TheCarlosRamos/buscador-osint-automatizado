@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 import structlog
 from sqlalchemy.orm import Session
 
-from database.models import Role, User
+from database.models import Role, User, UserStatus
 from src.auth import repository as repo
 from src.auth import security
 from src.auth.schemas import TokenPair
@@ -31,6 +31,16 @@ class InvalidRoleError(ValueError):
     """
 
 
+class InvalidStatusError(ValueError):
+    """Raised by :func:`create_user` / :func:`update_user_status` when ``status``
+    is not a valid :class:`UserStatus`.
+
+    Subclasses ``ValueError`` so the existing exception contract
+    (``ValueError("invalid_status")``) is preserved for callers that catch
+    ``ValueError`` (#125).
+    """
+
+
 def _coerce_role(value: Role | str) -> Role:
     """Accept both raw strings and :class:`Role` members; reject anything else.
 
@@ -43,6 +53,20 @@ def _coerce_role(value: Role | str) -> Role:
         return Role(value)
     except ValueError as exc:
         raise InvalidRoleError(f"invalid_role: {value!r}") from exc
+
+
+def _coerce_status(value: UserStatus | str) -> UserStatus:
+    """Accept both raw strings and :class:`UserStatus` members; reject the rest.
+
+    Mirrors :func:`_coerce_role` so that :func:`create_user` and
+    :func:`update_user_status` share one coercion rule (#125).
+    """
+    if isinstance(value, UserStatus):
+        return value
+    try:
+        return UserStatus(value)
+    except ValueError as exc:
+        raise InvalidStatusError(f"invalid_status: {value!r}") from exc
 
 
 class AuthError(Exception):
@@ -301,7 +325,7 @@ def create_user(
     plain_password: str,
     role: Role | str,
     actor: str,
-    status: str = "active",
+    status: UserStatus | str = UserStatus.ACTIVE,
 ) -> User:
     """Hash password, create active user, audit. Maps to ``create_usuario`` in #71.
 
@@ -311,11 +335,13 @@ def create_user(
     once it's created.
 
     Raises :class:`InvalidRoleError` when ``role`` is neither a :class:`Role`
-    member nor one of its string values (#101). This guards non-HTTP callers
-    (CLI, Celery, REPL) from inserting a typo'd role that would silently lock
-    the user out of every protected route.
+    member nor one of its string values (#101), and :class:`InvalidStatusError`
+    when ``status`` is not a valid :class:`UserStatus` (#125). Both guard
+    non-HTTP callers (CLI, Celery, REPL) from inserting a typo'd value that
+    would silently lock the user out of every protected route.
     """
     role_enum = _coerce_role(role)
+    status_enum = _coerce_status(status)
     password_hash = security.hash_password(plain_password)
     user = repo.create_user(
         db,
@@ -323,13 +349,13 @@ def create_user(
         email=email,
         password_hash=password_hash,
         role=role_enum.value,
-        status=status,
+        status=status_enum.value,
     )
     repo.write_audit(
         db,
         actor=actor,
         action="user_created",
-        payload={"role": role_enum.value, "status": status},
+        payload={"role": role_enum.value, "status": status_enum.value},
         entity_type="User",
         entity_id=str(user.id),
     )
@@ -340,22 +366,23 @@ def create_user(
 def update_user_status(
     db: Session,
     user_id: int,
-    new_status: str,
+    new_status: UserStatus | str,
     *,
     actor: str,
 ) -> User:
     """Soft-delete primitive: flip ``status`` (e.g. ``"active"`` → ``"inactive"``).
 
-    Maps to ``update_status_usuario`` in #71. Validates ``new_status`` against
-    :data:`repo.ALLOWED_USER_STATUSES` first (raises ``ValueError("invalid_status")``)
-    so that the audit row never reflects a rejected change; then raises
-    ``ValueError("user_not_found")`` when ``user_id`` does not exist. The
-    router maps these to HTTP 400 and 404 respectively (Pydantic catches the
-    invalid status at the API boundary as 422 — this guard is for non-HTTP
-    callers).
+    Maps to ``update_status_usuario`` in #71. Validates ``new_status`` via
+    :func:`_coerce_status` (raises :class:`InvalidStatusError`, a
+    ``ValueError`` subclass — preserves the historical
+    ``ValueError("invalid_status")`` contract for callers that catch
+    ``ValueError``). Raises ``ValueError("user_not_found")`` when ``user_id``
+    does not exist. The router maps these to HTTP 400 and 404 respectively
+    (Pydantic catches the invalid status at the API boundary as 422 — this
+    guard is for non-HTTP callers).
     """
-    if new_status not in repo.ALLOWED_USER_STATUSES:
-        raise ValueError("invalid_status")
+    status_enum = _coerce_status(new_status)
+    new_status = status_enum.value
 
     user = repo.update_user_status(db, user_id, new_status)
     if user is None:

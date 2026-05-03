@@ -60,6 +60,23 @@ class Role(enum.StrEnum):
     ADMINISTRATOR = "ADMINISTRATOR"
 
 
+class UserStatus(enum.StrEnum):
+    """Account lifecycle status. Single source of truth across the stack.
+
+    Same shape as :class:`Role` (#101 / #122) but for ``users.status``. Lower-
+    case values match the existing data and the historical Pydantic
+    ``Literal["active", "inactive", "suspended"]``. Validated at the SQLAlchemy
+    boundary via ``Enum(UserStatus, native_enum=False, validate_strings=True)``
+    on :class:`User.status`, which makes non-HTTP callers (CLI, Celery, REPL)
+    unable to insert a typo'd status that would silently lock a user out
+    (#125).
+    """
+
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    SUSPENDED = "suspended"
+
+
 def _utcnow() -> datetime:
     return datetime.now(UTC)
 
@@ -155,7 +172,15 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    status: Mapped[UserStatus] = mapped_column(
+        # Same enforcement model as ``role`` above (#125). DB column stays
+        # VARCHAR(32); SQLAlchemy validates writes against the enum at the
+        # application boundary, regardless of caller.
+        SAEnum(UserStatus, native_enum=False, length=32, create_constraint=False, validate_strings=True),
+        nullable=False,
+        default=UserStatus.ACTIVE.value,
+        server_default=UserStatus.ACTIVE.value,
+    )
     role: Mapped[Role] = mapped_column(
         # Enforced at the SQLAlchemy boundary, not the DB level (#101). The DB
         # column stays VARCHAR(32) so no migration is needed; ``native_enum=False``

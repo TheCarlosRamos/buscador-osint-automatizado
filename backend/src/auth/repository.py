@@ -21,14 +21,6 @@ class UserAlreadyExistsError(ValueError):
     """
 
 
-# Whitelist of values accepted by ``users.status`` at the application layer.
-# Pydantic ``Literal[...]`` already enforces this at the API boundary; this
-# constant is the service-layer guard for non-HTTP callers (CLI, Celery).
-# A future migration may promote this to a Postgres ENUM (tracked in #71's
-# follow-up Role-enum issue, applied to ``users.role`` as well).
-ALLOWED_USER_STATUSES: frozenset[str] = frozenset({"active", "inactive", "suspended"})
-
-
 def get_user_by_email(db: Session, email: str) -> User | None:
     return db.execute(select(User).where(User.email == email)).scalar_one_or_none()
 
