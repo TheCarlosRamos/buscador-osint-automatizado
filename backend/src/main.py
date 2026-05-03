@@ -12,6 +12,7 @@ OpenAPI:    http://localhost:8000/openapi.json
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -21,7 +22,9 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.auth.router import router as auth_router
+from src.events.consumer import KafkaEventConsumer
 from src.events.kafka import KafkaEventPublisher
+from src.events.router import router as events_router
 from src.evidence.router import router as evidence_router
 from src.queue.router import router as dlq_router
 
@@ -34,14 +37,29 @@ def _cors_origins() -> list[str]:
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
-def create_app(*, kafka_publisher: KafkaEventPublisher | None = None) -> FastAPI:
+def create_app(
+    *,
+    kafka_publisher: KafkaEventPublisher | None = None,
+    kafka_consumer: KafkaEventConsumer | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         publisher = kafka_publisher if kafka_publisher is not None else KafkaEventPublisher()
         app.state.kafka_publisher = publisher
+
+        # The consumer is the SSE fan-out — it polls Kafka in a daemon
+        # thread and pushes events into per-search asyncio.Queue
+        # subscribers (#18 §3). Created with the same publisher so
+        # unparseable messages get dead-lettered correctly.
+        consumer = kafka_consumer if kafka_consumer is not None else KafkaEventConsumer(publisher=publisher)
+        consumer.start(asyncio.get_running_loop())
+        app.state.kafka_consumer = consumer
+
         try:
             yield
         finally:
+            app.state.kafka_consumer = None
+            consumer.stop()
             app.state.kafka_publisher = None
             producer = getattr(publisher, "_producer", None)
             flush = getattr(producer, "flush", None)
@@ -93,6 +111,7 @@ def create_app(*, kafka_publisher: KafkaEventPublisher | None = None) -> FastAPI
     app.include_router(auth_router)
     app.include_router(dlq_router)
     app.include_router(evidence_router)
+    app.include_router(events_router)
     return app
 
 
