@@ -315,9 +315,31 @@ class CollectionResult(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
+class Dossier(Base):
+    """Generated PDF dossier metadata. Binary lives in object storage.
+
+    Maps to DOSSIE in the modelling document. ``search_id`` is UNIQUE —
+    per #74 the relationship between a search and its dossier is strictly
+    1:1. NOT eligible for pruning by #79 — finalised dossiers are part of
+    the chain-of-custody trail.
+    """
+
+    __tablename__ = "dossiers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, unique=True)
+    generated_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    classification: Mapped[str] = mapped_column(String(32), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tsa_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
 # Tables in the modelling document that are deferred to follow-up issues. Each
 # becomes a model + Alembic migration when its consuming epic schedules it.
 #
 # TODO(issue-#105): FONTE -> sources (scraper catalogue, used by Web Crawlers epic)
-# TODO(issue-#108): DOSSIE -> dossiers (generated PDF dossier metadata)
 # TODO(issue-#109): NOTIFICACAO -> notifications (outgoing notifications log)
