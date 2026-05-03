@@ -1,0 +1,334 @@
+"""Unit tests for :mod:`src.coleta.service` (issue #73)."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from database.connection import Base
+from database.models import (
+    AuditLog,
+    CollectionResult,
+    Evidence,
+    Inquiry,
+    Search,
+    User,
+)
+from src.coleta import service as coleta_service
+from src.coleta.service import (
+    ColetaError,
+    EvidenceError,
+    UnknownEvidenceError,
+    UnknownTemporaryResultError,
+    consolidar_resultado,
+    create_evidencia,
+    registrar_falha_coleta,
+    save_resultado_temporario,
+    update_status_evidencia,
+)
+
+
+@pytest.fixture
+def db() -> Iterator[Session]:
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=True, future=True)
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def _make_user(db: Session, *, email: str = "collector@example.com") -> User:
+    user = User(
+        name="Collector",
+        email=email,
+        password_hash="placeholder",
+        role="INVESTIGATOR",
+        status="active",
+    )
+    db.add(user)
+    db.flush()
+    return user
+
+
+def _make_search(db: Session) -> Search:
+    inquiry = Inquiry(code="INQ-CO-1")
+    db.add(inquiry)
+    db.flush()
+    search = Search(inquiry_id=inquiry.id, query="example")
+    db.add(search)
+    db.flush()
+    return search
+
+
+def _make_durable_result(db: Session, search: Search) -> CollectionResult:
+    """A consolidated collection_results row, ready for evidence attachment."""
+    durable = CollectionResult(
+        search_id=search.id,
+        source_id=None,  # FONTE table deferred to #105
+        status="consolidated",
+        raw_data={"foo": "bar"},
+        size_bytes=10,
+        content_hash="0" * 64,
+        attempts=1,
+        collected_at=datetime.now(UTC),
+    )
+    db.add(durable)
+    db.flush()
+    return durable
+
+
+@pytest.mark.unit
+class TestSaveResultadoTemporario:
+    def test_persists_with_pending_status_and_first_attempt(self, db: Session):
+        search = _make_search(db)
+        row = save_resultado_temporario(
+            db,
+            id_busca=search.id,
+            id_fonte=42,
+            dados_brutos={"hello": "world"},
+        )
+        assert row.id is not None
+        assert row.status == "pending"
+        assert row.attempts == 1
+        assert row.raw_data == {"hello": "world"}
+        assert row.search_id == search.id
+        assert row.source_id == 42
+        # Default 30-day retention window — the DB column is NOT NULL so a
+        # missing value would have raised before reaching this assertion.
+        assert row.expires_at > datetime.now(UTC) + timedelta(days=29)
+
+    def test_writes_audit_row(self, db: Session):
+        search = _make_search(db)
+        save_resultado_temporario(db, id_busca=search.id, id_fonte=1, dados_brutos={})
+        rows = list(db.execute(select(AuditLog).where(AuditLog.action == "collection.save_temporary")).scalars())
+        assert len(rows) == 1
+        assert rows[0].entity_type == "temporary_collection_results"
+        assert rows[0].payload["search_id"] == search.id
+
+
+@pytest.mark.unit
+class TestRegistrarFalhaColeta:
+    def test_increments_attempts_and_records_error(self, db: Session):
+        search = _make_search(db)
+        temp = save_resultado_temporario(db, id_busca=search.id, id_fonte=1, dados_brutos={})
+        assert temp.attempts == 1
+
+        updated = registrar_falha_coleta(db, temp.id, "HTTP 503 from upstream")
+        assert updated.attempts == 2
+        assert updated.last_error == "HTTP 503 from upstream"
+        # Status is left untouched so the row stays eligible for retry.
+        assert updated.status == "pending"
+
+        updated_again = registrar_falha_coleta(db, temp.id, "timeout")
+        assert updated_again.attempts == 3
+        assert updated_again.last_error == "timeout"
+
+    def test_unknown_id_raises(self, db: Session):
+        with pytest.raises(UnknownTemporaryResultError):
+            registrar_falha_coleta(db, 9999, "any")
+
+
+@pytest.mark.unit
+class TestConsolidarResultado:
+    def test_promotes_temporary_to_durable_and_marks_consolidated(self, db: Session):
+        search = _make_search(db)
+        temp = save_resultado_temporario(db, id_busca=search.id, id_fonte=42, dados_brutos={"k": "v"})
+
+        durable = consolidar_resultado(db, temp.id)
+        assert isinstance(durable, CollectionResult)
+        assert durable.search_id == search.id
+        assert durable.source_id == 42
+        assert durable.raw_data == {"k": "v"}
+        assert durable.status == "consolidated"
+        # Hash derived from canonical JSON when temp.content_hash was missing.
+        assert len(durable.content_hash) == 64
+
+        # Source row flipped to consolidated so the pruner skips it.
+        db.refresh(temp)
+        assert temp.status == "consolidated"
+
+    def test_unknown_id_raises(self, db: Session):
+        with pytest.raises(UnknownTemporaryResultError):
+            consolidar_resultado(db, 9999)
+
+
+@pytest.mark.unit
+class TestCreateEvidencia:
+    def test_hashes_before_upload_and_persists(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        search = _make_search(db)
+        durable = _make_durable_result(db, search)
+        user = _make_user(db)
+
+        arquivo = b"binary-evidence-bytes"
+        expected_sha = hashlib.sha256(arquivo).hexdigest()
+
+        seen: dict[str, object] = {}
+
+        def fake_upload(id_busca: int, nome_arquivo: str, arquivo_bytes: bytes) -> str:
+            # The upload sees the SAME bytes the caller hashed — pin both
+            # the bytes identity and the hash to detect any future regression
+            # where the service mutates the buffer between hash and upload.
+            seen["id_busca"] = id_busca
+            seen["nome_arquivo"] = nome_arquivo
+            seen["sha256_at_upload"] = hashlib.sha256(arquivo_bytes).hexdigest()
+            return f"buscas/{id_busca}/evidencias/{nome_arquivo}"
+
+        monkeypatch.setattr(coleta_service, "fazer_upload_evidencia", fake_upload)
+
+        evidence = create_evidencia(
+            db,
+            id_resultado=durable.id,
+            id_coletado_por=user.id,
+            arquivo_bytes=arquivo,
+            metadados={
+                "source": "Receita Federal",
+                "source_url": "https://example.gov/cpf/123",
+                "content_type": "application/pdf",
+                "nome_arquivo": "receita.pdf",
+            },
+        )
+
+        assert evidence.id is not None
+        assert evidence.sha256 == expected_sha
+        assert evidence.search_id == search.id
+        assert evidence.collected_by == user.id
+        assert evidence.tsa_token is None  # #69 owns wiring
+        assert evidence.read_only is True
+        assert evidence.storage_path.endswith("receita.pdf")
+        # Hash that crossed the upload boundary matches what we persisted.
+        assert seen["sha256_at_upload"] == expected_sha
+        assert seen["id_busca"] == search.id
+
+    def test_unknown_collection_result_raises(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        # Upload mock should not be called — fail loudly if it is.
+        monkeypatch.setattr(
+            coleta_service,
+            "fazer_upload_evidencia",
+            lambda *a, **kw: pytest.fail("upload should not be called"),
+        )
+
+        with pytest.raises(EvidenceError):
+            create_evidencia(
+                db,
+                id_resultado=9999,
+                id_coletado_por=1,
+                arquivo_bytes=b"x",
+                metadados={
+                    "source": "X",
+                    "source_url": "x",
+                    "content_type": "x",
+                    "nome_arquivo": "x",
+                },
+            )
+
+    def test_missing_metadata_raises_before_upload(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        search = _make_search(db)
+        durable = _make_durable_result(db, search)
+        user = _make_user(db, email="strict@example.com")
+
+        monkeypatch.setattr(
+            coleta_service,
+            "fazer_upload_evidencia",
+            lambda *a, **kw: pytest.fail("upload should not be called"),
+        )
+
+        with pytest.raises(EvidenceError, match="missing required keys"):
+            create_evidencia(
+                db,
+                id_resultado=durable.id,
+                id_coletado_por=user.id,
+                arquivo_bytes=b"x",
+                metadados={"source": "X"},
+            )
+
+    def test_audit_row_carries_sha_and_evidence_id(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        search = _make_search(db)
+        durable = _make_durable_result(db, search)
+        user = _make_user(db, email="audited-evidence@example.com")
+        monkeypatch.setattr(coleta_service, "fazer_upload_evidencia", lambda *a, **kw: "path")
+
+        ev = create_evidencia(
+            db,
+            id_resultado=durable.id,
+            id_coletado_por=user.id,
+            arquivo_bytes=b"abc",
+            metadados={
+                "source": "X",
+                "source_url": "x",
+                "content_type": "text/plain",
+                "nome_arquivo": "x.txt",
+            },
+        )
+        rows = list(db.execute(select(AuditLog).where(AuditLog.action == "evidence.create")).scalars())
+        assert len(rows) == 1
+        assert rows[0].evidence_id == ev.id
+        assert rows[0].payload["sha256"] == ev.sha256
+
+
+@pytest.mark.unit
+class TestUpdateStatusEvidencia:
+    def _make_evidence(self, db: Session) -> Evidence:
+        search = _make_search(db)
+        ev = Evidence(
+            search_id=search.id,
+            source="X",
+            source_url="x",
+            storage_path="x",
+            sha256="0" * 64,
+            content_type="text/plain",
+            read_only=True,
+        )
+        db.add(ev)
+        db.flush()
+        return ev
+
+    def test_consolidada_keeps_read_only(self, db: Session):
+        ev = self._make_evidence(db)
+        updated = update_status_evidencia(db, ev.id, "CONSOLIDADA")
+        assert updated.read_only is True
+
+    def test_em_analise_unlocks_for_review(self, db: Session):
+        ev = self._make_evidence(db)
+        updated = update_status_evidencia(db, ev.id, "EM_ANALISE")
+        assert updated.read_only is False
+
+    def test_unknown_status_raises(self, db: Session):
+        ev = self._make_evidence(db)
+        with pytest.raises(EvidenceError):
+            update_status_evidencia(db, ev.id, "INVENTED")
+
+    def test_unknown_evidence_raises(self, db: Session):
+        with pytest.raises(UnknownEvidenceError):
+            update_status_evidencia(db, 9999, "CONSOLIDADA")
+
+    def test_audit_row_carries_status_label(self, db: Session):
+        ev = self._make_evidence(db)
+        update_status_evidencia(db, ev.id, "EM_ANALISE")
+        rows = list(db.execute(select(AuditLog).where(AuditLog.action == "evidence.update_status")).scalars())
+        assert len(rows) == 1
+        assert rows[0].evidence_id == ev.id
+        assert rows[0].payload["status_label"] == "EM_ANALISE"
+        assert rows[0].payload["read_only_from"] is True
+        assert rows[0].payload["read_only_to"] is False
+
+
+@pytest.mark.unit
+class TestColetaErrorHierarchy:
+    def test_all_subclass_value_error(self):
+        # Existing callers with broad ``except ValueError`` keep working.
+        for cls in (
+            ColetaError,
+            UnknownTemporaryResultError,
+            EvidenceError,
+            UnknownEvidenceError,
+        ):
+            assert issubclass(cls, ValueError)
