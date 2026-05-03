@@ -81,6 +81,40 @@ def _record_task_audit(
         )
 
 
+def _dispatch_evidence_pipeline(*, task_name: str, task_id: str, retval: dict[str, Any]) -> None:
+    """Validate ``retval`` as a :class:`ScraperResult` and enqueue the ETL chain.
+
+    A ValidationError means the task isn't a scraper — silently skip, those
+    are common (health checks, retention purges, etc.). Any other failure
+    warns to structlog so real outages don't go unnoticed.
+    """
+    try:
+        from pydantic import ValidationError  # noqa: PLC0415
+
+        from src.etl.schemas import ScraperResult  # noqa: PLC0415
+        from src.queue.etl_tasks import run_pipeline  # noqa: PLC0415
+
+        try:
+            ScraperResult.model_validate(retval)
+        except ValidationError:
+            return
+
+        async_result = run_pipeline(retval)
+        _record_task_audit(
+            task_name=task_name,
+            task_id=task_id,
+            action="task.evidence_pipeline_dispatched",
+            details={"etl_chain_id": async_result.id, "source": retval.get("source")},
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "evidence_pipeline_dispatch_failed",
+            task_name=task_name,
+            task_id=task_id,
+            error=str(exc),
+        )
+
+
 class BaseScraperTask(Task):
     """Abstract base task for all scraper operations.
 
@@ -133,10 +167,12 @@ class BaseScraperTask(Task):
         return self._proxy_credentials or {}
 
     def after_return(self, status: str, retval: Any, task_id: str, args: tuple, kwargs: dict, einfo: Any) -> None:
-        """Log task completion for audit trail.
+        """Log task completion and dispatch the evidence-capture pipeline (#147).
 
-        TODO(#147): trigger evidence capture pipeline when status is SUCCESS and
-        retval contains scrape results — blocked by #20 (Signature Layer).
+        When the task returns a ``ScraperResult``-shaped dict on success, the
+        ETL chain in :func:`src.queue.etl_tasks.run_pipeline` is enqueued. That
+        chain owns SHA-256 hashing, ICP-Brasil TSA stamping, MinIO upload, and
+        the chain-of-custody audit row — this hook is just the trigger.
         """
         elapsed = time.monotonic() - self._start_time if self._start_time else 0.0
         elapsed_rounded = round(elapsed, 3)
@@ -155,6 +191,9 @@ class BaseScraperTask(Task):
             action="task.completed",
             details={"status": status, "elapsed_seconds": elapsed_rounded},
         )
+
+        if status == "SUCCESS" and isinstance(retval, dict):
+            _dispatch_evidence_pipeline(task_name=self.name, task_id=task_id, retval=retval)
 
     def on_retry(self, exc: Exception, task_id: str, args: tuple, kwargs: dict, einfo: Any) -> None:
         """Log retry attempt."""
