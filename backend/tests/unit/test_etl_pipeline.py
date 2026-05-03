@@ -177,6 +177,55 @@ def test_pipeline_publishes_etl_started_and_completed_events(sqlite_session, eag
 
 
 @pytest.mark.unit
+def test_pipeline_persists_ner_entities_under_person_extras(sqlite_session, eager_celery, mock_minio, monkeypatch):
+    """spaCy NER (#53): organisations/locations/persons_mentioned the
+    model surfaces in raw_payload land in ``Person.extras`` so the
+    dossier renderer and the downstream graph builder can read them
+    without re-running NER."""
+    from src.etl import entities as entities_mod
+    from src.queue.etl_tasks import run_pipeline
+
+    def _fake_ner(text: str) -> dict[str, list[str]]:
+        if "Petrobras" in text or "Brasília" in text:
+            return {
+                "persons": ["Maria Souza"],
+                "organizations": ["Petrobras"],
+                "locations": ["Brasília"],
+            }
+        return {"persons": [], "organizations": [], "locations": []}
+
+    monkeypatch.setattr(entities_mod, "extract_named_entities", _fake_ner)
+
+    result = ScraperResult(
+        search_id=1,
+        inquiry_id=1,
+        source="dodf",
+        source_url="https://example.test/dodf/1",
+        scraped_at=datetime.now(UTC),
+        raw_payload={
+            # ``extended`` profile keeps ``extras`` past the LGPD
+            # minimization step so the NER enrichment survives to the
+            # DB. The default profile drops ``extras`` by design.
+            "minimization_profile": "extended",
+            "persons": [{"full_name": "joão da silva"}],
+            "bio": "Trabalha na Petrobras em Brasília. Ver Maria Souza.",
+        },
+        media=[],
+    )
+    run_pipeline(result.model_dump(mode="json")).get()
+
+    session = sqlite_session()
+    try:
+        person = session.query(Person).one()
+        extras = person.extras or {}
+        assert "Petrobras" in extras.get("organizations", [])
+        assert "Brasília" in extras.get("locations", [])
+        assert "Maria Souza" in extras.get("persons_mentioned", [])
+    finally:
+        session.close()
+
+
+@pytest.mark.unit
 def test_pipeline_ignores_malformed_media_without_crashing(sqlite_session, eager_celery, mock_minio):
     from src.queue.etl_tasks import run_pipeline
 

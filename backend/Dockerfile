@@ -20,7 +20,8 @@ COPY src ./src
 
 RUN python -m pip install --upgrade pip \
  && python -m pip install . \
- && python -m pip install "uvicorn[standard]>=0.30.0" "alembic>=1.13.0"
+ && python -m pip install "uvicorn[standard]>=0.30.0" "alembic>=1.13.0" \
+ && python -m spacy download pt_core_news_sm
 
 
 FROM python:3.12-slim AS runtime

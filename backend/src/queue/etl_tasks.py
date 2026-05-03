@@ -190,7 +190,19 @@ def transform_entities(self, state: dict[str, Any]) -> dict[str, Any]:
         found = entities.extract_entities(state.get("raw_payload", {}))
     except Exception as exc:
         logger.warning("etl_entities_scan_failed", error=str(exc))
-        found = {"emails": [], "phones": [], "cpfs": [], "cnpjs": [], "urls": [], "dates": []}
+        # Default empty result includes both regex + NER keys so
+        # downstream code can rely on the shape unconditionally.
+        found = {
+            "emails": [],
+            "phones": [],
+            "cpfs": [],
+            "cnpjs": [],
+            "urls": [],
+            "dates": [],
+            "persons": [],
+            "organizations": [],
+            "locations": [],
+        }
 
     persons = state.get("persons") or []
     if not persons and (found["phones"] or found["emails"]):
@@ -219,6 +231,15 @@ def transform_entities(self, state: dict[str, Any]) -> dict[str, Any]:
             extras["urls"] = sorted(set(extras.get("urls", []) + found["urls"]))
         if found["dates"]:
             extras["dates"] = sorted(set(extras.get("dates", []) + found["dates"]))
+        # spaCy NER enrichment (#53). Stored under ``persons_mentioned``
+        # so the key doesn't collide with the top-level ``persons`` list
+        # that holds the rows we're about to load.
+        if found.get("persons"):
+            extras["persons_mentioned"] = sorted(set(extras.get("persons_mentioned", []) + found["persons"]))
+        if found.get("organizations"):
+            extras["organizations"] = sorted(set(extras.get("organizations", []) + found["organizations"]))
+        if found.get("locations"):
+            extras["locations"] = sorted(set(extras.get("locations", []) + found["locations"]))
 
     state["persons"] = persons
     _audit(state, "etl.transform_entities", {"found": {k: len(v) for k, v in found.items()}})
