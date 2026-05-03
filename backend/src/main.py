@@ -22,6 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src.auth.router import router as auth_router
 from src.events.kafka import KafkaEventPublisher
+from src.evidence.router import router as evidence_router
 from src.queue.router import router as dlq_router
 
 
@@ -91,6 +92,7 @@ def create_app(*, kafka_publisher: KafkaEventPublisher | None = None) -> FastAPI
 
     app.include_router(auth_router)
     app.include_router(dlq_router)
+    app.include_router(evidence_router)
     return app
 
 

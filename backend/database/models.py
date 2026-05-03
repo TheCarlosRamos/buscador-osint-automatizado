@@ -123,6 +123,15 @@ class Evidence(Base):
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     content_type: Mapped[str] = mapped_column(String(128), nullable=False)
     tsa_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Verdict from :func:`src.evidence.service.verify_evidence` (#69 §4).
+    # NULL = never verified; "VALID" | "TAMPERED" | "UNVERIFIED" otherwise.
+    verification_status: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    # Amendment chain (#69 §5): when a new document is attached to an
+    # existing dossier, a new Evidence row is created pointing at the
+    # original via this FK. The original row is never mutated.
+    parent_evidence_id: Mapped[int | None] = mapped_column(
+        ForeignKey("evidences.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     read_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 

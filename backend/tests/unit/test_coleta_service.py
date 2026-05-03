@@ -307,15 +307,25 @@ class TestUpdateStatusEvidencia:
         db.flush()
         return ev
 
-    def test_consolidada_keeps_read_only(self, db: Session):
+    def test_consolidada_marks_verified_valid(self, db: Session):
         ev = self._make_evidence(db)
         updated = update_status_evidencia(db, ev.id, "CONSOLIDADA")
-        assert updated.read_only is True
+        assert updated.verification_status == "VALID"
 
-    def test_em_analise_unlocks_for_review(self, db: Session):
+    def test_em_analise_marks_unverified(self, db: Session):
         ev = self._make_evidence(db)
         updated = update_status_evidencia(db, ev.id, "EM_ANALISE")
-        assert updated.read_only is False
+        assert updated.verification_status == "UNVERIFIED"
+
+    def test_descartada_marks_tampered(self, db: Session):
+        ev = self._make_evidence(db)
+        updated = update_status_evidencia(db, ev.id, "DESCARTADA")
+        assert updated.verification_status == "TAMPERED"
+
+    def test_aguardando_assinatura_keeps_null(self, db: Session):
+        ev = self._make_evidence(db)
+        updated = update_status_evidencia(db, ev.id, "AGUARDANDO_ASSINATURA")
+        assert updated.verification_status is None
 
     def test_unknown_status_raises(self, db: Session):
         ev = self._make_evidence(db)
@@ -326,15 +336,15 @@ class TestUpdateStatusEvidencia:
         with pytest.raises(UnknownEvidenceError):
             update_status_evidencia(db, 9999, "CONSOLIDADA")
 
-    def test_audit_row_carries_status_label(self, db: Session):
+    def test_audit_row_carries_status_label_and_verification(self, db: Session):
         ev = self._make_evidence(db)
         update_status_evidencia(db, ev.id, "EM_ANALISE")
         rows = list(db.execute(select(AuditLog).where(AuditLog.action == "evidence.update_status")).scalars())
         assert len(rows) == 1
         assert rows[0].evidence_id == ev.id
         assert rows[0].payload["status_label"] == "EM_ANALISE"
-        assert rows[0].payload["read_only_from"] is True
-        assert rows[0].payload["read_only_to"] is False
+        assert rows[0].payload["verification_status_from"] is None
+        assert rows[0].payload["verification_status_to"] == "UNVERIFIED"
 
 
 @pytest.mark.unit

@@ -22,14 +22,15 @@ Portuguese ↔ English mapping:
 
 Function names retain the Portuguese form mandated by the issue spec.
 
-Out of scope (#69 owns):
-- ``Evidence.tsa_token`` is initialised to ``None``; the actual TSA call
-  (``timestamp_signature``), Object-Lock-on-evidence, and the
-  ``verify_evidence`` endpoint belong to issue #69.
-- The Evidence model has no ``verification_status`` column today
-  (#69 will add it). :func:`update_status_evidencia` therefore operates on
-  the ``read_only`` boolean as the closest available proxy — the audit log
-  carries the human-readable status string for traceability.
+Storage integration (#69 wired in PR A): :func:`fazer_upload_evidencia`
+now computes SHA-256, calls ``timestamp_signature``, applies Object Lock
+COMPLIANCE, and returns ``{caminho_storage, hash, tsa_token}``.
+:func:`create_evidencia` consumes that dict directly.
+
+Lifecycle status (#69 PR B added the column):
+:func:`update_status_evidencia` writes ``Evidence.verification_status``;
+the Portuguese label is preserved in the audit log so the verification
+endpoint can replay history.
 """
 
 from __future__ import annotations
@@ -60,17 +61,16 @@ logger = structlog.get_logger(__name__)
 _DEFAULT_TEMPORARY_RETENTION_DAYS = 30
 
 
-# Allow-list of the lifecycle states a caller can transition Evidence into.
-# The right-hand value is the resulting ``read_only`` boolean — true when
-# the evidence is locked from amendment, false when it's actively under
-# review. The string label itself is preserved in the audit trail so the
-# downstream observer (#69's ``verify_evidence`` endpoint) can replay the
-# transition history once a real ``verification_status`` column exists.
-_EVIDENCE_STATUS_TO_READ_ONLY: dict[str, bool] = {
-    "CONSOLIDADA": True,
-    "DESCARTADA": True,  # discarded → still locked (no edits)
-    "EM_ANALISE": False,  # under review → mutable
-    "AGUARDANDO_ASSINATURA": False,  # pre-TSA, awaiting #69 wire-in
+# Allow-list of the lifecycle labels a caller can transition Evidence
+# into. Maps the Portuguese label (the API surface) to the canonical
+# ``verification_status`` value persisted on the row by #69. The audit
+# trail records the original Portuguese label so the verification
+# endpoint can replay the timeline.
+_EVIDENCE_STATUS_TO_VERIFICATION: dict[str, str | None] = {
+    "CONSOLIDADA": "VALID",
+    "DESCARTADA": "TAMPERED",  # discarded — failed verification or revoked
+    "EM_ANALISE": "UNVERIFIED",  # under review — not yet verified
+    "AGUARDANDO_ASSINATURA": None,  # pre-TSA — slot left null
 }
 
 
@@ -299,24 +299,23 @@ def update_status_evidencia(
 ) -> Evidence:
     """Transition an evidence row's logical state.
 
-    Operates on ``Evidence.read_only`` because the model has no
-    ``verification_status`` column yet (#69 will add it). The string
-    ``novo_status`` is preserved in the audit log so the eventual
-    verification endpoint can replay history.
+    Writes ``verification_status`` on the row (added in #69's PR B). The
+    Portuguese label is preserved in the audit log so the verification
+    endpoint can replay the human-readable timeline.
 
     Storage is intentionally not touched — once the bytes are in the WORM
     bucket they stay there for the retention window regardless of the row's
     logical state.
     """
-    if novo_status not in _EVIDENCE_STATUS_TO_READ_ONLY:
-        raise EvidenceError(f"novo_status={novo_status!r} not in {sorted(_EVIDENCE_STATUS_TO_READ_ONLY)}")
+    if novo_status not in _EVIDENCE_STATUS_TO_VERIFICATION:
+        raise EvidenceError(f"novo_status={novo_status!r} not in {sorted(_EVIDENCE_STATUS_TO_VERIFICATION)}")
 
     evidence = db.get(Evidence, id_evidencia)
     if evidence is None:
         raise UnknownEvidenceError(f"evidences id={id_evidencia} not found")
 
-    previous_read_only = evidence.read_only
-    evidence.read_only = _EVIDENCE_STATUS_TO_READ_ONLY[novo_status]
+    previous_verification_status = evidence.verification_status
+    evidence.verification_status = _EVIDENCE_STATUS_TO_VERIFICATION[novo_status]
     db.flush()
 
     record_audit(
@@ -330,8 +329,8 @@ def update_status_evidencia(
         user_agent=None,
         details={
             "status_label": novo_status,
-            "read_only_from": previous_read_only,
-            "read_only_to": evidence.read_only,
+            "verification_status_from": previous_verification_status,
+            "verification_status_to": evidence.verification_status,
         },
     )
     return evidence

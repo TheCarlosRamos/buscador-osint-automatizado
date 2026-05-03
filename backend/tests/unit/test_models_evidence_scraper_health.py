@@ -13,7 +13,7 @@ stays in the unit suite (no Postgres needed).
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import Boolean, ForeignKey, Integer, Text
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
 
 from database.models import Evidence, ScraperHealth
 
@@ -55,6 +55,26 @@ class TestEvidenceCustodyColumns:
         assert isinstance(col.type, Boolean)
         # Server default is sa.true(); we just assert it's set, not its concrete form.
         assert col.server_default is not None
+
+    def test_verification_status_is_nullable_indexed_string_16(self):
+        """Added in #69 PR B; nullable so old rows stay valid."""
+        col = Evidence.__table__.columns["verification_status"]
+        assert col.nullable is True
+        assert col.index is True
+        assert isinstance(col.type, String)
+        assert col.type.length == 16
+
+    def test_parent_evidence_id_is_nullable_indexed_self_fk(self):
+        """Added in #69 PR B; supports the amendment chain (parent → amendment)."""
+        col = Evidence.__table__.columns["parent_evidence_id"]
+        assert col.nullable is True
+        assert col.index is True
+        assert isinstance(col.type, Integer)
+        # Self-referential FK targeting evidences.id with ON DELETE SET NULL
+        # so a purged parent doesn't cascade and orphan the amendment.
+        fk = next(iter(col.foreign_keys))
+        assert fk.column.table.name == "evidences"
+        assert fk.ondelete == "SET NULL"
 
 
 @pytest.mark.unit

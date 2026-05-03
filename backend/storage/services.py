@@ -14,8 +14,8 @@ on the row's ``tsa_token`` column. The TSA call is environment-gated — see
 :func:`src.icp.icp_signature.timestamp_signature` for the dev/test mock vs
 prod real-TSA switch.
 
-A read-side counterpart, :func:`verify_and_get_evidencia`, lives in PR B
-of #69 (closes #57).
+The read-side counterpart, :func:`verify_and_get_evidencia`, fetches
+the bytes back for integrity verification — closes #57 + powers #69 §4.
 """
 
 from __future__ import annotations
@@ -89,6 +89,21 @@ def fazer_upload_evidencia(
         "hash": hash_sha256,
         "tsa_token": tsa_token,
     }
+
+
+def verify_and_get_evidencia(storage_path: str) -> bytes:
+    """Fetch evidence bytes from MinIO for integrity verification (#69 §4 / #57).
+
+    Returns the raw object body. Callers (notably
+    :func:`src.evidence.service.verify_evidence`) re-hash the bytes and
+    compare against ``Evidence.sha256`` to surface tampering. Raises
+    whatever boto3 surfaces on transport / not-found errors so the
+    service layer can distinguish a missing object (404 in the API)
+    from a corrupted hash (TAMPERED verdict).
+    """
+    s3 = get_s3_client()
+    obj = s3.get_object(Bucket=NOME_DO_BUCKET, Key=storage_path)
+    return obj["Body"].read()
 
 
 def fazer_upload_dossier(
