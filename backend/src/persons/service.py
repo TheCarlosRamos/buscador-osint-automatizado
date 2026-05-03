@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, Any
 
 from src.etl.confidence import compute_confidence
 from src.etl.dedupe import merge_persons
+from src.etl.name_parsing import parse_brazilian_name
 from src.etl.normalize import (
     name_dedup_key,
     normalize_cpf,
@@ -70,6 +71,11 @@ if TYPE_CHECKING:
 
 
 _CONFIDENCE_BUMP_NEW_SOURCE = 0.05
+# Stronger bump when the structured-name parser (#55) finds a matching
+# surname between an incoming candidate and the existing row. The
+# surname is the highest-signal field in a name comparison — a same-
+# surname match on top of a same source is corroborating evidence.
+_CONFIDENCE_BUMP_SURNAME_MATCH = 0.10
 _CONFIDENCE_MAX = 1.0
 _NON_DIGITS = re.compile(r"\D")
 
@@ -167,10 +173,20 @@ def process_person(
     extras = dict(extracted.get("extras") or {})
     extras["_sources"] = [source] if source else []
 
+    # Structured-name decomposition (#55). The parser handles
+    # Brazilian particles + suffixes (Filho / Neto / Jr) so dossiers
+    # can render the formal surname and #54's link-builder can match
+    # on surname equality.
+    name_components = parse_brazilian_name(full_name).to_dict()
+
     person = Person(
         search_id=search_id,
         full_name_normalized=full_name,
         name_dedup_key=dedup_key,
+        first_name=name_components["first_name"],
+        middle_names=name_components["middle_names"],
+        surname=name_components["surname"],
+        suffix=name_components["suffix"],
         names_aliases=_dedupe_list(extracted.get("aliases") or []),
         phones=_dedupe_list(extracted.get("phones") or []),
         emails=_dedupe_list(extracted.get("emails") or []),
@@ -222,8 +238,19 @@ def merge_existing_person(
     }
     merged = merge_persons(existing_dict, candidate)
 
+    # Re-derive structured name components from the merged full name
+    # so the canonical row stays in sync with the post-merge display
+    # form. Empty / missing components fall through as ``None``.
+    new_components = parse_brazilian_name(merged["full_name"]).to_dict()
+    surname_was_matching = (
+        bool(existing.surname) and bool(new_components["surname"]) and existing.surname == new_components["surname"]
+    )
     existing.full_name_normalized = merged["full_name"]
     existing.name_dedup_key = merged["name_dedup_key"]
+    existing.first_name = new_components["first_name"]
+    existing.middle_names = new_components["middle_names"]
+    existing.surname = new_components["surname"]
+    existing.suffix = new_components["suffix"]
     existing.names_aliases = merged["aliases"]
     existing.phones = merged["phones"]
     existing.emails = merged["emails"]
@@ -240,8 +267,17 @@ def merge_existing_person(
     else:
         new_score = float(pre_computed)
     base = max(float(existing.confidence_score or 0.0), new_score)
-    bumped = base + (_CONFIDENCE_BUMP_NEW_SOURCE if new_source_seen else 0.0)
-    existing.confidence_score = round(min(_CONFIDENCE_MAX, bumped), 3)
+    bump = 0.0
+    if new_source_seen:
+        bump += _CONFIDENCE_BUMP_NEW_SOURCE
+    # Surname-match bump (#55): corroborating evidence beyond the
+    # source signal. Only fires when the existing row already had a
+    # parsed surname AND the candidate's surname matches it — guards
+    # against bumping single-name records ("Ana") whose surname is
+    # ``None``.
+    if surname_was_matching:
+        bump += _CONFIDENCE_BUMP_SURNAME_MATCH
+    existing.confidence_score = round(min(_CONFIDENCE_MAX, base + bump), 3)
 
     db.flush()
     return existing

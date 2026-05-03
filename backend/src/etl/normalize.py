@@ -1,6 +1,9 @@
 """Normalization for names, phones, emails, and Brazilian documents.
 
-# TODO(issue-#55): structured name parsing (first/middle/surname) via nameparser/probablepeople.
+Structured name parsing lives in :mod:`src.etl.name_parsing` (issue
+#55) — this module continues to handle the canonical full-name display
+form, while the persons service consumes both the full name and the
+structured components in parallel.
 """
 
 from __future__ import annotations

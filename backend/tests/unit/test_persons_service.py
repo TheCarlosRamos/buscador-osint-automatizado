@@ -110,6 +110,33 @@ class TestProcessPerson:
         assert person.emails == ["maria@example.com"]
         assert float(person.confidence_score) > 0  # source weight × completeness > 0
 
+    def test_populates_structured_name_columns(self, db: Session, search: Search):
+        """The persons service decomposes the full name into structured
+        components on every INSERT — issue #55. Empty components persist
+        as NULL via :meth:`NameComponents.to_dict`."""
+        person = process_person(
+            db,
+            search.id,
+            {"full_name": "Dr. João Pedro da Silva Filho"},
+            source="dodf",
+        )
+        assert person.first_name == "João"
+        assert person.middle_names == "Pedro"
+        assert person.surname == "da Silva"
+        assert person.suffix == "Filho"
+
+    def test_single_name_leaves_optional_columns_null(self, db: Session, search: Search):
+        person = process_person(
+            db,
+            search.id,
+            {"full_name": "Ana"},
+            source="dodf",
+        )
+        assert person.first_name == "Ana"
+        assert person.middle_names is None
+        assert person.surname is None
+        assert person.suffix is None
+
     def test_merges_when_same_dedup_key_within_search(self, db: Session, search: Search):
         first = process_person(
             db,

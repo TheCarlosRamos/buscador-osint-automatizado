@@ -146,6 +146,14 @@ class Person(Base):
     search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
     full_name_normalized: Mapped[str] = mapped_column(String(255), nullable=False)
     name_dedup_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Structured-name components (#55). Nullable so legacy rows stay
+    # valid; the persons service populates them via name_parsing.
+    # ``surname`` is indexed because the cross-search link-builder (#54)
+    # queries persons-in-inquiry by surname.
+    first_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    middle_names: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    surname: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    suffix: Mapped[str | None] = mapped_column(String(32), nullable=True)
     names_aliases: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     phones: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     emails: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
