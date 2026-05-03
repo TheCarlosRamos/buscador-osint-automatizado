@@ -187,3 +187,117 @@ class TestPostSearches:
         body = {**_VALID_BODY, "extra_field": "should_be_rejected"}
         response = client.post("/api/searches", json=body)
         assert response.status_code == 422
+
+
+@pytest.mark.unit
+class TestGetSearchStatus:
+    def test_returns_200_with_orchestrator_view(self, app_client):
+        client, _, _, _ = app_client
+        # Start a search so the row exists.
+        post = client.post("/api/searches", json=_VALID_BODY)
+        assert post.status_code == 202
+        search_id = post.json()["search_id"]
+
+        response = client.get(f"/api/searches/{search_id}/status")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["search_id"] == search_id
+        assert body["status"] in {"dispatched", "running", "completed", "partial"}
+        # Workers field always present, even when empty.
+        assert "workers" in body
+        # Audit trail includes the orchestrator dispatch entry.
+        actions = [row["action"] for row in body["audit_trail"]]
+        assert "search.orchestrate.dispatch" in actions
+
+    def test_returns_404_for_unknown_search(self, app_client):
+        client, _, _, _ = app_client
+        response = client.get("/api/searches/9999/status")
+        assert response.status_code == 404
+
+    def test_returns_403_for_non_owner(self, app_client):
+        client, SessionLocal, _, _ = app_client
+        # Search owned by a different user.
+        from database.models import Search
+
+        s = SessionLocal()
+        try:
+            from database.models import Inquiry
+
+            inquiry = Inquiry(code="INQ-FOREIGN")
+            s.add(inquiry)
+            s.flush()
+            foreign_search = Search(inquiry_id=inquiry.id, query="foreign", created_by=9999)
+            s.add(foreign_search)
+            s.commit()
+            foreign_id = foreign_search.id
+        finally:
+            s.close()
+
+        response = client.get(f"/api/searches/{foreign_id}/status")
+        assert response.status_code == 403
+
+
+@pytest.mark.unit
+class TestGetSearchResults:
+    def test_returns_409_while_search_is_dispatched(self, app_client):
+        client, _, _, _ = app_client
+        post = client.post("/api/searches", json=_VALID_BODY)
+        search_id = post.json()["search_id"]
+
+        response = client.get(f"/api/searches/{search_id}/results")
+        # Newly-dispatched searches aren't ready — client should keep
+        # polling rather than treating it as a permanent failure.
+        assert response.status_code == 409
+
+    def test_returns_200_when_search_is_completed(self, app_client):
+        client, SessionLocal, _, _ = app_client
+        post = client.post("/api/searches", json=_VALID_BODY)
+        search_id = post.json()["search_id"]
+
+        # Manually mark the search completed (the real ETL chain
+        # would do this asynchronously).
+        s = SessionLocal()
+        try:
+            from database.models import Search
+
+            search = s.get(Search, search_id)
+            assert search is not None
+            search.status = "completed"
+            s.commit()
+        finally:
+            s.close()
+
+        response = client.get(f"/api/searches/{search_id}/results")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "completed"
+        assert body["search"]["id"] == search_id
+
+    def test_returns_404_for_unknown_search(self, app_client):
+        client, _, _, _ = app_client
+        response = client.get("/api/searches/9999/results")
+        assert response.status_code == 404
+
+    def test_returns_403_for_non_owner(self, app_client):
+        client, SessionLocal, _, _ = app_client
+        from database.models import Inquiry, Search
+
+        s = SessionLocal()
+        try:
+            inquiry = Inquiry(code="INQ-FOREIGN-RES")
+            s.add(inquiry)
+            s.flush()
+            foreign_search = Search(
+                inquiry_id=inquiry.id,
+                query="foreign",
+                created_by=9999,
+                status="completed",
+            )
+            s.add(foreign_search)
+            s.commit()
+            foreign_id = foreign_search.id
+        finally:
+            s.close()
+
+        response = client.get(f"/api/searches/{foreign_id}/results")
+        assert response.status_code == 403

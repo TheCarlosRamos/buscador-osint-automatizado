@@ -1,11 +1,14 @@
-"""FastAPI orchestration endpoint — issue #21.
+"""FastAPI orchestration endpoints — issue #21.
 
-Exposes ``POST /api/searches`` as the API entry point that maps to
-:func:`src.orchestration.service.start_search`.
+Exposes the writer + reader sides of the search lifecycle:
 
-Status / results endpoints land in PR 4 of #21; the polling fallback
-(``GET /api/searches/{id}/status``) already exists in
-:mod:`src.events.router`.
+- ``POST /api/searches`` — start a new search (PR 3).
+- ``GET /api/searches/{id}/status`` — per-worker breakdown + audit
+  trail (PR 4). Replaces the bare-bones polling fallback that
+  :mod:`src.events.router` shipped in PR 1.
+- ``GET /api/searches/{id}/results`` — aggregated results when the
+  search has completed (or partially completed). Returns 409 while
+  the orchestration pipeline is still running.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from database.models import User
+from database.models import Search, User
 from src.auth.dependencies import get_db, require_role
 from src.core.config import RedisSettings
 from src.orchestration.rate_limiter import (
@@ -29,7 +32,11 @@ from src.orchestration.schemas import CreateSearchRequest, SearchAcceptedRespons
 from src.orchestration.service import (
     InvalidCPFError,
     InvalidInquiryNumberError,
+    ResultsNotReadyError,
     UnknownInquiryError,
+    UnknownSearchError,
+    get_search_results,
+    get_search_status,
     start_search,
 )
 from src.orchestration.validators import validate_inquiry_number
@@ -142,3 +149,69 @@ def start_search_endpoint(
         stream_url=f"/api/events/stream?search_id={search_id}",
         in_flight=in_flight if in_flight else None,
     )
+
+
+_PRIVILEGED_ROLES: frozenset[str] = frozenset({"SUPERVISOR", "ADMINISTRATOR"})
+
+
+def _check_read_rbac(search, user: User) -> None:
+    """Apply the same RBAC the SSE stream uses: creator OR supervisor+.
+
+    Returning the same 403 for both "not yours" and "you don't have the
+    role" avoids leaking the existence of a search the caller can't
+    see.
+    """
+    user_role = user.role.value if hasattr(user.role, "value") else user.role
+    if search.created_by != user.id and user_role not in _PRIVILEGED_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
+
+
+@router.get("/api/searches/{search_id}/status")
+def get_search_status_endpoint(
+    search_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(_require_investigator),
+) -> dict[str, object]:
+    """Aggregated orchestrator view: ``Search.status`` + per-worker
+    breakdown (Redis-backed) + last 50 audit-trail entries.
+
+    Always 200 while the search exists — the client polls. The endpoint
+    is the SSE fallback path; real-time consumers prefer
+    ``GET /api/events/stream``.
+    """
+    redis_client = _resolve_redis_client()
+    try:
+        result = get_search_status(db, search_id, redis_client=redis_client)
+    except UnknownSearchError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    # RBAC after the lookup so we have a Search row to check ownership.
+    search_view: dict[str, object] = result
+    search_row = db.get(Search, search_id)
+    if search_row is not None:
+        _check_read_rbac(search_row, user)
+    return search_view
+
+
+@router.get("/api/searches/{search_id}/results")
+def get_search_results_endpoint(
+    search_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(_require_investigator),
+) -> dict[str, object]:
+    """Aggregated dossier-ready data when the search is complete or
+    partially complete.
+
+    Returns 409 while the search is still ``running`` / ``dispatched``
+    so the client knows to keep polling.
+    """
+    search_row = db.get(Search, search_id)
+    if search_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="search_not_found")
+    _check_read_rbac(search_row, user)
+
+    try:
+        return get_search_results(db, search_id)
+    except UnknownSearchError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ResultsNotReadyError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc

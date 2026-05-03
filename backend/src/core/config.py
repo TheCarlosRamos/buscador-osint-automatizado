@@ -9,6 +9,24 @@ from urllib.parse import quote_plus
 from pydantic_settings import BaseSettings
 
 
+class OrchestrationSettings(BaseSettings):
+    """Search-orchestrator knobs — issue #21.
+
+    ``scraper_timeout_seconds`` is the per-search wall clock the timeout
+    watchdog (#21 PR 4) enforces — searches stuck in ``running`` past
+    this window get flipped to ``partial`` so the client can claim what
+    data did arrive instead of waiting forever.
+
+    ``max_concurrent_per_investigator`` is the rate-limit cap. Held in
+    settings so production deploys can dial it without a redeploy.
+    """
+
+    model_config = {"env_prefix": "ORCHESTRATION_"}
+
+    scraper_timeout_seconds: int = 300  # 5 minutes per #21 §4
+    max_concurrent_per_investigator: int = 10
+
+
 class EnvironmentSettings(BaseSettings):
     """Runtime environment classifier (dev / test / prod).
 

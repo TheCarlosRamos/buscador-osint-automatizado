@@ -15,7 +15,12 @@ from src.orchestration.service import (
     InvalidInquiryNumberError,
     OrchestrationError,
     RateLimitExceeded,
+    ResultsNotReadyError,
     UnknownInquiryError,
+    UnknownSearchError,
+    get_search_results,
+    get_search_status,
+    handle_partial_completion,
     start_search,
 )
 
@@ -24,7 +29,12 @@ __all__ = [
     "InvalidInquiryNumberError",
     "OrchestrationError",
     "RateLimitExceeded",
+    "ResultsNotReadyError",
     "UnknownInquiryError",
+    "UnknownSearchError",
+    "get_search_results",
+    "get_search_status",
+    "handle_partial_completion",
     "router",
     "start_search",
 ]

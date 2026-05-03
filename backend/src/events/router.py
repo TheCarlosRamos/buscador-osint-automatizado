@@ -1,19 +1,20 @@
-"""FastAPI events endpoints — issue #18 §3.
+"""FastAPI events endpoint — issue #18 §3.
 
-Two paths:
+Currently exposes:
 
 - ``GET /api/events/stream?search_id={id}`` — Server-Sent Events stream
   forwarding every Kafka event for the given search to the connected
   client. Auto-reconnects natively in the browser via ``EventSource``.
-- ``GET /api/searches/{id}/status`` — fallback polling endpoint for
-  clients that can't (or shouldn't) hold an SSE connection open. Returns
-  the current ``Search.status`` plus the last 50 audit-trail entries
-  scoped to that search.
 
-Both endpoints share the same RBAC: the caller must own the search
-(``search.created_by == current_user.id``) or be a SUPERVISOR /
-ADMINISTRATOR. Anything else is a 403 — we don't leak information about
-searches the user can't see.
+The polling fallback (``GET /api/searches/{id}/status``) was originally
+served from this module in PR 1 of #18; PR 4 of #21 moved it to
+:mod:`src.orchestration.router` so the response could include the
+per-worker breakdown that the orchestrator owns.
+
+The SSE endpoint shares its RBAC with the orchestration status path:
+the caller must own the search (``search.created_by == current_user.id``)
+or be a SUPERVISOR / ADMINISTRATOR. Anything else is a 403 — we don't
+leak information about searches the user can't see.
 """
 
 from __future__ import annotations
@@ -21,16 +22,13 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sse_starlette.sse import EventSourceResponse
 
-from database.models import AuditLog, Search, User
+from database.models import Search, User
 from src.auth.dependencies import get_current_user, get_db
 
 router = APIRouter(tags=["events"])
@@ -42,26 +40,6 @@ _PRIVILEGED_ROLES: frozenset[str] = frozenset({"SUPERVISOR", "ADMINISTRATOR"})
 # idle HTTP connections at ~30-60s; sending a comment line every 15s
 # keeps the connection warm without forcing the client to reconnect.
 _SSE_HEARTBEAT_SECONDS: float = 15.0
-
-
-class WorkerStatus(BaseModel):
-    """One row of the audit trail surfaced to the polling endpoint."""
-
-    action: str
-    actor: str
-    created_at: datetime
-    payload: dict[str, Any]
-
-
-class SearchStatusResponse(BaseModel):
-    """Response shape for ``GET /api/searches/{id}/status``."""
-
-    search_id: int
-    status: str = Field(description="Current value of ``Search.status``.")
-    fetched_at: datetime
-    audit_trail: list[WorkerStatus] = Field(
-        description="Last 50 audit log entries scoped to this search, newest first.",
-    )
 
 
 def _resolve_search_or_403(
@@ -131,36 +109,3 @@ async def stream_events(
             consumer.unsubscribe(str(search_id), queue)
 
     return EventSourceResponse(_generator())
-
-
-@router.get("/api/searches/{search_id}/status", response_model=SearchStatusResponse)
-def get_search_status(
-    search_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-) -> SearchStatusResponse:
-    """Polling fallback for clients that can't hold an SSE connection.
-
-    Returns the search's current status plus the most recent audit-log
-    entries — enough for a frontend to reconstruct the lifecycle without
-    subscribing to Kafka.
-    """
-    search = _resolve_search_or_403(db, search_id, user)
-
-    stmt = select(AuditLog).where(AuditLog.search_id == search_id).order_by(AuditLog.created_at.desc()).limit(50)
-    rows = list(db.execute(stmt).scalars())
-
-    return SearchStatusResponse(
-        search_id=search.id,
-        status=search.status,
-        fetched_at=datetime.now(UTC),
-        audit_trail=[
-            WorkerStatus(
-                action=row.action,
-                actor=row.actor,
-                created_at=row.created_at,
-                payload=row.payload,
-            )
-            for row in rows
-        ],
-    )

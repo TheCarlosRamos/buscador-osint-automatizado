@@ -28,14 +28,17 @@ lifecycle events and give the frontend something to subscribe to.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
 import structlog
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from database.models import Search, User
+from database.models import AuditLog, Search, User
 from src.audit import record_audit
+from src.dossier import preparar_dados_para_relatorio
 from src.events import EventType, publish_event
 from src.events.kafka import KafkaEventPublisher
 from src.investigacao import create_busca
@@ -58,7 +61,12 @@ __all__ = [
     "InvalidInquiryNumberError",
     "OrchestrationError",
     "RateLimitExceeded",
+    "ResultsNotReadyError",
     "UnknownInquiryError",
+    "UnknownSearchError",
+    "get_search_results",
+    "get_search_status",
+    "handle_partial_completion",
     "start_search",
 ]
 
@@ -72,6 +80,22 @@ class UnknownInquiryError(OrchestrationError):
     """Raised when no inquiry matches the validated number. The
     orchestrator surfaces this as 404 (rather than 422) so the client
     can distinguish a malformed number from a missing one."""
+
+
+class UnknownSearchError(OrchestrationError):
+    """Raised when ``search_id`` does not match any row. Maps to 404."""
+
+
+class ResultsNotReadyError(OrchestrationError):
+    """Raised when results are requested for a search that is still
+    running. Maps to 409 (Conflict) so the client knows to keep polling
+    rather than treating it as a permanent failure."""
+
+
+# Statuses for which :func:`get_search_results` is willing to return
+# data. ``running`` and ``dispatched`` are too early; ``failed`` means
+# nothing landed; ``completed`` and ``partial`` are the happy paths.
+_RESULTS_READY_STATUSES: frozenset[str] = frozenset({"completed", "partial"})
 
 
 def start_search(
@@ -113,38 +137,20 @@ def start_search(
     in_flight = rate_limiter.acquire(user.id, role)
 
     try:
-        # 3. Audit BEFORE dispatch. Gives investigators a forensic trail
-        # even when the downstream pipeline crashes. Includes the IP /
-        # UA from the request context so the trail is complete.
-        details_audit: dict[str, Any] = {
-            "inquiry_number": canonical_inquiry,
-            "cpf_last_4": canonical_cpf[-4:],  # don't log the full CPF
-            "criteria_count": len(criterios),
-            "role": role,
-        }
-        record_audit(
-            db,
-            actor=f"user:{user.id}",
-            action="search.orchestrate.dispatch",
-            target_table="searches",
-            target_id=None,  # not yet — Search row hasn't been created
-            user_id=user.id,
-            ip=ip,
-            user_agent=user_agent,
-            details=details_audit,
-        )
-
-        # 4. Look up the inquiry. ``investigacao.create_busca`` already
-        # raises UnknownInquiryError on a missing row; we re-raise our
-        # own type so the router can map it cleanly.
+        # 3. Look up the inquiry first so the audit row can carry a
+        # search-id reference. ``investigacao.create_busca`` already
+        # rejects a missing inquiry, but doing the lookup here lets us
+        # raise the orchestrator's typed error (mapped to 404 by the
+        # router).
         from database.models import Inquiry  # noqa: PLC0415
 
         inquiry = db.query(Inquiry).filter(Inquiry.code == canonical_inquiry).one_or_none()
         if inquiry is None:
             raise UnknownInquiryError(f"inquiry not found for number {canonical_inquiry}")
 
-        # Forward the full criteria list (CPF goes in as a criterion so
-        # downstream code has a uniform structured search shape).
+        # 4. Persist the Search + criteria atomically. CPF is forwarded
+        # as a structured criterion so downstream consumers have a
+        # uniform shape.
         criteria_with_cpf: list[dict[str, Any]] = [
             {"criterion_type": "cpf", "criterion_value": canonical_cpf},
             *criterios,
@@ -156,13 +162,36 @@ def start_search(
             criterios=criteria_with_cpf,
         )
 
-        # 5. Mark dispatched. The polling endpoint surfaces this so a
+        # 5. Audit BEFORE Celery dispatch. The row carries the search id
+        # so the status endpoint surfaces it on read. Includes the IP /
+        # UA from the request context so the trail is complete. LGPD:
+        # only the last 4 CPF digits land in the trail — never the full
+        # number.
+        details_audit: dict[str, Any] = {
+            "inquiry_number": canonical_inquiry,
+            "cpf_last_4": canonical_cpf[-4:],
+            "criteria_count": len(criterios),
+            "role": role,
+        }
+        record_audit(
+            db,
+            actor=f"user:{user.id}",
+            action="search.orchestrate.dispatch",
+            target_table="searches",
+            target_id=search.id,
+            user_id=user.id,
+            ip=ip,
+            user_agent=user_agent,
+            details=details_audit,
+        )
+
+        # 7. Mark dispatched. The polling endpoint surfaces this so a
         # client that hits /api/searches/{id}/status sees the orchestrator
         # has handed off to the worker chain.
         search.status = "dispatched"
         db.flush()
 
-        # 6. Publish SEARCH_STARTED so any SSE subscriber (#18) sees
+        # 8. Publish SEARCH_STARTED so any SSE subscriber (#18) sees
         # the lifecycle begin without polling.
         publish_event(
             publisher,
@@ -232,3 +261,196 @@ def _build_dispatch_payload(
         },
         "media": [],
     }
+
+
+# Redis key pattern used by the (eventual) scraper workers to publish
+# their per-worker status. Pattern: ``task:{search_id}:status:{name}``.
+# The orchestrator's status endpoint just reads them; the scrapers
+# write them as part of their workflow. Keeps the layout stable so
+# the assignees' branch (web_crawlers_/) can fold in without rework.
+_WORKER_STATUS_KEY_PREFIX = "task"
+_WORKER_STATUS_KEY_SUFFIX = "status"
+
+
+class _RedisReadProtocol:
+    """Subset of redis-py used by the read-side endpoints."""
+
+    def keys(self, pattern: str) -> list[bytes | str]: ...
+    def get(self, name: str) -> bytes | str | None: ...
+
+
+def _worker_status_pattern(search_id: int) -> str:
+    return f"{_WORKER_STATUS_KEY_PREFIX}:{search_id}:{_WORKER_STATUS_KEY_SUFFIX}:*"
+
+
+def _worker_name_from_key(key: str | bytes, search_id: int) -> str:
+    """Extract the trailing scraper-name segment from a status key."""
+    raw = key.decode() if isinstance(key, bytes) else key
+    prefix = f"{_WORKER_STATUS_KEY_PREFIX}:{search_id}:{_WORKER_STATUS_KEY_SUFFIX}:"
+    return raw.removeprefix(prefix)
+
+
+def _decode_worker_status(value: str | bytes | None) -> dict[str, Any]:
+    """Decode a Redis status value to dict, tolerating partial payloads."""
+    if value is None:
+        return {}
+    raw = value.decode() if isinstance(value, bytes) else value
+    try:
+        decoded = json.loads(raw)
+    except (TypeError, ValueError):
+        # Defensive: a malformed value shouldn't break the whole
+        # endpoint. Surface it as a generic error status so the
+        # operator notices.
+        return {"status": "error", "raw": raw}
+    if not isinstance(decoded, dict):
+        return {"status": "error", "raw": raw}
+    return decoded
+
+
+def get_search_status(
+    db: Session,
+    search_id: int,
+    *,
+    redis_client: _RedisReadProtocol | None = None,
+    audit_limit: int = 50,
+) -> dict[str, Any]:
+    """Aggregate the orchestrator's view of a search.
+
+    Returns a dict shaped as::
+
+        {
+            "search_id": int,
+            "status": str,
+            "fetched_at": iso8601,
+            "workers": {<scraper_name>: {<status fields>}},
+            "audit_trail": [{action, actor, created_at, payload}, ...],
+        }
+
+    ``workers`` keys come from Redis (``task:{search_id}:status:*``)
+    populated by the scraper workers. When no per-worker keys exist
+    (typical in tests, or before scraper integration lands) the dict is
+    empty — the audit trail still tells the story.
+
+    Raises :class:`UnknownSearchError` if the search id is unknown so
+    the router can surface 404 cleanly.
+    """
+    search = db.get(Search, search_id)
+    if search is None:
+        raise UnknownSearchError(f"searches id={search_id} not found")
+
+    workers: dict[str, dict[str, Any]] = {}
+    if redis_client is not None:
+        try:
+            keys = list(redis_client.keys(_worker_status_pattern(search_id)))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("orchestrator_redis_keys_failed", error=str(exc))
+            keys = []
+        for key in keys:
+            name = _worker_name_from_key(key, search_id)
+            value = redis_client.get(key.decode() if isinstance(key, bytes) else key)
+            workers[name] = _decode_worker_status(value)
+
+    # ``record_audit`` writes the search reference into
+    # ``entity_type`` + ``entity_id`` (string columns) rather than the
+    # typed ``search_id`` FK. Match on both shapes so older rows that
+    # also populated ``search_id`` directly still surface — covers
+    # forward-and-back compatibility with the audit-service evolution.
+    search_id_str = str(search_id)
+    audit_stmt = (
+        select(AuditLog)
+        .where(
+            (AuditLog.search_id == search_id)
+            | ((AuditLog.entity_type == "searches") & (AuditLog.entity_id == search_id_str))
+        )
+        .order_by(AuditLog.created_at.desc())
+        .limit(audit_limit)
+    )
+    audit_trail = [
+        {
+            "action": row.action,
+            "actor": row.actor,
+            "created_at": row.created_at,
+            "payload": row.payload,
+        }
+        for row in db.execute(audit_stmt).scalars()
+    ]
+
+    return {
+        "search_id": search.id,
+        "status": search.status,
+        "fetched_at": datetime.now(UTC),
+        "workers": workers,
+        "audit_trail": audit_trail,
+    }
+
+
+def get_search_results(db: Session, search_id: int) -> dict[str, Any]:
+    """Return aggregated results for a completed search.
+
+    Raises :class:`UnknownSearchError` for missing rows and
+    :class:`ResultsNotReadyError` for searches that are still running
+    (router maps to 409). Composes
+    :func:`src.dossier.preparar_dados_para_relatorio` so the response
+    shape matches what the PDF engine consumes.
+    """
+    search = db.get(Search, search_id)
+    if search is None:
+        raise UnknownSearchError(f"searches id={search_id} not found")
+
+    if search.status not in _RESULTS_READY_STATUSES:
+        raise ResultsNotReadyError(f"search {search_id} is still {search.status!r}; results not ready")
+
+    payload = preparar_dados_para_relatorio(db, search_id)
+    payload["status"] = search.status  # caller knows whether this is full or partial
+    return payload
+
+
+def handle_partial_completion(
+    db: Session,
+    search_id: int,
+    *,
+    publisher: KafkaEventPublisher | None = None,
+    timeout_seconds: int,
+) -> Search | None:
+    """Flip a stuck search to ``partial`` and broadcast SEARCH_COMPLETED.
+
+    Idempotent: only transitions from ``running`` / ``dispatched`` to
+    ``partial``. Returns the updated row, or ``None`` if the search
+    doesn't exist or has already reached a terminal state. Used by the
+    timeout watchdog (#21 §4) and exposed for tests.
+    """
+    search = db.get(Search, search_id)
+    if search is None:
+        return None
+    if search.status not in {"running", "dispatched"}:
+        # Already terminal — don't downgrade ``completed`` to ``partial``.
+        return None
+
+    previous_status = search.status
+    search.status = "partial"
+    db.flush()
+
+    record_audit(
+        db,
+        actor="system:orchestration",
+        action="search.partial_completion",
+        target_table="searches",
+        target_id=search.id,
+        ip=None,
+        user_agent=None,
+        details={
+            "from": previous_status,
+            "timeout_seconds": timeout_seconds,
+        },
+    )
+
+    publish_event(
+        publisher,
+        event_type=EventType.SEARCH_COMPLETED,
+        search_id=search.id,
+        details={
+            "partial": True,
+            "timeout_seconds": timeout_seconds,
+        },
+    )
+    return search
