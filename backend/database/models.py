@@ -338,8 +338,29 @@ class Dossier(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
+class Notification(Base):
+    """Outgoing notification dispatched by the system (email | webhook | in_app).
+
+    Maps to NOTIFICACAO in the modelling document. The ``tipo`` column is
+    renamed to ``notification_type`` on both Python and DB sides to avoid
+    shadowing Python's ``type`` builtin (Ruff A002/A003 risk) — the only
+    deviation from the modelling doc.
+    """
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    notification_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
 # Tables in the modelling document that are deferred to follow-up issues. Each
 # becomes a model + Alembic migration when its consuming epic schedules it.
 #
 # TODO(issue-#105): FONTE -> sources (scraper catalogue, used by Web Crawlers epic)
-# TODO(issue-#109): NOTIFICACAO -> notifications (outgoing notifications log)
