@@ -22,10 +22,11 @@ from pydantic import ValidationError
 from storage.services import fazer_upload_evidencia
 
 from database.connection import SessionLocal
-from database.models import AuditLog, Evidence, Person
+from database.models import AuditLog, Evidence
 from src.core.celery_app import app
 from src.etl import confidence, dedupe, entities, minimize, normalize
 from src.etl.schemas import ScraperResult
+from src.persons.service import process_person
 from src.queue.etl_base import BaseETLTask
 
 logger = structlog.get_logger(__name__)
@@ -233,8 +234,10 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
             evidence_ids.append(ev.id)
 
         person_ids: list[int] = []
+        source = state.get("source") or "default"
         for person in state.get("persons", []):
-            person_ids.append(_upsert_person(session, search_id, person))
+            row = process_person(session, search_id, person, source=source)
+            person_ids.append(row.id)
 
         for entry in state.get("stage_audit", []):
             session.add(
@@ -270,50 +273,6 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
         raise
     finally:
         session.close()
-
-
-def _upsert_person(session, search_id: int, person: dict[str, Any]) -> int:
-    dedup_key = person.get("name_dedup_key") or normalize.name_dedup_key(person.get("full_name", ""))
-    existing: Person | None = None
-    if dedup_key:
-        existing = (
-            session.query(Person).filter(Person.search_id == search_id, Person.name_dedup_key == dedup_key).first()
-        )
-
-    if existing is None:
-        row = Person(
-            search_id=search_id,
-            full_name_normalized=person.get("full_name", ""),
-            name_dedup_key=dedup_key,
-            names_aliases=person.get("aliases", []),
-            phones=person.get("phones", []),
-            emails=person.get("emails", []),
-            addresses=person.get("addresses", []),
-            extras=person.get("extras", {}),
-            confidence_score=float(person.get("confidence_score", 0.0)),
-        )
-        session.add(row)
-        session.flush()
-        return row.id
-
-    existing.names_aliases = _union(existing.names_aliases, person.get("aliases", []))
-    existing.phones = _union(existing.phones, person.get("phones", []))
-    existing.emails = _union(existing.emails, person.get("emails", []))
-    existing.addresses = _union(existing.addresses, person.get("addresses", []))
-    existing.extras = {**(existing.extras or {}), **person.get("extras", {})}
-    new_score = float(person.get("confidence_score", 0.0))
-    if new_score > float(existing.confidence_score):
-        existing.confidence_score = new_score
-    session.flush()
-    return existing.id
-
-
-def _union(a: list | None, b: list | None) -> list:
-    seen: dict[Any, None] = {}
-    for item in (*(a or []), *(b or [])):
-        if item not in seen:
-            seen[item] = None
-    return list(seen.keys())
 
 
 def run_pipeline(scraper_result_dict: dict[str, Any]) -> Any:

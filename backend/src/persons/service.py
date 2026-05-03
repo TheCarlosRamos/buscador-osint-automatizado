@@ -14,10 +14,10 @@ convention and return ORM objects (not DTOs):
 - :func:`get_persons_by_search` — straightforward query helper.
 
 Reuses utilities already available in :mod:`src.etl.normalize`,
-:mod:`src.etl.dedupe`, and :mod:`src.etl.confidence`. The existing
-``_upsert_person`` helper in :mod:`src.queue.etl_tasks` predates this service
-and inlines the same logic — migrating it to call this service is intentionally
-out of scope so the PR stays additive (TODO follow-up).
+:mod:`src.etl.dedupe`, and :mod:`src.etl.confidence`. The ETL pipeline's
+``load`` task in :mod:`src.queue.etl_tasks` calls this service directly
+(migration done by #124); when an upstream stage already computed a
+``confidence_score``, the service preserves it rather than recomputing.
 
 English ↔ Portuguese mapping (vs. ``documentation/database/MODELAGEM_BANCO_DADOS.md``):
 
@@ -155,7 +155,15 @@ def process_person(
     if existing is not None:
         return merge_existing_person(db, existing, extracted_for_key, source=source)
 
-    confidence = compute_confidence(extracted_for_key, source)
+    # Honour a pre-computed confidence_score when the caller supplied one
+    # (typical for the ETL pipeline, whose ``transform_confidence`` stage
+    # already ran). Fall back to recomputing only when absent — otherwise
+    # this service would silently overwrite the pipeline's value.
+    pre_computed = extracted.get("confidence_score")
+    if pre_computed is None:
+        confidence = compute_confidence(extracted_for_key, source)
+    else:
+        confidence = float(pre_computed)
     extras = dict(extracted.get("extras") or {})
     extras["_sources"] = [source] if source else []
 
@@ -222,7 +230,15 @@ def merge_existing_person(
     existing.addresses = merged["addresses"]
     existing.extras = {**merged["extras"], "_sources": sources_seen}
 
-    new_score = compute_confidence(candidate, source)
+    # Honour a pre-computed candidate confidence_score when supplied (same
+    # rationale as :func:`process_person`): the ETL pipeline's
+    # ``transform_confidence`` stage runs before ``load`` and the resulting
+    # value should not be silently overwritten.
+    pre_computed = new_data.get("confidence_score")
+    if pre_computed is None:
+        new_score = compute_confidence(candidate, source)
+    else:
+        new_score = float(pre_computed)
     base = max(float(existing.confidence_score or 0.0), new_score)
     bumped = base + (_CONFIDENCE_BUMP_NEW_SOURCE if new_source_seen else 0.0)
     existing.confidence_score = round(min(_CONFIDENCE_MAX, bumped), 3)

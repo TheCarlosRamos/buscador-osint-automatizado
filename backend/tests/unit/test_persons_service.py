@@ -219,6 +219,60 @@ class TestMergeExistingPerson:
         assert float(person.confidence_score) <= 1.0
 
 
+class TestPreComputedConfidence:
+    """Honour an existing ``confidence_score`` in the input dict (#124).
+
+    The ETL pipeline runs ``transform_confidence`` before ``load`` and the
+    resulting score should not be silently overwritten when ``process_person``
+    persists the row.
+    """
+
+    def test_process_person_keeps_pre_computed_score_on_insert(self, db: Session, search: Search):
+        person = process_person(
+            db,
+            search.id,
+            {
+                "full_name": "Alice",
+                "cpf": "12345678909",
+                "confidence_score": 0.875,  # already computed by the pipeline
+            },
+            source="dodf",
+        )
+        # Stored within Numeric(4,3) precision; compare as float.
+        assert float(person.confidence_score) == pytest.approx(0.875, abs=0.001)
+
+    def test_process_person_recomputes_when_absent(self, db: Session, search: Search):
+        # No confidence_score in the dict -> service computes from source weight
+        # × completeness, same as before this PR.
+        person = process_person(
+            db,
+            search.id,
+            {"full_name": "Bob", "cpf": "11122233344"},
+            source="dodf",
+        )
+        # ``compute_confidence`` returns > 0 for any filled field; pin the
+        # behaviour without re-deriving the magic number here.
+        assert float(person.confidence_score) > 0
+
+    def test_merge_uses_candidate_pre_computed_score(self, db: Session, search: Search):
+        # First insert with score 0.5
+        process_person(
+            db,
+            search.id,
+            {"full_name": "Carol", "cpf": "22233344455", "confidence_score": 0.5},
+            source="dodf",
+        )
+        # Second hit on the SAME source (no +0.05 bump) with a higher
+        # pre-computed score → max(0.5, 0.7) = 0.7
+        merged = process_person(
+            db,
+            search.id,
+            {"full_name": "Carol", "cpf": "22233344455", "confidence_score": 0.7},
+            source="dodf",
+        )
+        assert float(merged.confidence_score) == pytest.approx(0.7, abs=0.001)
+
+
 class TestGetPersonsBySearch:
     def test_returns_only_matching_search(self, db: Session, search: Search):
         process_person(db, search.id, {"full_name": "A", "cpf": "11111111111"}, source="dodf")
