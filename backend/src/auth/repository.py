@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from database.models import AuditLog, User, UserSession
+from database.models import User, UserSession
 
 
 class UserAlreadyExistsError(ValueError):
@@ -187,22 +187,3 @@ def revoke_session_by_id(db: Session, session_id: int) -> bool:
         .values(revoked_at=datetime.now(UTC))
     )
     return (result.rowcount or 0) > 0
-
-
-def write_audit(
-    db: Session,
-    actor: str,
-    action: str,
-    payload: dict,
-    entity_type: str | None = None,
-    entity_id: str | None = None,
-) -> None:
-    db.add(
-        AuditLog(
-            actor=actor,
-            action=action,
-            entity_type=entity_type,
-            entity_id=entity_id,
-            payload=payload,
-        )
-    )

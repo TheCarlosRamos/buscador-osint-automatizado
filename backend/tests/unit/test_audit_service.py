@@ -115,6 +115,53 @@ class TestRecordAudit:
         assert row.payload["ip"] == "192.0.2.5"
         assert row.payload["user_agent"] == "real-ua"
 
+    def test_explicit_actor_overrides_user_id(self, db: Session):
+        # System actions need a custom actor string ("system:etl",
+        # "system:bootstrap"). When supplied, ``actor`` wins over any
+        # ``user_id`` derivation (#126).
+        row = record_audit(
+            db,
+            actor="system:etl",
+            action="etl.load",
+            target_table="searches",
+            target_id=99,
+            ip=None,
+            user_agent=None,
+            details={"evidence_ids": [1, 2, 3]},
+        )
+
+        assert row.actor == "system:etl"
+        assert row.payload["evidence_ids"] == [1, 2, 3]
+
+    def test_explicit_actor_wins_over_user_id_when_both_supplied(self, db: Session):
+        # Belt-and-suspenders: even if a caller passes both, the explicit
+        # actor label is what gets stored.
+        row = record_audit(
+            db,
+            actor="system:bootstrap",
+            user_id=42,
+            action="user_created",
+            target_table="users",
+            target_id=99,
+            ip=None,
+            user_agent=None,
+        )
+
+        assert row.actor == "system:bootstrap"
+
+    def test_neither_actor_nor_user_id_defaults_to_anonymous(self, db: Session):
+        # Re-pin the default-anonymous behaviour now that ``user_id`` is also
+        # an optional parameter.
+        row = record_audit(
+            db,
+            action="probe",
+            target_table="users",
+            ip=None,
+            user_agent=None,
+        )
+
+        assert row.actor == "anonymous"
+
     def test_returned_row_is_flushed_with_id(self, db: Session):
         row = record_audit(
             db,

@@ -22,7 +22,8 @@ from pydantic import ValidationError
 from storage.services import fazer_upload_evidencia
 
 from database.connection import SessionLocal
-from database.models import AuditLog, Evidence
+from database.models import Evidence
+from src.audit.service import record_audit
 from src.core.celery_app import app
 from src.etl import confidence, dedupe, entities, minimize, normalize
 from src.etl.schemas import ScraperResult
@@ -240,25 +241,25 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
             person_ids.append(row.id)
 
         for entry in state.get("stage_audit", []):
-            session.add(
-                AuditLog(
-                    search_id=search_id,
-                    actor="system:etl",
-                    action=entry["action"],
-                    entity_type="Search",
-                    entity_id=str(search_id),
-                    payload={**entry["payload"], "at": entry["at"]},
-                )
-            )
-        session.add(
-            AuditLog(
-                search_id=search_id,
+            record_audit(
+                session,
                 actor="system:etl",
-                action="etl.load",
-                entity_type="Search",
-                entity_id=str(search_id),
-                payload={"evidence_ids": evidence_ids, "person_ids": person_ids},
+                action=entry["action"],
+                target_table="searches",
+                target_id=search_id,
+                ip=None,
+                user_agent=None,
+                details={**entry["payload"], "at": entry["at"]},
             )
+        record_audit(
+            session,
+            actor="system:etl",
+            action="etl.load",
+            target_table="searches",
+            target_id=search_id,
+            ip=None,
+            user_agent=None,
+            details={"evidence_ids": evidence_ids, "person_ids": person_ids},
         )
         session.commit()
         return {

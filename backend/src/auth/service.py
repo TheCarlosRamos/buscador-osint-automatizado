@@ -14,6 +14,7 @@ import structlog
 from sqlalchemy.orm import Session
 
 from database.models import Role, User, UserStatus
+from src.audit.service import record_audit
 from src.auth import repository as repo
 from src.auth import security
 from src.auth.schemas import TokenPair
@@ -150,51 +151,57 @@ def authenticate_user(
     user = repo.get_user_by_email(db, email)
 
     if user is None:
-        repo.write_audit(
+        record_audit(
             db,
-            actor="anonymous",
             action="login_failed",
-            payload={"email": email, "reason": "unknown_email", "ip": ctx.ip, "user_agent": ctx.user_agent},
+            target_table="users",
+            ip=ctx.ip,
+            user_agent=ctx.user_agent,
+            details={"email": email, "reason": "unknown_email"},
         )
         raise AuthError("invalid_credentials", status_code=401)
 
     if user.status != "active":
-        repo.write_audit(
+        record_audit(
             db,
-            actor=f"user:{user.id}",
+            user_id=user.id,
             action="login_failed",
-            payload={"reason": "account_disabled", "ip": ctx.ip, "user_agent": ctx.user_agent},
-            entity_type="User",
-            entity_id=str(user.id),
+            target_table="users",
+            target_id=user.id,
+            ip=ctx.ip,
+            user_agent=ctx.user_agent,
+            details={"reason": "account_disabled"},
         )
         raise AuthError("account_disabled", status_code=403)
 
     if _is_locked(user):
-        repo.write_audit(
+        record_audit(
             db,
-            actor=f"user:{user.id}",
+            user_id=user.id,
             action="login_failed",
-            payload={"reason": "account_locked", "ip": ctx.ip, "user_agent": ctx.user_agent},
-            entity_type="User",
-            entity_id=str(user.id),
+            target_table="users",
+            target_id=user.id,
+            ip=ctx.ip,
+            user_agent=ctx.user_agent,
+            details={"reason": "account_locked"},
         )
         raise AuthError("account_locked", status_code=423)
 
     if not security.verify_password(password, user.password_hash):
         locked = repo.record_failed_login(db, user, settings.failed_login_threshold, settings.lockout_minutes)
-        repo.write_audit(
+        record_audit(
             db,
-            actor=f"user:{user.id}",
+            user_id=user.id,
             action="login_failed",
-            payload={
+            target_table="users",
+            target_id=user.id,
+            ip=ctx.ip,
+            user_agent=ctx.user_agent,
+            details={
                 "reason": "wrong_password",
                 "failed_count": user.failed_login_count,
                 "locked": locked,
-                "ip": ctx.ip,
-                "user_agent": ctx.user_agent,
             },
-            entity_type="User",
-            entity_id=str(user.id),
         )
         # Persist the failed-attempt bookkeeping before raising so the lockout
         # counter and audit row survive the router's HTTPException rollback.
@@ -226,13 +233,14 @@ def login(
 ) -> TokenPair:
     user = authenticate_user(db, email, password, settings, ctx, emitter)
     pair = _issue_token_pair(db, user, settings, secret, ctx)
-    repo.write_audit(
+    record_audit(
         db,
-        actor=f"user:{user.id}",
+        user_id=user.id,
         action="login",
-        payload={"ip": ctx.ip, "user_agent": ctx.user_agent},
-        entity_type="User",
-        entity_id=str(user.id),
+        target_table="users",
+        target_id=user.id,
+        ip=ctx.ip,
+        user_agent=ctx.user_agent,
     )
     logger.info("login_success", user_id=user.id, role=user.role)
     return pair
@@ -256,13 +264,14 @@ def refresh(
         raise AuthError("invalid_refresh_token", status_code=401)
 
     pair = _issue_token_pair(db, user, settings, secret, ctx)
-    repo.write_audit(
+    record_audit(
         db,
-        actor=f"user:{user.id}",
+        user_id=user.id,
         action="refresh",
-        payload={"ip": ctx.ip, "user_agent": ctx.user_agent},
-        entity_type="User",
-        entity_id=str(user.id),
+        target_table="users",
+        target_id=user.id,
+        ip=ctx.ip,
+        user_agent=ctx.user_agent,
     )
     return pair
 
@@ -271,13 +280,15 @@ def logout(db: Session, refresh_token: str, actor_user_id: int, ctx: RequestCont
     """Idempotent: missing or already-revoked tokens still return 204."""
     token_hash = security.hash_refresh_token(refresh_token)
     revoked = repo.revoke_session_by_token_hash(db, token_hash)
-    repo.write_audit(
+    record_audit(
         db,
-        actor=f"user:{actor_user_id}",
+        user_id=actor_user_id,
         action="logout",
-        payload={"revoked": revoked, "ip": ctx.ip, "user_agent": ctx.user_agent},
-        entity_type="User",
-        entity_id=str(actor_user_id),
+        target_table="users",
+        target_id=actor_user_id,
+        ip=ctx.ip,
+        user_agent=ctx.user_agent,
+        details={"revoked": revoked},
     )
 
 
@@ -290,13 +301,15 @@ def admin_reset_password(
     ctx: RequestContext,
 ) -> None:
     if not security.verify_password(admin_password_confirmation, admin.password_hash):
-        repo.write_audit(
+        record_audit(
             db,
-            actor=f"user:{admin.id}",
+            user_id=admin.id,
             action="admin_password_reset_denied",
-            payload={"target_user_id": target_user_id, "reason": "admin_password_invalid", "ip": ctx.ip},
-            entity_type="User",
-            entity_id=str(target_user_id),
+            target_table="users",
+            target_id=target_user_id,
+            ip=ctx.ip,
+            user_agent=ctx.user_agent,
+            details={"target_user_id": target_user_id, "reason": "admin_password_invalid"},
         )
         raise AuthError("admin_password_invalid", status_code=401)
 
@@ -306,13 +319,15 @@ def admin_reset_password(
 
     repo.update_user_password(db, target.id, security.hash_password(new_password))
     repo.revoke_active_sessions(db, target.id)
-    repo.write_audit(
+    record_audit(
         db,
-        actor=f"user:{admin.id}",
+        user_id=admin.id,
         action="admin_password_reset",
-        payload={"target_user_id": target.id, "ip": ctx.ip, "user_agent": ctx.user_agent},
-        entity_type="User",
-        entity_id=str(target.id),
+        target_table="users",
+        target_id=target.id,
+        ip=ctx.ip,
+        user_agent=ctx.user_agent,
+        details={"target_user_id": target.id},
     )
     logger.info("admin_password_reset", admin_id=admin.id, target_user_id=target.id)
 
@@ -351,13 +366,15 @@ def create_user(
         role=role_enum.value,
         status=status_enum.value,
     )
-    repo.write_audit(
+    record_audit(
         db,
         actor=actor,
         action="user_created",
-        payload={"role": role_enum.value, "status": status_enum.value},
-        entity_type="User",
-        entity_id=str(user.id),
+        target_table="users",
+        target_id=user.id,
+        ip=None,
+        user_agent=None,
+        details={"role": role_enum.value, "status": status_enum.value},
     )
     logger.info("user_created", user_id=user.id, role=role_enum.value)
     return user
@@ -388,13 +405,15 @@ def update_user_status(
     if user is None:
         raise ValueError("user_not_found")
 
-    repo.write_audit(
+    record_audit(
         db,
         actor=actor,
         action="user_status_changed",
-        payload={"new_status": new_status},
-        entity_type="User",
-        entity_id=str(user.id),
+        target_table="users",
+        target_id=user.id,
+        ip=None,
+        user_agent=None,
+        details={"new_status": new_status},
     )
     logger.info("user_status_changed", user_id=user.id, new_status=new_status)
     return user

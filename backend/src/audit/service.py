@@ -20,10 +20,19 @@ codebase convention is English with the mapping spelled out here):
     id_evidencia       -> evidence_id         -> ``evidence_id`` (FK column added by #75 / migration 0009)
     detalhes           -> details             -> merged into ``payload`` (does not overwrite ``ip`` / ``user_agent``)
 
-Existing audit-write call sites in :mod:`src.auth.repository` and
-:mod:`src.queue.etl_tasks` are intentionally left untouched in this PR —
-migrating them to the service is a follow-up so the introduction stays purely
-additive.
+Actor resolution — :func:`record_audit` accepts both:
+
+- ``user_id=42`` → ``actor="user:42"`` (the default for human-initiated actions)
+- ``actor="system:etl"`` → used verbatim (for machine-initiated actions where
+  there is no human user_id, e.g. ETL pipeline writes, bootstrap migrations)
+- neither → ``actor="anonymous"`` (the login-with-unknown-email case)
+
+When both ``actor`` and ``user_id`` are given, the explicit ``actor`` wins so
+callers who mix system-action attribution with a triggering user can pick the
+exact label they want.
+
+The auth and ETL audit-write call sites have been migrated to this service
+(#126 / closed). The repository helper ``repo.write_audit`` is gone.
 """
 
 from __future__ import annotations
@@ -44,11 +53,12 @@ logger = structlog.get_logger(__name__)
 def record_audit(
     db: Session,
     *,
-    user_id: int | None,
     action: str,
     target_table: str,
     ip: str | None,
     user_agent: str | None,
+    actor: str | None = None,
+    user_id: int | None = None,
     target_id: int | None = None,
     evidence_id: int | None = None,
     details: dict[str, Any] | None = None,
@@ -61,6 +71,12 @@ def record_audit(
     "código utiliza a Session atual"). The returned object is flushed but
     not committed.
 
+    Actor resolution: ``actor`` if explicitly provided (e.g. ``"system:etl"``);
+    else ``f"user:{user_id}"`` if ``user_id`` is provided; else
+    ``"anonymous"``. Explicit ``actor`` always wins so callers who attribute a
+    system action to a triggering user can still pick the canonical actor
+    label.
+
     The ``details`` dict is merged into ``payload`` after ``ip`` and
     ``user_agent`` are written — keys named ``ip`` or ``user_agent`` inside
     ``details`` will be silently overridden by the explicit parameters so the
@@ -71,7 +87,8 @@ def record_audit(
     payload["ip"] = ip
     payload["user_agent"] = user_agent
 
-    actor = f"user:{user_id}" if user_id is not None else "anonymous"
+    if actor is None:
+        actor = f"user:{user_id}" if user_id is not None else "anonymous"
 
     row = AuditLog(
         actor=actor,
