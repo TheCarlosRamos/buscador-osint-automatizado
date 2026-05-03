@@ -30,6 +30,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     true,
 )
 from sqlalchemy import Enum as SAEnum
@@ -166,6 +167,32 @@ class Person(Base):
     )
 
     search: Mapped[Search] = relationship("Search", back_populates="persons")
+
+
+class PersonLink(Base):
+    """Edge in the cross-search person graph (#54).
+
+    When two ``Person`` rows from sibling searches in the same inquiry
+    refer to the same individual, the link-builder inserts an ordered
+    pair here. ``get_canonical_person`` walks the graph to resolve any
+    person to its connected component's canonical id (the smallest id
+    in the component).
+
+    Pairs are stored ordered (``person_a_id < person_b_id``) so the
+    UNIQUE constraint catches both directions of the same edge.
+    Append-only — see :func:`migrations.versions.0017_person_links`.
+    """
+
+    __tablename__ = "person_links"
+    __table_args__ = (UniqueConstraint("person_a_id", "person_b_id", name="uq_person_links_pair"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    person_a_id: Mapped[int] = mapped_column(ForeignKey("persons.id", ondelete="CASCADE"), nullable=False, index=True)
+    person_b_id: Mapped[int] = mapped_column(ForeignKey("persons.id", ondelete="CASCADE"), nullable=False, index=True)
+    inquiry_id: Mapped[int | None] = mapped_column(ForeignKey("inquiries.id"), nullable=True, index=True)
+    similarity_score: Mapped[float] = mapped_column(Numeric(4, 3), nullable=False)
+    algorithm: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
 class AuditLog(Base):

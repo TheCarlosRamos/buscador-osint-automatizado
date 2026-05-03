@@ -335,6 +335,43 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
         session.close()
 
 
+@app.task(base=BaseETLTask, name="src.queue.etl.build_person_graph", bind=True)
+def build_person_graph(self, load_result: dict[str, Any]) -> dict[str, Any]:
+    """Cross-search person-graph linkage (#54).
+
+    Chained after :func:`load`; receives the load result dict and runs
+    :func:`src.persons.graph.build_links_for_search` against the freshly-
+    persisted persons. Idempotent — re-running on the same search
+    yields no new links because of the UNIQUE constraint on the
+    ordered pair.
+    """
+    search_id = load_result.get("search_id")
+    if not search_id:
+        return {"links_created": 0, "search_id": None}
+
+    from src.persons.graph import build_links_for_search  # noqa: PLC0415
+
+    session = SessionLocal()
+    try:
+        new_link_ids = build_links_for_search(session, int(search_id))
+        session.commit()
+    except Exception as exc:
+        session.rollback()
+        logger.error("etl_build_person_graph_failed", error=str(exc), search_id=search_id)
+        # Don't retry — the link-builder is idempotent and the next ETL
+        # run will catch up. We don't want to wedge the chain on a
+        # transient DB blip.
+        return {"links_created": 0, "search_id": search_id, "error": str(exc)[:256]}
+    finally:
+        session.close()
+
+    return {
+        **load_result,
+        "links_created": len(new_link_ids),
+        "link_ids": new_link_ids,
+    }
+
+
 def run_pipeline(scraper_result_dict: dict[str, Any]) -> Any:
     """Public entrypoint: enqueues the full chain.
 
@@ -349,4 +386,5 @@ def run_pipeline(scraper_result_dict: dict[str, Any]) -> Any:
         transform_minimize.s(),
         transform_confidence.s(),
         load.s(),
+        build_person_graph.s(),
     ).apply_async()
