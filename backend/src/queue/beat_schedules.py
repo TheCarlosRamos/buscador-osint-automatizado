@@ -21,4 +21,11 @@ BEAT_SCHEDULE = {
         "schedule": crontab(hour=2, minute=0),
         "options": {"queue": "default"},
     },
+    # Sustained-queue-growth detector (#148). 60s cadence is responsive enough
+    # to spot a real backup within ``SIEM_QUEUE_GROWTH_TICKS`` minutes.
+    "monitor-queue-depth-growth": {
+        "task": "src.queue.tasks.monitor_queue_depth_growth",
+        "schedule": interval_schedule(run_every=60.0),
+        "options": {"queue": "default"},
+    },
 }

@@ -127,6 +127,12 @@ class SIEMSettings(BaseSettings):
     webhook_url: str = ""
     webhook_timeout_seconds: float = 2.0
 
+    # Sustained-queue-growth alert (#148): emit a Wazuh event when a queue's
+    # depth has been at or above ``queue_depth_threshold`` for the last
+    # ``queue_growth_ticks`` consecutive monitor ticks AND keeps growing.
+    queue_growth_ticks: int = 3
+    queue_depth_threshold: int = 1000
+
 
 class CelerySettings(BaseSettings):
     """Celery application settings."""

@@ -30,6 +30,7 @@ from src.core.config import SIEMSettings
 logger = structlog.get_logger(__name__)
 
 _LOCKOUT_EVENT = "account_locked"
+_QUEUE_GROWTH_EVENT = "queue_depth_growth"
 _ALLOWED_WEBHOOK_SCHEMES = frozenset({"http", "https"})
 
 
@@ -75,6 +76,30 @@ class WazuhEmitter:
 
         if self._settings.transport == "webhook":
             self._post_webhook({"event": _LOCKOUT_EVENT, **fields})
+
+    def emit_queue_depth_growth(
+        self,
+        *,
+        queue_name: str,
+        depth: int,
+        ticks_above_threshold: int,
+        growth_rate: float,
+    ) -> None:
+        """Emit a sustained-queue-growth alert (#148). Never raises.
+
+        Sustained growth on a Celery queue indicates worker saturation —
+        scraper-target outage, worker crash loop, or a flood of scrape
+        requests. Wazuh rule 100006 (level 10) catches this event.
+        """
+        fields: dict[str, Any] = {
+            "queue_name": queue_name,
+            "depth": depth,
+            "ticks_above_threshold": ticks_above_threshold,
+            "growth_rate": growth_rate,
+        }
+        logger.warning(_QUEUE_GROWTH_EVENT, **fields)
+        if self._settings.transport == "webhook":
+            self._post_webhook({"event": _QUEUE_GROWTH_EVENT, **fields})
 
     def _post_webhook(self, payload: dict[str, Any]) -> None:
         url = self._settings.webhook_url

@@ -12,16 +12,28 @@ import redis as redis_lib
 import structlog
 from celery import shared_task
 
-from src.core.config import RedisSettings
+from src.core.config import RedisSettings, SIEMSettings
+from src.observability.wazuh import WazuhEmitter
 from src.queue.health import check_queue_depths, check_redis_health
 from src.queue.monitoring import update_queue_depths
 
 logger = structlog.get_logger(__name__)
 
+# Sliding-window history per queue: list of recent depths, newest first.
+# Stored in Redis to survive worker restarts; bounded to SIEM_QUEUE_GROWTH_TICKS
+# entries via LTRIM with a 1h TTL so a flushed Redis recovers gracefully.
+_QUEUE_DEPTH_HISTORY_KEY_PREFIX = "queue_depth_history:"
+_QUEUE_DEPTH_HISTORY_TTL_SECONDS = 3600
+
 
 def _get_redis_client() -> redis_lib.Redis:
     settings = RedisSettings()
     return redis_lib.from_url(settings.url, decode_responses=True)
+
+
+def _is_monotonically_growing(history: list[int]) -> bool:
+    """Newest-first list. ``True`` when each newer reading is >= the older one."""
+    return all(history[i] >= history[i + 1] for i in range(len(history) - 1))
 
 
 @shared_task(name="src.queue.tasks.health_check_scrapers")
@@ -74,3 +86,51 @@ def data_retention_purge() -> dict[str, object]:
         summary = run_all(session, s3_client=s3_client, bucket=bucket)
     logger.info("data_retention_purge_completed", **{k: str(v) for k, v in summary.items()})
     return summary
+
+
+@shared_task(name="src.queue.tasks.monitor_queue_depth_growth")
+def monitor_queue_depth_growth() -> dict[str, object]:
+    """Trip a Wazuh alert when a queue stays above threshold and keeps growing (#148).
+
+    Each tick: read every known queue's current depth, append it to a Redis
+    list (newest at head, capped at ``SIEM_QUEUE_GROWTH_TICKS`` entries), and
+    if the full window is at-or-above ``SIEM_QUEUE_DEPTH_THRESHOLD`` AND
+    monotonically non-decreasing, emit a ``queue_depth_growth`` event via the
+    Wazuh emitter.
+    """
+    settings = SIEMSettings()
+    client = _get_redis_client()
+    depths = check_queue_depths(client)
+    emitter = WazuhEmitter(settings)
+    fired: list[str] = []
+    window = settings.queue_growth_ticks
+    threshold = settings.queue_depth_threshold
+
+    for queue, depth in depths.items():
+        if depth < 0:  # check_queue_depths returns -1 on Redis error per queue
+            continue
+        key = f"{_QUEUE_DEPTH_HISTORY_KEY_PREFIX}{queue}"
+        client.lpush(key, depth)
+        client.ltrim(key, 0, window - 1)
+        client.expire(key, _QUEUE_DEPTH_HISTORY_TTL_SECONDS)
+
+        history = [int(x) for x in client.lrange(key, 0, -1)]
+        if len(history) < window:
+            continue
+        if all(d >= threshold for d in history) and _is_monotonically_growing(history):
+            growth_rate = (history[0] - history[-1]) / window
+            try:
+                emitter.emit_queue_depth_growth(
+                    queue_name=queue,
+                    depth=depth,
+                    ticks_above_threshold=len(history),
+                    growth_rate=growth_rate,
+                )
+                fired.append(queue)
+            except Exception as exc:  # noqa: BLE001
+                # Wazuh emitter promises "never raises" but defend in depth —
+                # one bad emit must not stop us from evaluating the other queues.
+                logger.warning("queue_depth_alert_emit_failed", queue=queue, error=str(exc))
+
+    logger.info("monitor_queue_depth_growth_completed", depths=depths, alerts_fired=fired)
+    return {"depths": depths, "alerts_fired": fired}
