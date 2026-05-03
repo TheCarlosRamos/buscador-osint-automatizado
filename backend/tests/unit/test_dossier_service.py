@@ -165,6 +165,40 @@ class TestCreateDossier:
         dossier = create_dossier(db, search.id, agent.id, b"x", "RESTRITO")
         assert dossier.classification == "RESTRITO"
 
+    def test_publishes_dossier_generation_started_when_publisher_provided(
+        self, db: Session, monkeypatch: pytest.MonkeyPatch
+    ):
+        """SSE subscribers see the dossier appear (#18). When the caller
+        doesn't pass a publisher (default), nothing is published — the
+        service behaviour is otherwise unchanged."""
+        search = _make_search(db)
+        agent = _make_user(db, email="evt@example.com")
+        _patch_upload(monkeypatch)
+
+        class _RecordingPublisher:
+            def __init__(self) -> None:
+                self.calls: list[dict] = []
+
+            def publish_json(self, topic, payload, key=None):
+                self.calls.append({"topic": topic, "payload": payload, "key": key})
+
+        publisher = _RecordingPublisher()
+        dossier = create_dossier(
+            db,
+            id_busca=search.id,
+            id_gerado_por=agent.id,
+            arquivo_bytes=b"x",
+            classificacao="PUBLIC",
+            publisher=publisher,  # type: ignore[arg-type]
+        )
+
+        assert len(publisher.calls) == 1
+        call = publisher.calls[0]
+        assert call["payload"]["event_type"] == "DOSSIER_GENERATION_STARTED"
+        assert call["payload"]["search_id"] == str(search.id)
+        assert call["payload"]["dossier_id"] == str(dossier.id)
+        assert call["payload"]["details"]["classification"] == "PUBLIC"
+
 
 @pytest.mark.unit
 class TestGetDossierLookups:

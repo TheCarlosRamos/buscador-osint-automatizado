@@ -141,6 +141,34 @@ class TestVerifyEvidence:
         with pytest.raises(UnknownEvidenceError):
             verify_evidence(db, 9999)
 
+    def test_publishes_verdict_when_publisher_provided(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        """SSE subscribers see the verify result (#18). The verdict is a
+        chain-of-custody signal — the dossier UI must surface it
+        immediately rather than waiting for the audit log to sync."""
+        search = _make_search(db)
+        bytes_on_disk = b"hello"
+        ev = _make_evidence(db, search, sha256=hashlib.sha256(bytes_on_disk).hexdigest())
+
+        monkeypatch.setattr(evidence_service, "verify_and_get_evidencia", lambda _path: bytes_on_disk)
+
+        class _RecordingPublisher:
+            def __init__(self) -> None:
+                self.calls: list[dict] = []
+
+            def publish_json(self, topic, payload, key=None):
+                self.calls.append({"topic": topic, "payload": payload})
+
+        publisher = _RecordingPublisher()
+        verdict = verify_evidence(db, ev.id, publisher=publisher)  # type: ignore[arg-type]
+
+        assert verdict == "VALID"
+        assert len(publisher.calls) == 1
+        payload = publisher.calls[0]["payload"]
+        assert payload["event_type"] == "DOSSIER_GENERATION_PROGRESS"
+        assert payload["details"]["stage"] == "evidence_verified"
+        assert payload["details"]["verdict"] == "VALID"
+        assert payload["details"]["evidence_id"] == ev.id
+
     def test_storage_error_distinguishable_from_tampered(self, db: Session, monkeypatch: pytest.MonkeyPatch):
         search = _make_search(db)
         ev = _make_evidence(db, search, sha256="0" * 64)

@@ -49,6 +49,8 @@ from database.models import (
     TemporaryCollectionResult,
 )
 from src.audit import record_audit
+from src.events import EventType, publish_event
+from src.events.kafka import KafkaEventPublisher
 
 logger = structlog.get_logger(__name__)
 
@@ -224,6 +226,8 @@ def create_evidencia(
     id_coletado_por: int,
     arquivo_bytes: bytes,
     metadados: dict[str, Any],
+    *,
+    publisher: KafkaEventPublisher | None = None,
 ) -> Evidence:
     """Capture a binary anchor as an ``Evidence`` row.
 
@@ -287,6 +291,21 @@ def create_evidencia(
             "resultado_id": id_resultado,
             "size_bytes": len(arquivo_bytes),
             "sha256": upload["hash"],
+        },
+    )
+
+    # Progress event so any UI subscribed to the dossier lifecycle can
+    # show "evidence captured" without waiting for the dossier itself.
+    publish_event(
+        publisher,
+        event_type=EventType.DOSSIER_GENERATION_PROGRESS,
+        search_id=resultado.search_id,
+        user_id=id_coletado_por,
+        details={
+            "stage": "evidence_captured",
+            "evidence_id": evidence.id,
+            "sha256": upload["hash"],
+            "size_bytes": len(arquivo_bytes),
         },
     )
     return evidence

@@ -39,6 +39,8 @@ from storage.services import fazer_upload_dossier
 
 from database.models import Dossier, Evidence, Search
 from src.audit import record_audit
+from src.events import EventType, publish_event
+from src.events.kafka import KafkaEventPublisher
 
 logger = structlog.get_logger(__name__)
 
@@ -98,6 +100,8 @@ def create_dossier(
     id_gerado_por: int,
     arquivo_bytes: bytes,
     classificacao: str,
+    *,
+    publisher: KafkaEventPublisher | None = None,
 ) -> Dossier:
     """Persist the metadata anchor for a generated PDF dossier.
 
@@ -155,6 +159,21 @@ def create_dossier(
             "classification": classificacao,
             "size_bytes": dossier.size_bytes,
             "sha256": dossier.sha256,
+        },
+    )
+
+    # Notify SSE subscribers that the dossier exists. Publisher is
+    # optional — call sites that don't have one yet (tests, CLI tools)
+    # pass ``None`` and the helper short-circuits.
+    publish_event(
+        publisher,
+        event_type=EventType.DOSSIER_GENERATION_STARTED,
+        search_id=id_busca,
+        dossier_id=dossier.id,
+        user_id=id_gerado_por,
+        details={
+            "classification": classificacao,
+            "size_bytes": dossier.size_bytes,
         },
     )
     return dossier

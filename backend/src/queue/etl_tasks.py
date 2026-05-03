@@ -26,10 +26,37 @@ from src.audit.service import record_audit
 from src.core.celery_app import app
 from src.etl import confidence, dedupe, entities, minimize, normalize
 from src.etl.schemas import ScraperResult
+from src.events import EventType, publish_event
+from src.events.kafka import KafkaEventPublisher
 from src.persons.service import process_person
 from src.queue.etl_base import BaseETLTask
 
 logger = structlog.get_logger(__name__)
+
+
+# Lazy module-level publisher. Celery workers run in their own process,
+# so they can't share the FastAPI ``app.state.kafka_publisher``. We
+# build one on first use and reuse it for the worker's lifetime;
+# ``Producer`` instances are thread-safe per librdkafka.
+_publisher: KafkaEventPublisher | None = None
+
+
+def _get_publisher() -> KafkaEventPublisher | None:
+    """Build (and cache) a publisher on first use.
+
+    Returns ``None`` if the broker is unreachable so the ETL pipeline
+    keeps working in degraded mode (audit logs are still the source of
+    truth; the SSE stream is opportunistic).
+    """
+    global _publisher
+    if _publisher is not None:
+        return _publisher
+    try:
+        _publisher = KafkaEventPublisher()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("etl_publisher_init_failed", error=str(exc))
+        return None
+    return _publisher
 
 
 def _audit(state: dict[str, Any], action: str, payload: dict[str, Any]) -> None:
@@ -53,7 +80,24 @@ def extract(self, scraper_result_dict: dict[str, Any]) -> dict[str, Any]:
         result = ScraperResult.model_validate(scraper_result_dict)
     except ValidationError as exc:
         logger.error("etl_extract_invalid_scraper_result", error=str(exc))
+        # Best-effort: tell any SSE subscriber the pipeline failed.
+        # The search_id may be missing on malformed input, so we only
+        # publish when it parses successfully enough to surface one.
+        if isinstance(scraper_result_dict, dict) and scraper_result_dict.get("search_id"):
+            publish_event(
+                _get_publisher(),
+                event_type=EventType.ETL_FAILED,
+                search_id=scraper_result_dict["search_id"],
+                details={"stage": "extract", "error": str(exc)[:512]},
+            )
         raise
+
+    publish_event(
+        _get_publisher(),
+        event_type=EventType.ETL_STARTED,
+        search_id=result.search_id,
+        details={"stage": "extract", "media_count": len(result.media)},
+    )
 
     evidence_refs: list[dict[str, Any]] = []
     for media in result.media:
@@ -262,6 +306,15 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
             details={"evidence_ids": evidence_ids, "person_ids": person_ids},
         )
         session.commit()
+        publish_event(
+            _get_publisher(),
+            event_type=EventType.ETL_COMPLETED,
+            search_id=search_id,
+            details={
+                "evidence_count": len(evidence_ids),
+                "person_count": len(person_ids),
+            },
+        )
         return {
             "search_id": search_id,
             "evidence_ids": evidence_ids,
@@ -270,6 +323,12 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         session.rollback()
         logger.error("etl_load_failed", error=str(exc), search_id=state.get("search_id"))
+        publish_event(
+            _get_publisher(),
+            event_type=EventType.ETL_FAILED,
+            search_id=state.get("search_id", 0),
+            details={"stage": "load", "error": str(exc)[:512]},
+        )
         self.retry_with_backoff(exc)
         raise
     finally:

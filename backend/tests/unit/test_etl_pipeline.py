@@ -140,6 +140,43 @@ def test_pipeline_loads_person_evidence_and_audit_rows(sqlite_session, eager_cel
 
 
 @pytest.mark.unit
+def test_pipeline_publishes_etl_started_and_completed_events(sqlite_session, eager_celery, mock_minio, monkeypatch):
+    """ETL stages publish lifecycle events to Kafka so SSE subscribers
+    see ``ETL_STARTED`` (extract) and ``ETL_COMPLETED`` (load) without
+    polling the audit log (#18)."""
+    from src.queue import etl_tasks as etl_tasks_mod
+    from src.queue.etl_tasks import run_pipeline
+
+    class _RecordingPublisher:
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        def publish_json(self, topic, payload, key=None):
+            self.calls.append({"topic": topic, "payload": payload})
+
+    publisher = _RecordingPublisher()
+    monkeypatch.setattr(etl_tasks_mod, "_get_publisher", lambda: publisher)
+
+    result = ScraperResult(
+        search_id=1,
+        inquiry_id=1,
+        source="dodf",
+        source_url="https://example.test/dodf/1",
+        scraped_at=datetime.now(UTC),
+        raw_payload={"persons": [{"full_name": "Ana"}]},
+        media=[],
+    )
+    run_pipeline(result.model_dump(mode="json")).get()
+
+    event_types = [c["payload"]["event_type"] for c in publisher.calls]
+    assert "ETL_STARTED" in event_types
+    assert "ETL_COMPLETED" in event_types
+    # Both keyed on the same search_id so the SSE consumer sees them in
+    # order on the same partition.
+    assert all(c["payload"]["search_id"] == "1" for c in publisher.calls)
+
+
+@pytest.mark.unit
 def test_pipeline_ignores_malformed_media_without_crashing(sqlite_session, eager_celery, mock_minio):
     from src.queue.etl_tasks import run_pipeline
 

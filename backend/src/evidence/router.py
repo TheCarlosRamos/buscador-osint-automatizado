@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -41,6 +41,7 @@ class VerificationResponse(BaseModel):
 
 @router.get("/{evidence_id}/verify", response_model=VerificationResponse)
 def verify_evidence_endpoint(
+    request: Request,
     evidence_id: int,
     db: Session = Depends(get_db),
     _user: User = Depends(_require_investigator),
@@ -50,10 +51,13 @@ def verify_evidence_endpoint(
     Returns 200 with the verdict on success, 404 if the evidence id is
     unknown, 503 if MinIO is unreachable. Each call is recorded in the
     audit log under ``evidence.verify`` with both the stored and the
-    recomputed hash so a forensic reviewer can replay the timeline.
+    recomputed hash so a forensic reviewer can replay the timeline. A
+    progress event is also pushed to the SSE stream so any UI watching
+    the dossier sees the latest verdict in real time (#18).
     """
+    publisher = getattr(request.app.state, "kafka_publisher", None)
     try:
-        verdict = verify_evidence(db, evidence_id)
+        verdict = verify_evidence(db, evidence_id, publisher=publisher)
     except UnknownEvidenceError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except StorageReadError as exc:

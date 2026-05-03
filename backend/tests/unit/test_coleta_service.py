@@ -258,6 +258,50 @@ class TestCreateEvidencia:
                 metadados={"source": "X"},
             )
 
+    def test_publishes_progress_event_when_publisher_provided(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        """SSE subscribers see ``evidence_captured`` progress events (#18)."""
+        search = _make_search(db)
+        durable = _make_durable_result(db, search)
+        user = _make_user(db, email="pub@example.com")
+        monkeypatch.setattr(
+            coleta_service,
+            "fazer_upload_evidencia",
+            lambda id_busca, nome, arquivo_bytes: {
+                "caminho_storage": "p",
+                "hash": hashlib.sha256(arquivo_bytes).hexdigest(),
+                "tsa_token": "T",
+            },
+        )
+
+        class _RecordingPublisher:
+            def __init__(self) -> None:
+                self.calls: list[dict] = []
+
+            def publish_json(self, topic, payload, key=None):
+                self.calls.append({"topic": topic, "payload": payload})
+
+        publisher = _RecordingPublisher()
+        evidence = create_evidencia(
+            db,
+            id_resultado=durable.id,
+            id_coletado_por=user.id,
+            arquivo_bytes=b"abc",
+            metadados={
+                "source": "X",
+                "source_url": "x",
+                "content_type": "text/plain",
+                "nome_arquivo": "x.txt",
+            },
+            publisher=publisher,  # type: ignore[arg-type]
+        )
+
+        assert len(publisher.calls) == 1
+        payload = publisher.calls[0]["payload"]
+        assert payload["event_type"] == "DOSSIER_GENERATION_PROGRESS"
+        assert payload["search_id"] == str(search.id)
+        assert payload["details"]["stage"] == "evidence_captured"
+        assert payload["details"]["evidence_id"] == evidence.id
+
     def test_audit_row_carries_sha_and_evidence_id(self, db: Session, monkeypatch: pytest.MonkeyPatch):
         search = _make_search(db)
         durable = _make_durable_result(db, search)

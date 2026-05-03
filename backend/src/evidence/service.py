@@ -37,6 +37,8 @@ from storage.services import fazer_upload_evidencia, verify_and_get_evidencia
 
 from database.models import Evidence
 from src.audit import record_audit
+from src.events import EventType, publish_event
+from src.events.kafka import KafkaEventPublisher
 
 logger = structlog.get_logger(__name__)
 
@@ -72,7 +74,12 @@ class StorageReadError(EvidenceServiceError):
     """
 
 
-def verify_evidence(db: Session, evidence_id: int) -> VerificationResult:
+def verify_evidence(
+    db: Session,
+    evidence_id: int,
+    *,
+    publisher: KafkaEventPublisher | None = None,
+) -> VerificationResult:
     """Re-hash an evidence's bytes and compare with the stored SHA-256.
 
     Sequence of operations:
@@ -133,6 +140,19 @@ def verify_evidence(db: Session, evidence_id: int) -> VerificationResult:
             stored_sha256=evidence.sha256,
             recomputed_sha256=recomputed_sha,
         )
+
+    # Push the verdict onto the SSE stream so a dossier dashboard can
+    # show the latest verification result without polling.
+    publish_event(
+        publisher,
+        event_type=EventType.DOSSIER_GENERATION_PROGRESS,
+        search_id=evidence.search_id,
+        details={
+            "stage": "evidence_verified",
+            "evidence_id": evidence.id,
+            "verdict": verdict,
+        },
+    )
 
     return verdict
 
