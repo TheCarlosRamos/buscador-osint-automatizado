@@ -88,6 +88,7 @@ class Inquiry(Base):
     code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
     minimization_profile: Mapped[str] = mapped_column(String(32), nullable=False, default="default")
+    responsible_agent_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     searches: Mapped[list[Search]] = relationship("Search", back_populates="inquiry")
@@ -100,6 +101,7 @@ class Search(Base):
     inquiry_id: Mapped[int | None] = mapped_column(ForeignKey("inquiries.id"), nullable=True, index=True)
     query: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="running")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     inquiry: Mapped[Inquiry | None] = relationship("Inquiry", back_populates="searches")
