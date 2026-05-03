@@ -1,0 +1,242 @@
+"""Unit tests for :mod:`src.dossier.service` (issue #74)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from database.connection import Base
+from database.models import (
+    AuditLog,
+    Evidence,
+    Inquiry,
+    Search,
+    User,
+)
+from src.dossier import service as dossier_service
+from src.dossier.service import (
+    DossierAlreadyExistsError,
+    InvalidClassificationError,
+    UnknownSearchError,
+    create_dossier,
+    get_dossier_por_busca,
+    get_dossier_por_id,
+    preparar_dados_para_relatorio,
+)
+
+
+@pytest.fixture
+def db() -> Iterator[Session]:
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=True, future=True)
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def _make_user(db: Session, *, email: str = "agent@example.com") -> User:
+    user = User(
+        name="Agent",
+        email=email,
+        password_hash="placeholder",
+        role="SUPERVISOR",
+        status="active",
+    )
+    db.add(user)
+    db.flush()
+    return user
+
+
+def _make_search(db: Session, *, code: str = "INQ-DO-1") -> Search:
+    inquiry = Inquiry(code=code)
+    db.add(inquiry)
+    db.flush()
+    search = Search(inquiry_id=inquiry.id, query="dossier-query")
+    db.add(search)
+    db.flush()
+    return search
+
+
+def _patch_upload(monkeypatch: pytest.MonkeyPatch, hash_hex: str = "a" * 64) -> dict[str, list]:
+    """Replace ``fazer_upload_dossier`` with a recording stub. Returns a dict
+    with a ``"calls"`` list so tests can assert on what the service handed off."""
+    state: dict[str, list] = {"calls": []}
+
+    def fake(id_busca: int, arquivo_bytes: bytes, nome: str = "relatorio_final.pdf") -> dict:
+        state["calls"].append({"id_busca": id_busca, "size": len(arquivo_bytes), "nome": nome})
+        return {
+            "caminho_storage": f"buscas/{id_busca}/dossies/{nome}",
+            "hash": hash_hex,
+        }
+
+    monkeypatch.setattr(dossier_service, "fazer_upload_dossier", fake)
+    return state
+
+
+@pytest.mark.unit
+class TestCreateDossier:
+    def test_persists_with_hash_and_path_from_storage(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        search = _make_search(db)
+        agent = _make_user(db)
+        upload = _patch_upload(monkeypatch, hash_hex="b" * 64)
+
+        dossier = create_dossier(
+            db,
+            id_busca=search.id,
+            id_gerado_por=agent.id,
+            arquivo_bytes=b"%PDF-1.4 ...",
+            classificacao="RESTRICTED",
+        )
+
+        assert dossier.id is not None
+        assert dossier.search_id == search.id
+        assert dossier.generated_by == agent.id
+        assert dossier.status == "DRAFT"
+        assert dossier.classification == "RESTRICTED"
+        assert dossier.sha256 == "b" * 64
+        assert dossier.storage_path.endswith("relatorio_final.pdf")
+        assert dossier.size_bytes == len(b"%PDF-1.4 ...")
+        assert dossier.tsa_token is None  # #69 owns wiring
+
+        # Storage was called exactly once with the same bytes count.
+        assert len(upload["calls"]) == 1
+        assert upload["calls"][0]["id_busca"] == search.id
+        assert upload["calls"][0]["size"] == len(b"%PDF-1.4 ...")
+
+    def test_rejects_duplicate_dossier_for_same_search(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        search = _make_search(db)
+        agent = _make_user(db)
+        _patch_upload(monkeypatch)
+
+        create_dossier(db, search.id, agent.id, b"x", "PUBLIC")
+
+        with pytest.raises(DossierAlreadyExistsError):
+            create_dossier(db, search.id, agent.id, b"y", "PUBLIC")
+
+    def test_rejects_unknown_classification(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        search = _make_search(db)
+        agent = _make_user(db)
+        # Upload mock should not even be called — fail loudly if it is.
+        monkeypatch.setattr(
+            dossier_service,
+            "fazer_upload_dossier",
+            lambda *a, **kw: pytest.fail("upload should not be called"),
+        )
+
+        with pytest.raises(InvalidClassificationError):
+            create_dossier(db, search.id, agent.id, b"x", "TOP-SECRET")
+
+    def test_rejects_unknown_search(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        agent = _make_user(db, email="ghost@example.com")
+        monkeypatch.setattr(
+            dossier_service,
+            "fazer_upload_dossier",
+            lambda *a, **kw: pytest.fail("upload should not be called"),
+        )
+
+        with pytest.raises(UnknownSearchError):
+            create_dossier(db, 9999, agent.id, b"x", "PUBLIC")
+
+    def test_audit_row_carries_sha_and_classification(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        search = _make_search(db)
+        agent = _make_user(db, email="audit@example.com")
+        _patch_upload(monkeypatch, hash_hex="c" * 64)
+
+        dossier = create_dossier(db, search.id, agent.id, b"abc", "CONFIDENTIAL")
+
+        rows = list(db.execute(select(AuditLog).where(AuditLog.action == "dossier.create")).scalars())
+        assert len(rows) == 1
+        assert rows[0].entity_type == "dossiers"
+        assert rows[0].payload["sha256"] == dossier.sha256
+        assert rows[0].payload["classification"] == "CONFIDENTIAL"
+        assert rows[0].actor == f"user:{agent.id}"
+
+    def test_accepts_portuguese_classifications(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        search = _make_search(db)
+        agent = _make_user(db, email="pt@example.com")
+        _patch_upload(monkeypatch)
+        dossier = create_dossier(db, search.id, agent.id, b"x", "RESTRITO")
+        assert dossier.classification == "RESTRITO"
+
+
+@pytest.mark.unit
+class TestGetDossierLookups:
+    def test_get_por_id_round_trip(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        search = _make_search(db)
+        agent = _make_user(db)
+        _patch_upload(monkeypatch)
+        created = create_dossier(db, search.id, agent.id, b"x", "PUBLIC")
+
+        loaded = get_dossier_por_id(db, created.id)
+        assert loaded is not None
+        assert loaded.id == created.id
+
+    def test_get_por_id_returns_none_for_unknown(self, db: Session):
+        assert get_dossier_por_id(db, 9999) is None
+
+    def test_get_por_busca_round_trip(self, db: Session, monkeypatch: pytest.MonkeyPatch):
+        search = _make_search(db)
+        agent = _make_user(db, email="por-busca@example.com")
+        _patch_upload(monkeypatch)
+        created = create_dossier(db, search.id, agent.id, b"x", "PUBLIC")
+
+        loaded = get_dossier_por_busca(db, search.id)
+        assert loaded is not None
+        assert loaded.id == created.id
+
+    def test_get_por_busca_returns_none_when_no_dossier(self, db: Session):
+        search = _make_search(db, code="INQ-NO-DOSSIER")
+        assert get_dossier_por_busca(db, search.id) is None
+
+
+@pytest.mark.unit
+class TestPrepararDadosParaRelatorio:
+    def _make_evidence(self, db: Session, search: Search, *, source: str, read_only: bool = True) -> Evidence:
+        ev = Evidence(
+            search_id=search.id,
+            source=source,
+            source_url=f"https://example.test/{source}",
+            storage_path=f"buscas/{search.id}/{source}",
+            sha256="0" * 64,
+            content_type="application/pdf",
+            read_only=read_only,
+        )
+        db.add(ev)
+        db.flush()
+        return ev
+
+    def test_includes_search_criteria_and_consolidated_evidences(self, db: Session):
+        search = _make_search(db)
+        # Two consolidated (read_only=True) and one in-review (read_only=False).
+        self._make_evidence(db, search, source="receita")
+        self._make_evidence(db, search, source="serasa")
+        self._make_evidence(db, search, source="under-review", read_only=False)
+
+        report = preparar_dados_para_relatorio(db, search.id)
+        assert report["search"]["id"] == search.id
+        assert report["criteria"] == []
+        assert len(report["evidences"]) == 2
+        assert {e["source"] for e in report["evidences"]} == {"receita", "serasa"}
+        # Filter excludes the under-review row (read_only=False).
+        assert "under-review" not in {e["source"] for e in report["evidences"]}
+
+    def test_returns_plain_dict_no_orm_objects(self, db: Session):
+        """The PDF engine (#17) must not get coupled to SQLAlchemy. Pin
+        that the aggregator returns primitives only, not ORM rows."""
+        search = _make_search(db, code="INQ-NO-ORM")
+        report = preparar_dados_para_relatorio(db, search.id)
+        for evidence_dict in report["evidences"]:
+            assert isinstance(evidence_dict, dict)
+        assert isinstance(report["search"], dict)
+        assert isinstance(report["criteria"], list)
+
+    def test_unknown_search_raises(self, db: Session):
+        with pytest.raises(UnknownSearchError):
+            preparar_dados_para_relatorio(db, 9999)
