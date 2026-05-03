@@ -290,10 +290,34 @@ class SearchCriterion(Base):
     search: Mapped[Search] = relationship("Search", back_populates="criteria")
 
 
+class CollectionResult(Base):
+    """Promoted, durable scrape result. Counterpart of ``TemporaryCollectionResult``.
+
+    Maps to RESULTADO_COLETA in the modelling document. Once a temporary scrape
+    passes ETL it is moved here for permanent retention, alongside the
+    ``evidences`` table that holds the binary anchor. NOT eligible for pruning
+    by #79 — promoted results are part of the chain-of-custody trail.
+    """
+
+    __tablename__ = "collection_results"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
+    # TODO(issue-#105): add FK constraint to sources.id once the FONTE table lands.
+    source_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    raw_data: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
 # Tables in the modelling document that are deferred to follow-up issues. Each
 # becomes a model + Alembic migration when its consuming epic schedules it.
 #
 # TODO(issue-#105): FONTE -> sources (scraper catalogue, used by Web Crawlers epic)
-# TODO(issue-#107): RESULTADO_COLETA -> collection_results (promoted scrape results)
 # TODO(issue-#108): DOSSIE -> dossiers (generated PDF dossier metadata)
 # TODO(issue-#109): NOTIFICACAO -> notifications (outgoing notifications log)
