@@ -105,6 +105,7 @@ class Search(Base):
     inquiry: Mapped[Inquiry | None] = relationship("Inquiry", back_populates="searches")
     evidences: Mapped[list[Evidence]] = relationship("Evidence", back_populates="search")
     persons: Mapped[list[Person]] = relationship("Person", back_populates="search")
+    criteria: Mapped[list[SearchCriterion]] = relationship("SearchCriterion", back_populates="search")
 
 
 class Evidence(Base):
@@ -270,11 +271,29 @@ class DataExport(Base):
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)
 
 
+class SearchCriterion(Base):
+    """One structured criterion (cpf | email | phone | name | ...) of a search.
+
+    Maps to CRITERIO_BUSCA in the modelling document. A ``Search`` may carry
+    multiple criteria; this table normalises them so consumers can filter by
+    type without parsing the legacy ``searches.query`` text column.
+    """
+
+    __tablename__ = "search_criteria"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
+    criterion_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    criterion_value: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    search: Mapped[Search] = relationship("Search", back_populates="criteria")
+
+
 # Tables in the modelling document that are deferred to follow-up issues. Each
 # becomes a model + Alembic migration when its consuming epic schedules it.
 #
 # TODO(issue-#105): FONTE -> sources (scraper catalogue, used by Web Crawlers epic)
-# TODO(issue-#106): CRITERIO_BUSCA -> search_criteria (structured search criteria)
 # TODO(issue-#107): RESULTADO_COLETA -> collection_results (promoted scrape results)
 # TODO(issue-#108): DOSSIE -> dossiers (generated PDF dossier metadata)
 # TODO(issue-#109): NOTIFICACAO -> notifications (outgoing notifications log)
