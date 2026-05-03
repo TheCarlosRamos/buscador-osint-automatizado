@@ -121,6 +121,16 @@ class TestSignJsonIcp:
 
 @pytest.mark.unit
 class TestTimestampSignature:
+    """Covers the **prod** path of :func:`timestamp_signature` — the real-TSA
+    code that issues an RFC 3161 TimeStampReq over HTTP. The autouse fixture
+    pins ``ENVIRONMENT=prod`` so the env-driven switch (#69) routes through
+    ``requests.post`` rather than the in-memory mock; :class:`TestEnvironmentSwitch`
+    below covers the mock side."""
+
+    @pytest.fixture(autouse=True)
+    def _force_prod_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("ENVIRONMENT", "prod")
+
     def _mock_response(self, content=FAKE_TSR):
         resp = MagicMock()
         resp.content = content
@@ -226,3 +236,49 @@ class TestTimestampSignature:
         with patch("src.icp.icp_signature.requests.post", return_value=mock_resp):
             with pytest.raises(requests.HTTPError):
                 timestamp_signature(FAKE_SIGNATURE)
+
+
+@pytest.mark.unit
+class TestEnvironmentSwitch:
+    """The env-var-driven mock-vs-real TSA switch (#69 §6).
+
+    ``ENVIRONMENT=prod`` MUST hit the real TSA via ``requests.post``;
+    every other value MUST route through the in-memory mock and never
+    touch the network. These tests pin both directions so a regression
+    that silently routes prod traffic to the mock (or vice versa) breaks
+    immediately.
+    """
+
+    def _fail_post(self, *_args, **_kwargs):
+        # Sentinel for "this code path must not reach the network."
+        raise AssertionError("requests.post should not be called in dev/test environment")
+
+    def test_dev_environment_uses_mock(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("ENVIRONMENT", "dev")
+        monkeypatch.setattr("src.icp.icp_signature.requests.post", self._fail_post)
+        result = timestamp_signature(FAKE_SIGNATURE)
+        # Round-trips as a valid RFC 3161 TimeStampResp.
+        parsed = tsp.TimeStampResp.load(result)
+        assert parsed["status"]["status"].native == "granted"
+
+    def test_test_environment_uses_mock(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("ENVIRONMENT", "test")
+        monkeypatch.setattr("src.icp.icp_signature.requests.post", self._fail_post)
+        result = timestamp_signature(FAKE_SIGNATURE)
+        assert tsp.TimeStampResp.load(result)["status"]["status"].native == "granted"
+
+    def test_prod_environment_calls_real_tsa(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("ENVIRONMENT", "prod")
+        called: dict[str, bool] = {"yes": False}
+
+        def capture_post(*_args, **_kwargs):
+            called["yes"] = True
+            resp = MagicMock()
+            resp.content = FAKE_TSR
+            resp.raise_for_status = MagicMock()
+            return resp
+
+        monkeypatch.setattr("src.icp.icp_signature.requests.post", capture_post)
+        result = timestamp_signature(FAKE_SIGNATURE)
+        assert called["yes"] is True
+        assert result == FAKE_TSR

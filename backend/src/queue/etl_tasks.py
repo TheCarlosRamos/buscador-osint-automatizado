@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 from datetime import UTC, datetime
 from typing import Any
 
@@ -69,9 +68,8 @@ def extract(self, scraper_result_dict: dict[str, Any]) -> dict[str, Any]:
             )
             continue
 
-        sha256 = hashlib.sha256(raw).hexdigest()
         try:
-            storage_path = fazer_upload_evidencia(result.search_id, media.filename, raw)
+            upload = fazer_upload_evidencia(result.search_id, media.filename, raw)
         except Exception as exc:
             logger.warning(
                 "etl_extract_media_upload_failed",
@@ -83,8 +81,9 @@ def extract(self, scraper_result_dict: dict[str, Any]) -> dict[str, Any]:
 
         evidence_refs.append(
             {
-                "storage_path": storage_path,
-                "sha256": sha256,
+                "storage_path": upload["caminho_storage"],
+                "sha256": upload["hash"],
+                "tsa_token": upload["tsa_token"],
                 "content_type": media.content_type,
                 "filename": media.filename,
             }
@@ -229,6 +228,7 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
                 storage_path=ref["storage_path"],
                 sha256=ref["sha256"],
                 content_type=ref["content_type"],
+                tsa_token=ref.get("tsa_token"),
             )
             session.add(ev)
             session.flush()

@@ -173,14 +173,21 @@ class TestCreateEvidencia:
 
         seen: dict[str, object] = {}
 
-        def fake_upload(id_busca: int, nome_arquivo: str, arquivo_bytes: bytes) -> str:
+        def fake_upload(id_busca: int, nome_arquivo: str, arquivo_bytes: bytes) -> dict:
             # The upload sees the SAME bytes the caller hashed — pin both
             # the bytes identity and the hash to detect any future regression
             # where the service mutates the buffer between hash and upload.
+            # Storage now (per #69) computes the hash and the TSA token; the
+            # caller persists both directly.
+            sha = hashlib.sha256(arquivo_bytes).hexdigest()
             seen["id_busca"] = id_busca
             seen["nome_arquivo"] = nome_arquivo
-            seen["sha256_at_upload"] = hashlib.sha256(arquivo_bytes).hexdigest()
-            return f"buscas/{id_busca}/evidencias/{nome_arquivo}"
+            seen["sha256_at_upload"] = sha
+            return {
+                "caminho_storage": f"buscas/{id_busca}/evidencias/{nome_arquivo}",
+                "hash": sha,
+                "tsa_token": "BASE64TSR=",
+            }
 
         monkeypatch.setattr(coleta_service, "fazer_upload_evidencia", fake_upload)
 
@@ -201,7 +208,8 @@ class TestCreateEvidencia:
         assert evidence.sha256 == expected_sha
         assert evidence.search_id == search.id
         assert evidence.collected_by == user.id
-        assert evidence.tsa_token is None  # #69 owns wiring
+        # #69 wired the TSA in via storage; the slot is now populated.
+        assert evidence.tsa_token == "BASE64TSR="
         assert evidence.read_only is True
         assert evidence.storage_path.endswith("receita.pdf")
         # Hash that crossed the upload boundary matches what we persisted.
@@ -254,7 +262,15 @@ class TestCreateEvidencia:
         search = _make_search(db)
         durable = _make_durable_result(db, search)
         user = _make_user(db, email="audited-evidence@example.com")
-        monkeypatch.setattr(coleta_service, "fazer_upload_evidencia", lambda *a, **kw: "path")
+        monkeypatch.setattr(
+            coleta_service,
+            "fazer_upload_evidencia",
+            lambda id_busca, nome, arquivo_bytes, **kw: {
+                "caminho_storage": "path",
+                "hash": hashlib.sha256(arquivo_bytes).hexdigest(),
+                "tsa_token": "BASE64TSR=",
+            },
+        )
 
         ev = create_evidencia(
             db,

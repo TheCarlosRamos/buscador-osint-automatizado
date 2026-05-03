@@ -236,12 +236,12 @@ jobs:
         env:
           REDIS_URL: redis://localhost:6379/0
           AUTH_JWT_SECRET_KEY: ci-test-secret-not-for-production
+          ENVIRONMENT: test
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           cd backend
           python -m pytest \
             --ignore=tests/integration/test_icp_integration.py \
-            --ignore=tests/unit/test_icp.py \
             --cov=src --cov-report=xml --cov-report=term-missing -v
 
       - name: Upload backend coverage

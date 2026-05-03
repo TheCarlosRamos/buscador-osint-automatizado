@@ -234,17 +234,16 @@ def create_evidencia(
        links directly to ``Search``. We trust the resultado linkage to derive
        it.)
     2. Validate ``metadados`` carries every NOT NULL column the ORM needs.
-    3. Compute SHA-256 of the bytes **before** they reach object storage so
-       the hash on disk matches the hash in the DB.
-    4. Upload to MinIO (raises on failure → no DB row written).
-    5. Persist the ``Evidence`` row with ``tsa_token=None`` (#69 will wire in
-       the actual TSA call) and ``read_only=True``.
-    6. Audit ``evidence.create``.
+    3. Hand the bytes to ``fazer_upload_evidencia`` which (per #69) computes
+       SHA-256 BEFORE upload, calls the TSA via
+       ``src.icp.timestamp_signature``, and applies Object Lock COMPLIANCE.
+       It returns ``{caminho_storage, hash, tsa_token}``.
+    4. Persist the ``Evidence`` row with the storage-returned hash + TSR.
+    5. Audit ``evidence.create``.
 
-    A failure between step 4 and step 5 leaves an orphan blob in MinIO; the
-    pruner / #69's verification endpoint will surface it. We accept that
-    asymmetry — undoing a successful upload is its own contract and is
-    deferred to #69.
+    A failure after step 3 (upload succeeded) but before step 4 leaves an
+    orphan blob in MinIO; #69's ``verify_evidence`` endpoint surfaces those
+    on retrieval.
     """
     resultado = db.get(CollectionResult, id_resultado)
     if resultado is None:
@@ -254,8 +253,7 @@ def create_evidencia(
     if missing:
         raise EvidenceError(f"metadados missing required keys: {missing}")
 
-    sha256 = hashlib.sha256(arquivo_bytes).hexdigest()
-    storage_path = fazer_upload_evidencia(
+    upload = fazer_upload_evidencia(
         resultado.search_id,
         metadados["nome_arquivo"],
         arquivo_bytes,
@@ -267,9 +265,9 @@ def create_evidencia(
         source=metadados["source"],
         source_url=metadados["source_url"],
         content_type=metadados["content_type"],
-        storage_path=storage_path,
-        sha256=sha256,
-        tsa_token=None,  # populated by #69 wire-in
+        storage_path=upload["caminho_storage"],
+        sha256=upload["hash"],
+        tsa_token=upload["tsa_token"],
         read_only=True,
     )
     db.add(evidence)
@@ -288,7 +286,7 @@ def create_evidencia(
             "search_id": resultado.search_id,
             "resultado_id": id_resultado,
             "size_bytes": len(arquivo_bytes),
-            "sha256": sha256,
+            "sha256": upload["hash"],
         },
     )
     return evidence

@@ -1,69 +1,120 @@
+"""S3/MinIO upload helpers for evidence + dossier binaries.
+
+``fazer_upload_evidencia`` and ``fazer_upload_dossier`` are the only paths
+the application takes to write blobs to the WORM bucket. Both:
+
+- Compute SHA-256 of the bytes BEFORE the put_object call so the hash on
+  disk matches the hash that flows back to the DB row.
+- Apply Object Lock COMPLIANCE with a configurable retention window
+  (default 5 years, aligned with CPP Art. 158-A custody guarantees).
+
+Evidence uploads (issue #69) additionally invoke
+:func:`src.icp.timestamp_signature` and persist the returned RFC 3161 TSR
+on the row's ``tsa_token`` column. The TSA call is environment-gated — see
+:func:`src.icp.icp_signature.timestamp_signature` for the dev/test mock vs
+prod real-TSA switch.
+
+A read-side counterpart, :func:`verify_and_get_evidencia`, lives in PR B
+of #69 (closes #57).
+"""
+
+from __future__ import annotations
+
+import base64
 import hashlib
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from storage.client import get_s3_client
 
-# TODO(issue-#57): add verify_and_get_evidencia(storage_path) -> bytes that
-# re-hashes on read and raises IntegrityError on mismatch with Evidence.sha256.
+from src.icp import timestamp_signature
 
-# O nome do bucket que vocês definiram
+# Bucket layout chosen by the database group; not configurable here yet.
 NOME_DO_BUCKET = "bucket-evidencias-pcdf"
 
+# Default Object Lock retention window. Aligned with CPP Art. 158-A custody
+# guarantees and the dossier upload pattern below. Callers may override on
+# a per-call basis (e.g. for short-lived test fixtures).
+_DEFAULT_RETENCAO_ANOS = 5
 
-def fazer_upload_evidencia(id_busca: int, nome_arquivo_original: str, arquivo_bytes: bytes) -> str:
-    """
-    Recebe um arquivo em bytes e o envia para o cofre do SeaweedFS.
-    Retorna o caminho relativo que deve ser salvo no banco de dados.
+
+def _retencao_ate(retencao_anos: int) -> datetime:
+    return datetime.now(UTC) + timedelta(days=365 * retencao_anos)
+
+
+def fazer_upload_evidencia(
+    id_busca: int,
+    nome_arquivo_original: str,
+    arquivo_bytes: bytes,
+    *,
+    retencao_anos: int = _DEFAULT_RETENCAO_ANOS,
+) -> dict[str, Any]:
+    """Upload evidence with chain-of-custody guarantees (#69 §2, §3).
+
+    Returns ``{caminho_storage, hash, tsa_token}``. Order of operations is
+    critical and pinned by the corresponding test:
+
+    1. SHA-256 of ``arquivo_bytes`` — computed BEFORE any I/O so the hash
+       reflects what was handed to us, not what eventually landed on disk.
+    2. RFC 3161 timestamp via :func:`src.icp.timestamp_signature` — the
+       function selects mock vs real TSA based on ``ENVIRONMENT``.
+    3. Object Lock COMPLIANCE put_object with retention. Compliance mode
+       (vs Governance) means even a privileged caller cannot shorten the
+       retention window before it expires — the legal window is binding.
     """
     s3 = get_s3_client()
-
-    # 1. Extrai a extensão e cria um nome seguro e único
-    extensao = nome_arquivo_original.split(".")[-1] if "." in nome_arquivo_original else "bin"
-    nome_seguro = f"{uuid.uuid4().hex}.{extensao}"
-
-    # 2. Monta o caminho relativo organizando por Busca
-    caminho_storage = f"buscas/{id_busca}/evidencias/{nome_seguro}"
-
-    # 3. Envia para o SeaweedFS
-    # Usamos put_object passando os bytes brutos do arquivo
-    s3.put_object(Bucket=NOME_DO_BUCKET, Key=caminho_storage, Body=arquivo_bytes)
-
-    # 4. Devolve apenas a string do caminho relativo para a dupla da API salvar no banco
-    return caminho_storage
-
-
-def fazer_upload_dossier(
-    id_busca: int, arquivo_bytes: bytes, nome_arquivo_original: str = "relatorio_final.pdf"
-) -> dict:
-    """
-    Recebe o PDF final gerado do dossiê e o salva na pasta raiz da busca correspondente.
-    Retorna um dicionário contendo o caminhoStorage e o hash criptográfico do arquivo.
-    """
-    s3 = get_s3_client()
-
-    # 1. Calcula o Hash SHA-256 do arquivo na memória para garantir integridade jurídica
     hash_sha256 = hashlib.sha256(arquivo_bytes).hexdigest()
 
-    # 2. Gera um nome de arquivo usando um pedaço do hash para ser único
-    extensao = nome_arquivo_original.split(".")[-1] if "." in nome_arquivo_original else "pdf"
-    nome_seguro = f"dossier_{hash_sha256[:8]}.{extensao}"
+    extensao = nome_arquivo_original.split(".")[-1] if "." in nome_arquivo_original else "bin"
+    nome_seguro = f"{uuid.uuid4().hex}.{extensao}"
+    caminho_storage = f"buscas/{id_busca}/evidencias/{nome_seguro}"
 
-    # 3. Taxonomia exclusiva: separa o dossiê das evidências comuns
-    caminho_storage = f"buscas/{id_busca}/dossier/{nome_seguro}"
+    # The TSR is binary bytes; the ``evidences.tsa_token`` column is Text
+    # (per PR #43's "LargeBinary ou Base64 em Text" choice). Base64 keeps
+    # the column ASCII-safe and round-trippable for verification.
+    tsa_token_bytes = timestamp_signature(arquivo_bytes)
+    tsa_token = base64.b64encode(tsa_token_bytes).decode("ascii")
 
-    # Define o tempo de bloqueio (ex: 5 anos a partir de hoje)
-    anos_retencao = 5
-    data_expiracao = datetime.now() + timedelta(days=365 * anos_retencao)
-
-    # 4. Envia para o SeaweedFS
     s3.put_object(
         Bucket=NOME_DO_BUCKET,
         Key=caminho_storage,
         Body=arquivo_bytes,
-        ObjectLockMode="COMPLIANCE",  # Modo pericial
-        ObjectLockRetainUntilDate=data_expiracao,  # Data de expiração
+        ObjectLockMode="COMPLIANCE",
+        ObjectLockRetainUntilDate=_retencao_ate(retencao_anos),
     )
 
-    # 5. Retorna as duas informações essenciais que precisará salvar na tabela DOSSIER
+    return {
+        "caminho_storage": caminho_storage,
+        "hash": hash_sha256,
+        "tsa_token": tsa_token,
+    }
+
+
+def fazer_upload_dossier(
+    id_busca: int,
+    arquivo_bytes: bytes,
+    nome_arquivo_original: str = "relatorio_final.pdf",
+) -> dict[str, Any]:
+    """Upload a generated dossier PDF with WORM Object Lock.
+
+    Returns ``{caminho_storage, hash}``. Hash is SHA-256 of
+    ``arquivo_bytes`` computed BEFORE the put_object call so the bytes on
+    disk match the bytes that were hashed.
+    """
+    s3 = get_s3_client()
+    hash_sha256 = hashlib.sha256(arquivo_bytes).hexdigest()
+
+    extensao = nome_arquivo_original.split(".")[-1] if "." in nome_arquivo_original else "pdf"
+    nome_seguro = f"dossier_{hash_sha256[:8]}.{extensao}"
+    caminho_storage = f"buscas/{id_busca}/dossier/{nome_seguro}"
+
+    s3.put_object(
+        Bucket=NOME_DO_BUCKET,
+        Key=caminho_storage,
+        Body=arquivo_bytes,
+        ObjectLockMode="COMPLIANCE",
+        ObjectLockRetainUntilDate=_retencao_ate(_DEFAULT_RETENCAO_ANOS),
+    )
+
     return {"caminho_storage": caminho_storage, "hash": hash_sha256}

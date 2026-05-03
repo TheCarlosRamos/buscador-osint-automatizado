@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from datetime import UTC, datetime
 
 import pytest
@@ -59,9 +60,15 @@ def eager_celery(monkeypatch):
 def mock_minio(monkeypatch):
     uploaded: list[tuple[int, str, bytes]] = []
 
-    def fake_upload(id_busca: int, filename: str, raw: bytes) -> str:
+    def fake_upload(id_busca: int, filename: str, raw: bytes) -> dict:
+        # Mirrors the post-#69 storage contract: returns
+        # {caminho_storage, hash, tsa_token}.
         uploaded.append((id_busca, filename, raw))
-        return f"buscas/{id_busca}/evidencias/{filename}"
+        return {
+            "caminho_storage": f"buscas/{id_busca}/evidencias/{filename}",
+            "hash": hashlib.sha256(raw).hexdigest(),
+            "tsa_token": "BASE64TSR=",
+        }
 
     import src.queue.etl_tasks as etl_tasks_mod
 

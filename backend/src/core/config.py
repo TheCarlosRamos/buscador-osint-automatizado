@@ -9,6 +9,22 @@ from urllib.parse import quote_plus
 from pydantic_settings import BaseSettings
 
 
+class EnvironmentSettings(BaseSettings):
+    """Runtime environment classifier (dev / test / prod).
+
+    Drives dev-vs-prod branches such as the ICP TSA mock switch in
+    :func:`src.icp.icp_signature.timestamp_signature` (#69). Defaults to
+    ``dev`` so a freshly-cloned repo runs without env-var setup; CI sets
+    ``ENVIRONMENT=test``; production deploys MUST set ``ENVIRONMENT=prod``
+    or the real TSA call is silently bypassed in favour of the in-memory
+    mock — refuse to ship without it.
+    """
+
+    model_config = {"env_prefix": ""}
+
+    environment: Literal["dev", "test", "prod"] = "dev"
+
+
 class PostgresSettings(BaseSettings):
     """PostgreSQL connection defaults (docker-compose compatible)."""
 

@@ -71,17 +71,34 @@ class VaultClient:
             return {}
 
     def get_tsa_url(self) -> str:
-        """Resolve the TSA (timestamp authority) URL from Vault or fall back to env var ACT_URL.
+        """Resolve the TSA (timestamp authority) URL.
 
-        Returns the URL string, defaulting to the FreeTSA public endpoint.
+        Resolution order (per #69 §7 — ``TSA_ENDPOINT`` is the canonical name;
+        ``ACT_URL`` is retained as a legacy alias so existing dev environments
+        keep working):
+
+        1. Vault secret at ``tsa_path``, key ``tsa_endpoint``
+        2. Vault secret at ``tsa_path``, key ``act_url`` (legacy)
+        3. Env var ``TSA_ENDPOINT``
+        4. Env var ``ACT_URL`` (legacy)
+        5. FreeTSA public endpoint (dev default)
         """
         secrets = self.read_secret(self._settings.tsa_path)
-        if secrets and secrets.get("act_url"):
-            logger.info("tsa_url_from_vault")
-            return secrets["act_url"]
+        if secrets:
+            if secrets.get("tsa_endpoint"):
+                logger.info("tsa_url_from_vault", source="tsa_endpoint")
+                return secrets["tsa_endpoint"]
+            if secrets.get("act_url"):
+                logger.info("tsa_url_from_vault", source="act_url")
+                return secrets["act_url"]
 
-        logger.info("tsa_url_from_env")
-        return os.environ.get("ACT_URL", "https://freetsa.org/tsr")
+        env_value = os.environ.get("TSA_ENDPOINT") or os.environ.get("ACT_URL")
+        if env_value:
+            logger.info("tsa_url_from_env")
+            return env_value
+
+        logger.info("tsa_url_default")
+        return "https://freetsa.org/tsr"
 
     def get_proxy_credentials(self) -> dict[str, str]:
         """Resolve proxy credentials from Vault or fall back to env vars.
