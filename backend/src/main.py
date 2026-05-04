@@ -22,6 +22,7 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.auth.router import router as auth_router
+from src.dossier.router import router as dossier_router
 from src.events.consumer import KafkaEventConsumer
 from src.events.kafka import KafkaEventPublisher
 from src.events.router import router as events_router
@@ -111,6 +112,7 @@ def create_app(
 
     app.include_router(auth_router)
     app.include_router(dlq_router)
+    app.include_router(dossier_router)
     app.include_router(evidence_router)
     app.include_router(events_router)
     app.include_router(orchestration_router)

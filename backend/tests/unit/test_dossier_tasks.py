@@ -1,0 +1,253 @@
+"""Unit tests for the dossier-generation Celery task (issue #88).
+
+The task glues :mod:`src.dossier.service` + :mod:`src.events.publisher_helpers`
+together; the tests stub the storage upload (it would otherwise hit MinIO)
+and capture the events emitted along each happy/sad path.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from database.connection import Base
+from database.models import Dossier, Inquiry, Search, User
+from src.dossier import service as dossier_service
+from src.events import EventType
+from src.queue import dossier_tasks
+
+
+@pytest.fixture
+def db() -> Iterator[Session]:
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=True, future=True)
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+@pytest.fixture
+def stub_session(monkeypatch: pytest.MonkeyPatch, db: Session) -> Session:
+    """Make the task's ``SessionLocal()`` return our test session.
+
+    The task opens a fresh ``SessionLocal()``; we hijack the constructor so
+    every call inside the test points at the in-memory engine the rest of
+    the fixtures wrote to. ``close()`` is a no-op here — the ``db`` fixture
+    owns lifecycle.
+    """
+
+    def _factory() -> Session:
+        return _NoCloseProxy(db)
+
+    monkeypatch.setattr(dossier_tasks, "SessionLocal", _factory)
+    return db
+
+
+class _NoCloseProxy:
+    """Wraps the test Session so the task's ``finally: session.close()``
+    doesn't tear down the fixture's session."""
+
+    def __init__(self, target: Session) -> None:
+        self._target = target
+
+    def __getattr__(self, name: str):
+        return getattr(self._target, name)
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.fixture
+def captured_events(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """Capture every ``publish_event`` call made inside the task module."""
+    calls: list[dict] = []
+
+    def _fake(publisher, *, event_type, search_id, dossier_id=None, user_id=None, details=None, **_kw):
+        calls.append(
+            {
+                "event_type": event_type,
+                "search_id": search_id,
+                "dossier_id": dossier_id,
+                "user_id": user_id,
+                "details": details or {},
+            }
+        )
+
+    monkeypatch.setattr(dossier_tasks, "publish_event", _fake)
+    # The dossier service also publishes via its own import — patch there too
+    # so the STARTED event from create_dossier is captured.
+    monkeypatch.setattr(dossier_service, "publish_event", _fake)
+    monkeypatch.setattr(dossier_tasks, "_get_publisher", lambda: object())
+    return calls
+
+
+@pytest.fixture
+def stub_upload(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """Stub the MinIO upload helper used by ``create_dossier``."""
+    calls: list[dict] = []
+
+    def _fake(id_busca: int, arquivo_bytes: bytes, nome: str = "relatorio_final.pdf") -> dict:
+        calls.append({"id_busca": id_busca, "size": len(arquivo_bytes), "nome": nome})
+        return {
+            "caminho_storage": f"buscas/{id_busca}/dossies/{nome}",
+            "hash": "c" * 64,
+        }
+
+    monkeypatch.setattr(dossier_service, "fazer_upload_dossier", _fake)
+    return calls
+
+
+def _seed_search_with_user(db: Session) -> tuple[Search, User]:
+    user = User(
+        name="Agent",
+        email="agent-task@example.com",
+        password_hash="placeholder",
+        role="INVESTIGATOR",
+        status="active",
+    )
+    db.add(user)
+    db.flush()
+    inquiry = Inquiry(code="INQ-TASK-1")
+    db.add(inquiry)
+    db.flush()
+    search = Search(inquiry_id=inquiry.id, query="*", status="completed", created_by=user.id)
+    db.add(search)
+    db.flush()
+    return search, user
+
+
+@pytest.mark.unit
+class TestGenerateDossierHappyPath:
+    def test_creates_dossier_and_publishes_completed(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+    ) -> None:
+        search, user = _seed_search_with_user(stub_session)
+
+        result = dossier_tasks.generate_dossier(search.id, user.id, "RESTRICTED")
+
+        # Row persisted.
+        dossier = stub_session.query(Dossier).filter(Dossier.search_id == search.id).first()
+        assert dossier is not None
+        assert dossier.classification == "RESTRICTED"
+        assert dossier.sha256 == "c" * 64
+        assert dossier.size_bytes > 0
+        assert result == {"dossier_id": dossier.id, "search_id": search.id}
+
+        # Storage hit exactly once with the placeholder bytes.
+        assert len(stub_upload) == 1
+        assert stub_upload[0]["id_busca"] == search.id
+
+        # Event sequence: STARTED (from create_dossier) → COMPLETED (from task).
+        types = [e["event_type"] for e in captured_events]
+        assert types == [
+            EventType.DOSSIER_GENERATION_STARTED,
+            EventType.DOSSIER_GENERATION_COMPLETED,
+        ]
+        completed = captured_events[-1]
+        assert completed["search_id"] == search.id
+        assert completed["dossier_id"] == dossier.id
+        assert completed["details"]["sha256"] == "c" * 64
+        assert completed["details"]["classification"] == "RESTRICTED"
+
+
+@pytest.mark.unit
+class TestGenerateDossierFailurePaths:
+    def test_publishes_failed_when_search_missing(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+    ) -> None:
+        from src.dossier.service import UnknownSearchError
+
+        with pytest.raises(UnknownSearchError):
+            dossier_tasks.generate_dossier(99999, 1, "PUBLIC")
+
+        # No upload took place — failure happened during preparar_dados.
+        assert stub_upload == []
+
+        # Exactly one FAILED event with the typed exception name.
+        assert len(captured_events) == 1
+        evt = captured_events[0]
+        assert evt["event_type"] == EventType.DOSSIER_GENERATION_FAILED
+        assert evt["search_id"] == 99999
+        assert evt["details"]["type"] == "UnknownSearchError"
+
+    def test_publishes_failed_with_typed_code_when_dossier_already_exists(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+    ) -> None:
+        from src.dossier.service import DossierAlreadyExistsError
+
+        search, user = _seed_search_with_user(stub_session)
+        # Pre-seed a dossier so create_dossier raises.
+        existing = Dossier(
+            search_id=search.id,
+            generated_by=user.id,
+            status="DRAFT",
+            classification="PUBLIC",
+            size_bytes=10,
+            storage_path="s3://x.pdf",
+            sha256="d" * 64,
+        )
+        stub_session.add(existing)
+        stub_session.flush()
+
+        with pytest.raises(DossierAlreadyExistsError):
+            dossier_tasks.generate_dossier(search.id, user.id, "RESTRICTED")
+
+        # The DossierAlreadyExistsError check fires *before* the upload, so no
+        # upload should have happened.
+        assert stub_upload == []
+
+        # FAILED event must carry the typed code so frontends can branch.
+        failed = [e for e in captured_events if e["event_type"] == EventType.DOSSIER_GENERATION_FAILED]
+        assert len(failed) == 1
+        assert failed[0]["details"]["code"] == "dossier_already_exists"
+        assert failed[0]["details"]["type"] == "DossierAlreadyExistsError"
+
+    def test_publishes_failed_on_invalid_classification(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+    ) -> None:
+        from src.dossier.service import InvalidClassificationError
+
+        search, user = _seed_search_with_user(stub_session)
+
+        with pytest.raises(InvalidClassificationError):
+            dossier_tasks.generate_dossier(search.id, user.id, "TOP_SECRET")
+
+        failed = [e for e in captured_events if e["event_type"] == EventType.DOSSIER_GENERATION_FAILED]
+        assert len(failed) == 1
+        assert failed[0]["details"]["type"] == "InvalidClassificationError"
+
+
+@pytest.mark.unit
+class TestPlaceholderRenderer:
+    def test_renders_minimal_pdf_with_search_id(self) -> None:
+        out = dossier_tasks._render_placeholder_pdf({"search": {"id": 42}})
+
+        # Looks like a PDF (engine #17 will replace this stub) and carries
+        # the search id so a human inspecting the bytes can correlate.
+        assert out.startswith(b"%PDF-1.4")
+        assert b"42" in out
+        assert out.endswith(b"%%EOF\n")
+
+    def test_deterministic_for_same_input(self) -> None:
+        a = dossier_tasks._render_placeholder_pdf({"search": {"id": 7}})
+        b = dossier_tasks._render_placeholder_pdf({"search": {"id": 7}})
+        assert a == b
