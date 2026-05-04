@@ -34,12 +34,12 @@ class TestTemporaryCollectionResult:
         assert col.nullable is False
         assert any(isinstance(c, ForeignKey) and c.column.table.name == "searches" for c in col.foreign_keys)
 
-    def test_source_id_is_nullable_pending_fonte_table(self):
-        """FK to sources.id is intentionally absent — see TODO(issue-#105)."""
+    def test_source_id_is_nullable_fk_to_sources(self):
+        """FK to sources.id wired in by #90/#105 — replaced the deferred TODO."""
         col = TemporaryCollectionResult.__table__.columns["source_id"]
         assert col.nullable is True
         assert isinstance(col.type, Integer)
-        assert len(col.foreign_keys) == 0
+        assert any(isinstance(c, ForeignKey) and c.column.table.name == "sources" for c in col.foreign_keys)
 
 
 @pytest.mark.unit

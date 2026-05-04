@@ -25,13 +25,13 @@ class TestCollectionResult:
         assert col.index is True
         assert any(isinstance(c, ForeignKey) and c.column.table.name == "searches" for c in col.foreign_keys)
 
-    def test_source_id_is_nullable_indexed_no_fk_pending_fonte(self):
-        """FK to sources.id is intentionally absent — see TODO(issue-#105)."""
+    def test_source_id_is_nullable_indexed_fk_to_sources(self):
+        """FK to sources.id wired in by #90/#105 — replaced the deferred TODO."""
         col = CollectionResult.__table__.columns["source_id"]
         assert col.nullable is True
         assert col.index is True
         assert isinstance(col.type, Integer)
-        assert len(col.foreign_keys) == 0
+        assert any(isinstance(c, ForeignKey) and c.column.table.name == "sources" for c in col.foreign_keys)
 
     def test_status_is_required_string_32(self):
         col = CollectionResult.__table__.columns["status"]

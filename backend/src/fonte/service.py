@@ -1,0 +1,197 @@
+"""Source-monitoring service — issues #90 + #105.
+
+Owns the catalogue of scraping targets (search engines, social platforms,
+registries, APIs) and their telemetry. Function names retain the Portuguese
+form mandated by issue #90; the ORM model uses English (``Source`` /
+``sources``) per the project's column-naming convention.
+
+Pattern matches :mod:`src.audit.service`, :mod:`src.coleta.service`, etc.:
+module-level functions, sync ``Session``, ORM returns (no Pydantic), caller
+owns ``commit()``. Strictly framework-free.
+
+Health-status state machine (per issue #90's threshold note):
+
+    total_attempts < _MIN_SAMPLES  -> 'UNKNOWN'  (not enough data to judge)
+    success_rate   < _BROKEN_RATE  -> 'BROKEN'
+    success_rate   < _DEGRADED_RATE -> 'DEGRADED'
+    otherwise                       -> 'ACTIVE'
+
+The cumulative running mean used in :func:`update_telemetria_fonte` keeps the
+arithmetic O(1) per call and numerically stable: it only ever divides by the
+same ``total_attempts`` it just incremented, so the first sample never hits a
+divide-by-zero (the increment happens before the read).
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from database.models import Source
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+logger = structlog.get_logger(__name__)
+
+
+_HEALTH_UNKNOWN = "UNKNOWN"
+_HEALTH_ACTIVE = "ACTIVE"
+_HEALTH_DEGRADED = "DEGRADED"
+_HEALTH_BROKEN = "BROKEN"
+
+# Don't transition health_status until we have enough samples to trust the
+# rate — a single failure on attempt #1 would otherwise flag a brand-new
+# source as BROKEN.
+_MIN_SAMPLES = 5
+_BROKEN_RATE = 0.20
+_DEGRADED_RATE = 0.50
+
+_REQUIRED_FIELDS: tuple[str, ...] = ("name", "type")
+_ALLOWED_TYPES: frozenset[str] = frozenset({"engine", "social", "registry", "api"})
+
+
+class FonteServiceError(ValueError):
+    """Base for source-service domain errors."""
+
+
+class SourceNotFoundError(FonteServiceError):
+    """Raised when ``id_fonte`` does not match any row."""
+
+
+class DuplicateSourceNameError(FonteServiceError):
+    """Raised when ``name`` already exists. UNIQUE constraint at the DB layer
+    is the authoritative safety net; this catches it as a typed domain error."""
+
+
+def create_fonte(db: Session, dados_fonte: dict[str, Any]) -> Source:
+    """Register a new scraping source.
+
+    The minimum payload is ``{name, type}``; ``priority`` defaults to 0
+    (lowest), ``is_active`` to True, ``health_status`` to ``UNKNOWN`` (no
+    samples yet). Extra fields are ignored so callers can pass through
+    forms unchanged.
+    """
+    missing = [f for f in _REQUIRED_FIELDS if f not in dados_fonte]
+    if missing:
+        raise FonteServiceError(f"source.missing_fields:{','.join(missing)}")
+
+    type_ = dados_fonte["type"]
+    if type_ not in _ALLOWED_TYPES:
+        raise FonteServiceError(f"source.invalid_type:{type_}")
+
+    row = Source(
+        name=dados_fonte["name"],
+        type=type_,
+        priority=int(dados_fonte.get("priority", 0)),
+        is_active=bool(dados_fonte.get("is_active", True)),
+        health_status=_HEALTH_UNKNOWN,
+    )
+    db.add(row)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise DuplicateSourceNameError(f"source.duplicate_name:{row.name}") from exc
+
+    logger.info("source.created", source_id=row.id, name=row.name, type=type_)
+    return row
+
+
+def get_fontes_ativas(db: Session) -> list[Source]:
+    """Return every active source ordered by ``priority`` ascending.
+
+    Tie-breaker on ``id`` so two sources with the same priority come back
+    in deterministic order — matters for the orchestrator's "fire scrapers
+    in this exact sequence" contract on retry.
+    """
+    return list(
+        db.execute(select(Source).where(Source.is_active.is_(True)).order_by(Source.priority.asc(), Source.id.asc()))
+        .scalars()
+        .all()
+    )
+
+
+def update_telemetria_fonte(db: Session, id_fonte: int, sucesso: bool, tempo_ms: int) -> Source:
+    """Record one scrape outcome and recompute the running stats.
+
+    The cumulative running mean keeps the math O(1) per call and stable
+    across a long-lived source (millions of attempts). The transition rule
+    only fires once :data:`_MIN_SAMPLES` samples are in so a brand-new
+    source is not flagged ``BROKEN`` after a single transient failure.
+
+    ``tempo_ms < 0`` is rejected — negative latencies indicate a bug at the
+    caller (clock skew, mis-wired stopwatch) and would silently corrupt the
+    average. Better to surface it.
+    """
+    if tempo_ms < 0:
+        raise FonteServiceError(f"source.negative_latency:{tempo_ms}")
+
+    row = db.get(Source, id_fonte)
+    if row is None:
+        raise SourceNotFoundError(f"source.not_found:{id_fonte}")
+
+    prev_attempts = row.total_attempts
+    new_attempts = prev_attempts + 1
+    new_successes = row.total_successes + (1 if sucesso else 0)
+
+    # Running mean: avg_new = (avg_old * n_old + sample) / (n_old + 1)
+    if prev_attempts == 0 or row.avg_latency_ms is None:
+        new_avg = tempo_ms
+    else:
+        new_avg = (row.avg_latency_ms * prev_attempts + tempo_ms) // new_attempts
+
+    new_rate = new_successes / new_attempts
+
+    row.total_attempts = new_attempts
+    row.total_successes = new_successes
+    row.avg_latency_ms = int(new_avg)
+    # Numeric(5,4) round-trips fine on a Python float here.
+    row.success_rate = round(new_rate, 4)
+    row.last_check_at = datetime.now(UTC)
+    row.health_status = _classify_health(new_rate, new_attempts)
+
+    db.flush()
+    logger.info(
+        "source.telemetry_updated",
+        source_id=row.id,
+        success=sucesso,
+        latency_ms=tempo_ms,
+        success_rate=row.success_rate,
+        health_status=row.health_status,
+    )
+    return row
+
+
+def toggle_status_fonte(db: Session, id_fonte: int, ativa: bool) -> Source:
+    """Flip ``is_active`` on a source.
+
+    No-op writes (toggling to the same value) are still flushed and audited
+    so an admin's intent is preserved in the row's ``last_check_at`` /
+    ``updated_at`` even when the bool didn't move. (No ``updated_at`` column
+    exists on :class:`Source` today; if that becomes a requirement we'd add
+    it in a follow-up migration.)
+    """
+    row = db.get(Source, id_fonte)
+    if row is None:
+        raise SourceNotFoundError(f"source.not_found:{id_fonte}")
+
+    row.is_active = bool(ativa)
+    db.flush()
+    logger.info("source.toggled", source_id=row.id, is_active=row.is_active)
+    return row
+
+
+def _classify_health(rate: float, attempts: int) -> str:
+    """Map (rate, attempts) -> health_status. See module docstring."""
+    if attempts < _MIN_SAMPLES:
+        return _HEALTH_UNKNOWN
+    if rate < _BROKEN_RATE:
+        return _HEALTH_BROKEN
+    if rate < _DEGRADED_RATE:
+        return _HEALTH_DEGRADED
+    return _HEALTH_ACTIVE

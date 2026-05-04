@@ -286,8 +286,9 @@ class TemporaryCollectionResult(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
-    # TODO(issue-#105): add FK constraint to sources.id once the FONTE table lands.
-    source_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sources.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     raw_data: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -350,8 +351,9 @@ class CollectionResult(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
-    # TODO(issue-#105): add FK constraint to sources.id once the FONTE table lands.
-    source_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sources.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     raw_data: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -407,7 +409,32 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
-# Tables in the modelling document that are deferred to follow-up issues. Each
-# becomes a model + Alembic migration when its consuming epic schedules it.
-#
-# TODO(issue-#105): FONTE -> sources (scraper catalogue, used by Web Crawlers epic)
+class Source(Base):
+    """Catalogue entry for a scraping target (search engine, social platform,
+    public registry, third-party API). Health telemetry is updated by
+    :func:`src.fonte.service.update_telemetria_fonte` after each scrape attempt.
+
+    Maps to FONTE in the modelling document; ``tipo`` is renamed to ``type``
+    everywhere (column + Python attribute) — the renaming convention applied
+    to other Portuguese ↔ English mappings (cf. ``Notification.notification_type``).
+
+    The ``total_attempts`` and ``total_successes`` counters are an
+    implementation detail not in the modelling doc — they keep the running-mean
+    update O(1) and stable, avoiding the divide-by-zero a moving-window
+    approach over ``success_rate`` alone could not.
+    """
+
+    __tablename__ = "sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true(), index=True)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=0, index=True)
+    health_status: Mapped[str] = mapped_column(String(16), nullable=False, default="UNKNOWN", server_default="UNKNOWN")
+    success_rate: Mapped[float | None] = mapped_column(Numeric(5, 4), nullable=True)
+    avg_latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_successes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
