@@ -220,6 +220,100 @@ def consolidar_resultado(db: Session, id_temporario: int) -> CollectionResult:
     return durable
 
 
+def persist_evidencia(
+    db: Session,
+    *,
+    search_id: int,
+    source: str,
+    source_url: str,
+    content_type: str,
+    storage_path: str,
+    sha256: str,
+    size_bytes: int,
+    tsa_token: str | None,
+    tsa_cert_serial: str | None = None,
+    tsa_cert_issuer: str | None = None,
+    tsa_cert_not_after: datetime | None = None,
+    tsa_url_used: str | None = None,
+    user_id: int | None = None,
+    actor: str | None = None,
+    extra_details: dict[str, Any] | None = None,
+    publisher: KafkaEventPublisher | None = None,
+) -> Evidence:
+    """Persist an ``Evidence`` row + per-evidence audit + progress event.
+
+    Pre-uploaded variant of :func:`create_evidencia`: the caller has already
+    run ``fazer_upload_evidencia`` (or equivalent) and is handing us the
+    storage / hash / TSA fields directly. ETL ``load`` (#147) uses this
+    because ``extract`` already uploaded; double-uploading would corrupt
+    the bytes-to-hash invariant of #69.
+
+    Audit attribution mirrors :func:`src.audit.service.record_audit`:
+
+    - ``actor`` (e.g. ``"system:etl"``) wins when explicitly set
+    - else ``f"user:{user_id}"`` when ``user_id`` is given
+    - else ``"anonymous"``
+
+    The ``evidence_id`` FK column on ``audit_logs`` (added by migration
+    0009 / #75) is always set so :func:`src.audit.service.get_history_by_evidence`
+    can find this row — that's the gap #152 closes.
+    """
+    evidence = Evidence(
+        search_id=search_id,
+        collected_by=user_id,
+        source=source,
+        source_url=source_url,
+        content_type=content_type,
+        storage_path=storage_path,
+        sha256=sha256,
+        tsa_token=tsa_token,
+        tsa_cert_serial=tsa_cert_serial,
+        tsa_cert_issuer=tsa_cert_issuer,
+        tsa_cert_not_after=tsa_cert_not_after,
+        tsa_url_used=tsa_url_used,
+        read_only=True,
+    )
+    db.add(evidence)
+    db.flush()
+
+    details: dict[str, Any] = {
+        "search_id": search_id,
+        "size_bytes": size_bytes,
+        "sha256": sha256,
+    }
+    if extra_details:
+        details.update(extra_details)
+
+    record_audit(
+        db,
+        action="evidence.create",
+        target_table="evidences",
+        target_id=evidence.id,
+        evidence_id=evidence.id,
+        actor=actor,
+        user_id=user_id,
+        ip=None,
+        user_agent=None,
+        details=details,
+    )
+
+    # Progress event so any UI subscribed to the dossier lifecycle can
+    # show "evidence captured" without waiting for the dossier itself.
+    publish_event(
+        publisher,
+        event_type=EventType.DOSSIER_GENERATION_PROGRESS,
+        search_id=search_id,
+        user_id=user_id,
+        details={
+            "stage": "evidence_captured",
+            "evidence_id": evidence.id,
+            "sha256": sha256,
+            "size_bytes": size_bytes,
+        },
+    )
+    return evidence
+
+
 def create_evidencia(
     db: Session,
     id_resultado: int,
@@ -241,9 +335,8 @@ def create_evidencia(
     3. Hand the bytes to ``fazer_upload_evidencia`` which (per #69) computes
        SHA-256 BEFORE upload, calls the TSA via
        ``src.icp.timestamp_signature``, and applies Object Lock COMPLIANCE.
-       It returns ``{caminho_storage, hash, tsa_token}``.
-    4. Persist the ``Evidence`` row with the storage-returned hash + TSR.
-    5. Audit ``evidence.create``.
+       It returns ``{caminho_storage, hash, tsa_token, tsa_cert_*}``.
+    4. Hand off to :func:`persist_evidencia` for the row + audit + event.
 
     A failure after step 3 (upload succeeded) but before step 4 leaves an
     orphan blob in MinIO; #69's ``verify_evidence`` endpoint surfaces those
@@ -263,52 +356,24 @@ def create_evidencia(
         arquivo_bytes,
     )
 
-    evidence = Evidence(
+    return persist_evidencia(
+        db,
         search_id=resultado.search_id,
-        collected_by=id_coletado_por,
         source=metadados["source"],
         source_url=metadados["source_url"],
         content_type=metadados["content_type"],
         storage_path=upload["caminho_storage"],
         sha256=upload["hash"],
         tsa_token=upload["tsa_token"],
-        read_only=True,
-    )
-    db.add(evidence)
-    db.flush()
-
-    record_audit(
-        db,
-        action="evidence.create",
-        target_table="evidences",
-        target_id=evidence.id,
-        evidence_id=evidence.id,
+        tsa_cert_serial=upload.get("tsa_cert_serial"),
+        tsa_cert_issuer=upload.get("tsa_cert_issuer"),
+        tsa_cert_not_after=upload.get("tsa_cert_not_after"),
+        tsa_url_used=upload.get("tsa_url_used"),
+        size_bytes=len(arquivo_bytes),
         user_id=id_coletado_por,
-        ip=None,
-        user_agent=None,
-        details={
-            "search_id": resultado.search_id,
-            "resultado_id": id_resultado,
-            "size_bytes": len(arquivo_bytes),
-            "sha256": upload["hash"],
-        },
+        extra_details={"resultado_id": id_resultado},
+        publisher=publisher,
     )
-
-    # Progress event so any UI subscribed to the dossier lifecycle can
-    # show "evidence captured" without waiting for the dossier itself.
-    publish_event(
-        publisher,
-        event_type=EventType.DOSSIER_GENERATION_PROGRESS,
-        search_id=resultado.search_id,
-        user_id=id_coletado_por,
-        details={
-            "stage": "evidence_captured",
-            "evidence_id": evidence.id,
-            "sha256": upload["hash"],
-            "size_bytes": len(arquivo_bytes),
-        },
-    )
-    return evidence
 
 
 def update_status_evidencia(

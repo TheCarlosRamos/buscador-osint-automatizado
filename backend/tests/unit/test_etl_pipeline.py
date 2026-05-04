@@ -133,10 +133,60 @@ def test_pipeline_loads_person_evidence_and_audit_rows(sqlite_session, eager_cel
         assert "etl.transform_minimize" in actions
         assert "etl.transform_confidence" in actions
         assert "etl.load" in actions
+        # Issue #152: each ETL-captured evidence must get its own
+        # ``evidence.create`` audit row with the indexed ``evidence_id`` FK
+        # so chain-of-custody lookups work.
+        assert "evidence.create" in actions
     finally:
         session.close()
 
     assert len(mock_minio) == 1
+
+
+@pytest.mark.unit
+def test_pipeline_writes_per_evidence_audit_row_findable_by_get_history(sqlite_session, eager_celery, mock_minio):
+    """#152: the ETL ``load`` must call ``persist_evidencia`` per evidence so
+    ``audit.service.get_history_by_evidence`` returns the captured row.
+
+    Before the fix, the bulk ``etl.load`` row carried only ``target_table='searches'``
+    and a ``details["evidence_ids"]`` blob — never the indexed ``evidence_id`` FK.
+    """
+    from src.audit.service import get_history_by_evidence
+    from src.queue.etl_tasks import run_pipeline
+
+    result = ScraperResult(
+        search_id=1,
+        inquiry_id=1,
+        source="dodf",
+        source_url="https://example.test/dodf/1",
+        scraped_at=datetime.now(UTC),
+        raw_payload={"persons": []},
+        media=[
+            ScrapedMedia(filename="a.png", content_type="image/png", content_b64=_b64(b"a")),
+            ScrapedMedia(filename="b.png", content_type="image/png", content_b64=_b64(b"b")),
+        ],
+    )
+    summary = run_pipeline(result.model_dump(mode="json")).get()
+
+    assert len(summary["evidence_ids"]) == 2
+
+    session = sqlite_session()
+    try:
+        # Per-evidence audit row, one per id, with the FK populated.
+        for ev_id in summary["evidence_ids"]:
+            history = get_history_by_evidence(session, ev_id)
+            actions = [row.action for row in history]
+            assert "evidence.create" in actions, f"evidence {ev_id} missing audit row"
+            create_row = next(row for row in history if row.action == "evidence.create")
+            assert create_row.evidence_id == ev_id
+            assert create_row.actor == "system:etl"
+
+        # Bulk summary row still exists for per-pipeline-run telemetry.
+        bulk = session.query(AuditLog).filter(AuditLog.action == "etl.load").all()
+        assert len(bulk) == 1
+        assert set(bulk[0].payload["evidence_ids"]) == set(summary["evidence_ids"])
+    finally:
+        session.close()
 
 
 @pytest.mark.unit

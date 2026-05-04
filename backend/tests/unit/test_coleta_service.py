@@ -27,6 +27,7 @@ from src.coleta.service import (
     UnknownTemporaryResultError,
     consolidar_resultado,
     create_evidencia,
+    persist_evidencia,
     registrar_falha_coleta,
     save_resultado_temporario,
     update_status_evidencia,
@@ -402,3 +403,130 @@ class TestColetaErrorHierarchy:
             UnknownEvidenceError,
         ):
             assert issubclass(cls, ValueError)
+
+
+@pytest.mark.unit
+class TestPersistEvidencia:
+    """Issue #152: per-evidence audit row + progress event for ETL-captured
+    evidence, so :func:`audit.service.get_history_by_evidence` returns the
+    captured row instead of an empty list."""
+
+    def _persist_minimal(
+        self, db: Session, search: Search, *, actor: str | None = None, user_id: int | None = None, publisher=None
+    ) -> Evidence:
+        return persist_evidencia(
+            db,
+            search_id=search.id,
+            source="dodf",
+            source_url="https://example.test/dodf/1",
+            content_type="image/png",
+            storage_path=f"buscas/{search.id}/evidencias/abc.png",
+            sha256="a" * 64,
+            size_bytes=42,
+            tsa_token="BASE64TSR=",
+            actor=actor,
+            user_id=user_id,
+            publisher=publisher,
+        )
+
+    def test_persists_row_with_collected_by_from_user_id(self, db: Session) -> None:
+        search = _make_search(db)
+        user = _make_user(db)
+
+        ev = self._persist_minimal(db, search, user_id=user.id)
+
+        assert ev.id is not None
+        assert ev.search_id == search.id
+        assert ev.collected_by == user.id
+        assert ev.sha256 == "a" * 64
+        assert ev.read_only is True
+
+    def test_writes_audit_row_with_indexed_evidence_id(self, db: Session) -> None:
+        # The point of #152: ``evidence_id`` (the indexed FK column added
+        # by migration 0009) must be populated so get_history_by_evidence
+        # can find the row.
+        search = _make_search(db)
+
+        ev = self._persist_minimal(db, search, actor="system:etl")
+
+        rows = db.execute(select(AuditLog).where(AuditLog.action == "evidence.create")).scalars().all()
+        assert len(rows) == 1
+        audit = rows[0]
+        assert audit.evidence_id == ev.id
+        assert audit.entity_type == "evidences"
+        assert audit.entity_id == str(ev.id)
+        assert audit.actor == "system:etl"
+        assert audit.payload["search_id"] == search.id
+        assert audit.payload["sha256"] == "a" * 64
+
+    def test_get_history_by_evidence_returns_persisted_row(self, db: Session) -> None:
+        # Round-trip the chain-of-custody contract that #152 unblocks.
+        from src.audit.service import get_history_by_evidence
+
+        search = _make_search(db)
+        ev = self._persist_minimal(db, search, actor="system:etl")
+
+        history = get_history_by_evidence(db, ev.id)
+
+        assert len(history) == 1
+        assert history[0].action == "evidence.create"
+        assert history[0].evidence_id == ev.id
+
+    def test_publishes_progress_event_with_evidence_id(self, db: Session) -> None:
+        captured: list[dict] = []
+
+        class _Pub:
+            def publish_json(self, topic, payload, key=None):
+                captured.append({"topic": topic, "payload": payload})
+
+        search = _make_search(db)
+        ev = self._persist_minimal(db, search, actor="system:etl", publisher=_Pub())
+
+        progress = [c for c in captured if c["payload"]["event_type"] == "DOSSIER_GENERATION_PROGRESS"]
+        assert len(progress) == 1
+        details = progress[0]["payload"]["details"]
+        assert details["stage"] == "evidence_captured"
+        assert details["evidence_id"] == ev.id
+
+    def test_actor_overrides_user_id_for_audit_attribution(self, db: Session) -> None:
+        # If both are given, ``actor`` wins — matches record_audit's
+        # contract. ETL won't normally pass user_id, but a hybrid call
+        # site (e.g. supervisor-triggered re-ingest) might.
+        search = _make_search(db)
+        user = _make_user(db)
+
+        self._persist_minimal(db, search, actor="system:etl", user_id=user.id)
+
+        audit = db.execute(select(AuditLog).where(AuditLog.action == "evidence.create")).scalar_one()
+        assert audit.actor == "system:etl"
+
+    def test_carries_tsa_cert_metadata_through(self, db: Session) -> None:
+        # The pre-uploaded path must surface the #68 cert columns onto
+        # the row (otherwise the expiry monitor would skip ETL evidence).
+        from datetime import datetime as _dt
+
+        search = _make_search(db)
+        not_after = _dt(2030, 1, 15, 12, 0, 0, tzinfo=UTC)
+
+        ev = persist_evidencia(
+            db,
+            search_id=search.id,
+            source="x",
+            source_url="https://x",
+            content_type="application/pdf",
+            storage_path="x",
+            sha256="b" * 64,
+            size_bytes=1,
+            tsa_token="t",
+            tsa_cert_serial="cafe",
+            tsa_cert_issuer="CN=ICP-Brasil",
+            tsa_cert_not_after=not_after,
+            tsa_url_used="https://tsa.example/tsr",
+            actor="system:etl",
+        )
+
+        assert ev.tsa_cert_serial == "cafe"
+        assert ev.tsa_cert_issuer == "CN=ICP-Brasil"
+        # SQLite strips tz on round-trip; compare naive form.
+        assert ev.tsa_cert_not_after.replace(tzinfo=None) == not_after.replace(tzinfo=None)
+        assert ev.tsa_url_used == "https://tsa.example/tsr"

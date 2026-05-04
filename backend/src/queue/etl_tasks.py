@@ -21,8 +21,8 @@ from pydantic import ValidationError
 from storage.services import fazer_upload_evidencia
 
 from database.connection import SessionLocal
-from database.models import Evidence
 from src.audit.service import record_audit
+from src.coleta.service import persist_evidencia
 from src.core.celery_app import app
 from src.etl import confidence, dedupe, entities, minimize, normalize
 from src.etl.schemas import ScraperResult
@@ -128,8 +128,13 @@ def extract(self, scraper_result_dict: dict[str, Any]) -> dict[str, Any]:
                 "storage_path": upload["caminho_storage"],
                 "sha256": upload["hash"],
                 "tsa_token": upload["tsa_token"],
+                "tsa_cert_serial": upload.get("tsa_cert_serial"),
+                "tsa_cert_issuer": upload.get("tsa_cert_issuer"),
+                "tsa_cert_not_after": upload.get("tsa_cert_not_after"),
+                "tsa_url_used": upload.get("tsa_url_used"),
                 "content_type": media.content_type,
                 "filename": media.filename,
+                "size_bytes": len(raw),
             }
         )
 
@@ -284,23 +289,31 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
     session = SessionLocal()
     try:
         search_id = state["search_id"]
+        publisher = _get_publisher()
         evidence_ids: list[int] = []
         for ref in state.get("evidence_refs", []):
-            ev = Evidence(
+            # ``extract`` already uploaded the bytes via fazer_upload_evidencia
+            # (#69 / #68) — call the pre-uploaded persist helper instead of
+            # constructing Evidence directly so a per-evidence ``evidence.create``
+            # audit row + DOSSIER_GENERATION_PROGRESS event land alongside the
+            # row. Closes #152.
+            ev = persist_evidencia(
+                session,
                 search_id=search_id,
                 source=state.get("source", ""),
                 source_url=state.get("source_url", ""),
+                content_type=ref["content_type"],
                 storage_path=ref["storage_path"],
                 sha256=ref["sha256"],
-                content_type=ref["content_type"],
+                size_bytes=ref.get("size_bytes", 0),
                 tsa_token=ref.get("tsa_token"),
                 tsa_cert_serial=ref.get("tsa_cert_serial"),
                 tsa_cert_issuer=ref.get("tsa_cert_issuer"),
                 tsa_cert_not_after=ref.get("tsa_cert_not_after"),
                 tsa_url_used=ref.get("tsa_url_used"),
+                actor="system:etl",
+                publisher=publisher,
             )
-            session.add(ev)
-            session.flush()
             evidence_ids.append(ev.id)
 
         person_ids: list[int] = []
