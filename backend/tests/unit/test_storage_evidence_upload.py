@@ -58,7 +58,11 @@ class TestFazerUploadEvidencia:
     def test_returns_dict_with_storage_path_hash_and_tsa_token(self, recording_s3: _RecordingS3, fixed_tsa: bytes):
         arquivo = b"binary-evidence-bytes"
         result = fazer_upload_evidencia(42, "receita.pdf", arquivo)
-        assert set(result.keys()) == {"caminho_storage", "hash", "tsa_token"}
+        # Issue #68 added four optional cert-metadata keys; assert the
+        # core trio is present plus the optionals exist (NULL is fine for
+        # the fixed_tsa fixture which has no real cert).
+        assert {"caminho_storage", "hash", "tsa_token"}.issubset(result.keys())
+        assert {"tsa_cert_serial", "tsa_cert_issuer", "tsa_cert_not_after", "tsa_url_used"}.issubset(result.keys())
         assert result["hash"] == hashlib.sha256(arquivo).hexdigest()
         # Base64-encoded so the value fits the Text column on Evidence.tsa_token.
         assert result["tsa_token"] == base64.b64encode(fixed_tsa).decode("ascii")

@@ -294,6 +294,10 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
                 sha256=ref["sha256"],
                 content_type=ref["content_type"],
                 tsa_token=ref.get("tsa_token"),
+                tsa_cert_serial=ref.get("tsa_cert_serial"),
+                tsa_cert_issuer=ref.get("tsa_cert_issuer"),
+                tsa_cert_not_after=ref.get("tsa_cert_not_after"),
+                tsa_url_used=ref.get("tsa_url_used"),
             )
             session.add(ev)
             session.flush()

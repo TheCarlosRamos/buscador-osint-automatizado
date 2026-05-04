@@ -113,6 +113,7 @@ class Search(Base):
 
 class Evidence(Base):
     __tablename__ = "evidences"
+    __table_args__ = (Index("ix_evidences_tsa_cert_not_after", "tsa_cert_not_after"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
@@ -124,12 +125,23 @@ class Evidence(Base):
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     content_type: Mapped[str] = mapped_column(String(128), nullable=False)
     tsa_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # TSA certificate metadata (#68): extracted from the TSR by
+    # :func:`src.icp.tsa_cert.extract_tsa_cert_metadata` so the
+    # ``monitor_tsa_cert_expiry`` beat job can flag rows whose
+    # certificate is about to expire (and the re-stamp job can target
+    # them). NULL when the TSR carried no certificates (dev/test mock).
+    tsa_cert_serial: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tsa_cert_issuer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tsa_cert_not_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tsa_url_used: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Verdict from :func:`src.evidence.service.verify_evidence` (#69 §4).
     # NULL = never verified; "VALID" | "TAMPERED" | "UNVERIFIED" otherwise.
     verification_status: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
     # Amendment chain (#69 §5): when a new document is attached to an
     # existing dossier, a new Evidence row is created pointing at the
-    # original via this FK. The original row is never mutated.
+    # original via this FK. The original row is never mutated. Re-stamps
+    # (#68) reuse the same chain — a re-stamped row points at the
+    # original it refreshes.
     parent_evidence_id: Mapped[int | None] = mapped_column(
         ForeignKey("evidences.id", ondelete="SET NULL"), nullable=True, index=True
     )

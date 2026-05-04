@@ -28,4 +28,12 @@ BEAT_SCHEDULE = {
         "schedule": interval_schedule(run_every=60.0),
         "options": {"queue": "default"},
     },
+    # TSA-cert expiry monitor (#68). Daily 03:00 UTC — late enough that
+    # the data-retention purge (02:00) has settled, early enough that an
+    # operator's morning is the first to see any near-expiry alert.
+    "monitor-tsa-cert-expiry": {
+        "task": "src.queue.restamp_tasks.monitor_tsa_cert_expiry",
+        "schedule": crontab(hour=3, minute=0),
+        "options": {"queue": "default"},
+    },
 }

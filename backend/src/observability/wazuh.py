@@ -31,6 +31,7 @@ logger = structlog.get_logger(__name__)
 
 _LOCKOUT_EVENT = "account_locked"
 _QUEUE_GROWTH_EVENT = "queue_depth_growth"
+_TSA_CERT_EXPIRING_EVENT = "tsa_cert_expiring"
 _ALLOWED_WEBHOOK_SCHEMES = frozenset({"http", "https"})
 
 
@@ -100,6 +101,31 @@ class WazuhEmitter:
         logger.warning(_QUEUE_GROWTH_EVENT, **fields)
         if self._settings.transport == "webhook":
             self._post_webhook({"event": _QUEUE_GROWTH_EVENT, **fields})
+
+    def emit_tsa_cert_expiring(
+        self,
+        *,
+        affected_count: int,
+        earliest_not_after: datetime,
+        cert_serial: str | None,
+    ) -> None:
+        """Emit a TSA-cert-near-expiry alert (#68). Never raises.
+
+        Fires once per beat run when at least one Evidence row has a
+        ``tsa_cert_not_after`` inside the configured warning window
+        (default 6 months). Operators are expected to schedule a
+        :func:`src.queue.restamp_tasks.restamp_evidence_batch` run for
+        the affected ids before the cert expires; once expired, the
+        evidences lose juridical validity (CPP art. 158-B).
+        """
+        fields: dict[str, Any] = {
+            "affected_count": affected_count,
+            "earliest_not_after": earliest_not_after.isoformat(),
+            "cert_serial": cert_serial,
+        }
+        logger.warning(_TSA_CERT_EXPIRING_EVENT, **fields)
+        if self._settings.transport == "webhook":
+            self._post_webhook({"event": _TSA_CERT_EXPIRING_EVENT, **fields})
 
     def _post_webhook(self, payload: dict[str, Any]) -> None:
         url = self._settings.webhook_url

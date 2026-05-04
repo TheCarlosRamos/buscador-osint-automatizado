@@ -91,8 +91,6 @@ Com o segredo no Vault configurado como:
 
 ## Expiração do certificado da TSA — Re-assinatura de evidências
 
-> **TODO(issue-#68):** Implementar mecanismo de re-timestamp em lote para evidências existentes antes da expiração do certificado da TSA em uso.
-
 Todo certificado de TSA possui prazo de validade. Quando esse certificado expira, **todos os carimbos de tempo emitidos anteriormente com ele deixam de ter validade jurídica**, o que compromete retroativamente o valor probatório dos dossiês já gerados.
 
 ### Janelas conhecidas
@@ -102,11 +100,41 @@ Todo certificado de TSA possui prazo de validade. Quando esse certificado expira
 | FreeTSA (dev/teste)        | até fevereiro de 2040         | Apenas para desenvolvimento e testes        |
 | ICP-Brasil (produção)      | a definir na homologação      | Depende do provedor homologado contratado   |
 
-### Procedimento operacional (a ser implementado)
+### Como o sistema rastreia a janela de expiração
 
-1. Registrar, junto a cada assinatura, a identificação da TSA e a data de vencimento do certificado utilizado.
-2. Monitoramento automatizado (Celery beat) que dispara alerta quando o certificado em uso entra em **janela de 6 meses antes da expiração**.
-3. Job de **re-timestamp em lote** aplicando novo carimbo de tempo sobre os carimbos existentes antes da expiração (RFC 3161 §5.1 — *timestamp over timestamp*), preservando a cadeia de custódia.
-4. Validar junto ao provedor ICP-Brasil homologado que o serviço de re-timestamp é suportado.
+Cada `Evidence` persiste, junto ao `tsa_token`, quatro campos extraídos da própria TSR pelo helper [`src.icp.tsa_cert.extract_tsa_cert_metadata`](../../backend/src/icp/tsa_cert.py):
 
-Rastreado em [issue #68](https://github.com/FCTE-UNB-EPS5/buscador-osint-automatizado-eps_2026_1_grupo_1/issues/68) como débito técnico bloqueante para entrada em produção com valor jurídico.
+- `tsa_cert_serial` — serial hexadecimal do certificado da TSA;
+- `tsa_cert_issuer` — DN do emissor;
+- `tsa_cert_not_after` — vencimento (indexado);
+- `tsa_url_used` — URL da TSA que emitiu o carimbo.
+
+Esses campos são populados em [`storage/services.py:fazer_upload_evidencia`](../../backend/storage/services.py) no momento da coleta e propagados pelo pipeline ETL em [`src.queue.etl_tasks.load`](../../backend/src/queue/etl_tasks.py).
+
+### Beat job de monitoramento
+
+A tarefa [`monitor_tsa_cert_expiry`](../../backend/src/queue/restamp_tasks.py) é registrada em `BEAT_SCHEDULE` (cron diário, 03:00 UTC) e aciona um alerta Wazuh (`tsa_cert_expiring`) quando alguma evidência tem `tsa_cert_not_after <= now() + 183 dias` e ainda não foi re-carimbada. O alerta carrega `affected_count`, `earliest_not_after` e `cert_serial` para que a ops abra um runbook.
+
+### Re-timestamp em lote
+
+A tarefa [`restamp_evidence_batch(evidence_ids)`](../../backend/src/queue/restamp_tasks.py) aplica RFC 3161 §5.1 (*timestamp over timestamp*) — o novo carimbo é emitido **sobre os bytes do carimbo anterior**, não sobre a evidência original. Para cada id, uma nova linha de `Evidence` é inserida com:
+
+- `parent_evidence_id` apontando para o original (cadeia de custódia preservada);
+- `verification_status='RESTAMPED'` (filtra-a do próximo monitoramento);
+- mesmo `sha256` e `storage_path` (os bytes não mudaram);
+- novo `tsa_token` + nova metadata de certificado.
+
+Auditoria: cada re-stamp grava `evidence.restamp` em `audit_logs` com o serial antigo e o novo, permitindo reconstruir a sequência.
+
+#### Disparo manual
+
+```sh
+celery -A src.core.celery_app call src.queue.restamp_tasks.restamp_evidence_batch \
+  --args='[[42, 137, 218]]'
+```
+
+Os `affected_ids` retornados pelo último `monitor_tsa_cert_expiry` são a entrada esperada.
+
+### Pendência conhecida
+
+- Validação junto ao provedor ICP-Brasil homologado de que o serviço aceita *timestamp-over-timestamp* — rastreado em uma issue de ops separada.

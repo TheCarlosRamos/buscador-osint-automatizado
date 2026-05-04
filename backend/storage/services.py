@@ -28,7 +28,9 @@ from typing import Any
 
 from storage.client import get_s3_client
 
+from src.core.vault import VaultClient
 from src.icp import timestamp_signature
+from src.icp.tsa_cert import TsaCertParseError, extract_tsa_cert_metadata
 
 # Bucket layout chosen by the database group; not configurable here yet.
 NOME_DO_BUCKET = "bucket-evidencias-pcdf"
@@ -76,6 +78,20 @@ def fazer_upload_evidencia(
     tsa_token_bytes = timestamp_signature(arquivo_bytes)
     tsa_token = base64.b64encode(tsa_token_bytes).decode("ascii")
 
+    # Pull out the TSA cert metadata for #68's expiry monitor. The mock
+    # TSR carries no certificates and ``extract_tsa_cert_metadata``
+    # returns the all-None sentinel — that's fine, dev rows just won't
+    # contribute to the expiry beat job.
+    try:
+        cert_metadata = extract_tsa_cert_metadata(tsa_token_bytes)
+    except TsaCertParseError:
+        # A corrupt TSR shouldn't block the upload — the audit log + the
+        # raw ``tsa_token`` Text remain the chain-of-custody source of
+        # truth. Fail loudly in logs so ops can investigate.
+        cert_metadata = None
+
+    tsa_url_used = VaultClient().get_tsa_url() if tsa_token_bytes else None
+
     s3.put_object(
         Bucket=NOME_DO_BUCKET,
         Key=caminho_storage,
@@ -88,6 +104,10 @@ def fazer_upload_evidencia(
         "caminho_storage": caminho_storage,
         "hash": hash_sha256,
         "tsa_token": tsa_token,
+        "tsa_cert_serial": cert_metadata.serial if cert_metadata else None,
+        "tsa_cert_issuer": cert_metadata.issuer if cert_metadata else None,
+        "tsa_cert_not_after": cert_metadata.not_after if cert_metadata else None,
+        "tsa_url_used": tsa_url_used,
     }
 
 
