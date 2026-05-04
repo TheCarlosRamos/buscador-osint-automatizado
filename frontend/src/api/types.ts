@@ -53,3 +53,62 @@ export interface AuthenticatedUserApiResponse {
   name: string;
   role: UserRole;
 }
+
+/** RF05 — listagem e acesso a dossiês gerados */
+export type DossierStatus = 'completed' | 'in_progress' | 'failed';
+
+export type SourceConsultStatus = 'success' | 'failed' | 'skipped' | 'pending';
+
+export interface DossierEvidenceItem {
+  id: string;
+  title: string;
+  sha256: string;
+}
+
+export interface DossierSourceItem {
+  id: string;
+  name: string;
+  status: SourceConsultStatus;
+  detail?: string;
+}
+
+export interface DossierDetail {
+  id: string;
+  createdAt: string;
+  inquiryNumber: string;
+  searchTerms: string[];
+  status: DossierStatus;
+  createdByAgentName: string;
+  evidenceItems: DossierEvidenceItem[];
+  sources: DossierSourceItem[];
+}
+
+export interface DossierListItem {
+  id: string;
+  createdAt: string;
+  inquiryNumber: string;
+  searchTerms: string[];
+  status: DossierStatus;
+  createdByAgentName: string;
+}
+
+export type DossierSortDirection = 'desc' | 'asc';
+
+export interface DossierListQuery {
+  page: number;
+  pageSize: number;
+  sortDirection: DossierSortDirection;
+  dateFrom?: string;
+  dateTo?: string;
+  inquiryNumber?: string;
+  searchTerms?: string;
+  textSearch?: string;
+  status?: DossierStatus | '';
+}
+
+export interface DossierListResponse {
+  items: DossierListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}

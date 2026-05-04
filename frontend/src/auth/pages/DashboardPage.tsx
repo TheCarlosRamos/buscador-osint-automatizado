@@ -46,6 +46,13 @@ export function DashboardPage() {
 
         <div className="dashboard-card__actions">
           <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigate('/dossiers')}
+          >
+            Dossiês gerados
+          </Button>
+          <Button
             variant="ghost"
             size="sm"
             onClick={handleLogout}

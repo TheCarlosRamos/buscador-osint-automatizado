@@ -1,0 +1,114 @@
+import type {
+  DossierDetail,
+  DossierEvidenceItem,
+  DossierSourceItem,
+  DossierStatus,
+  SourceConsultStatus,
+} from './types';
+
+const AGENTS = [
+  'Ana Silva',
+  'Bruno Costa',
+  'Carla Mendes',
+  'Diego Araujo',
+  'Elena Rocha',
+  'Felipe Nunes',
+];
+
+const SOURCE_CATALOG: { name: string; weights: SourceConsultStatus[] }[] = [
+  {
+    name: 'Portal da Transparencia',
+    weights: ['success', 'success', 'failed'],
+  },
+  { name: 'Diario Oficial do DF', weights: ['success', 'skipped'] },
+  {
+    name: 'CNPJ — Receita Federal (consulta publica)',
+    weights: ['success', 'pending'],
+  },
+  { name: 'Tribunal de Justica — processos', weights: ['success', 'failed'] },
+  { name: 'Google Public Data', weights: ['success', 'failed', 'skipped'] },
+  { name: 'Consulta CEP / enderecos', weights: ['success'] },
+];
+
+function pseudoSha256(seed: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i += 1) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  const hex: string[] = [];
+  for (let b = 0; b < 32; b += 1) {
+    h = Math.imul(h ^ (h >>> 15), h | 1);
+    hex.push(((h >>> 0) % 256).toString(16).padStart(2, '0'));
+  }
+  return hex.join('').padEnd(64, '0').slice(0, 64);
+}
+
+function pickStatus(index: number): DossierStatus {
+  const cycle: DossierStatus[] = ['completed', 'in_progress', 'failed'];
+  return cycle[index % cycle.length];
+}
+
+function buildEvidence(
+  dossierId: string,
+  count: number,
+): DossierEvidenceItem[] {
+  return Array.from({ length: count }, (_, j) => {
+    const id = `${dossierId}-ev-${j + 1}`;
+    return {
+      id,
+      title: `Evidencia ${j + 1} — captura e metadados`,
+      sha256: pseudoSha256(`${id}-content-v1`),
+    };
+  });
+}
+
+function buildSources(row: number): DossierSourceItem[] {
+  return SOURCE_CATALOG.map((entry, idx) => {
+    const w = entry.weights[(row + idx) % entry.weights.length];
+    return {
+      id: `src-${row}-${idx}`,
+      name: entry.name,
+      status: w,
+      detail:
+        w === 'failed'
+          ? 'Timeout na origem (simulado).'
+          : w === 'skipped'
+            ? 'Fora do escopo configurado.'
+            : undefined,
+    };
+  });
+}
+
+export function buildMockDossierDetails(count: number): DossierDetail[] {
+  return Array.from({ length: count }, (_, i) => {
+    const id = `dos-${String(i + 1).padStart(4, '0')}`;
+    const created = new Date(Date.UTC(2026, 3, 28, 12, 0, 0));
+    created.setUTCDate(created.getUTCDate() - i);
+    created.setUTCHours(8 + (i % 10), (i * 7) % 60, 0, 0);
+
+    const inquiryNumber = `PCDF/2026/INQ-${String(1200 + i)}`;
+    const terms =
+      i % 4 === 0
+        ? ['Acme Ltda', 'CNPJ', 'socio administrador']
+        : i % 4 === 1
+          ? ['fulano de tal', 'CPF mascarado', 'endereco']
+          : i % 4 === 2
+            ? ['veiculo', 'placa', 'RENAVAM']
+            : ['email publico', 'dominio', 'whois'];
+
+    return {
+      id,
+      createdAt: created.toISOString(),
+      inquiryNumber,
+      searchTerms: terms,
+      status: pickStatus(i),
+      createdByAgentName: AGENTS[i % AGENTS.length],
+      evidenceItems: buildEvidence(id, 2 + (i % 3)),
+      sources: buildSources(i),
+    };
+  });
+}
+
+export const MOCK_DOSSIER_DETAILS: DossierDetail[] =
+  buildMockDossierDetails(42);

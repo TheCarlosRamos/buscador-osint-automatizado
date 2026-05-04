@@ -9,5 +9,6 @@ alwaysApply: true
 - **Project skills (Cursor):** `.cursor/skills/` — directories with `SKILL.md` (symlinked from `.claude/skills/`; edit the canonical content under `.claude/skills/` for a single source of truth).
 - **SecOps agent (reference):** `.cursor/agents/secops-reviewer.md` (symlink to `.claude/agents/`).
 - LGPD, evidence hashing (SHA-256), no secrets in code, and CI alignment are covered in `CLAUDE.md` and in the `code-review` and `contributing` skills.
+- **GitHub Issues/PRs (Cursor MCP):** If the user asks about GitHub issues or PRs and the **github** MCP server is enabled, use the MCP tools (check tool schemas under the Cursor MCP filesystem for the `github` server) instead of guessing. Local setup: `~/.cursor/mcp.json` (see `.cursor/mcp.json.example` and `CLAUDE.md` — GitHub MCP). Never commit a real PAT; use a fine-grained token with least privilege (e.g. Issues read for this repo).
 
 When the user asks for a PR review, contribution workflow, or a security checklist, read the matching `SKILL.md` under `.cursor/skills/<name>/` before answering.

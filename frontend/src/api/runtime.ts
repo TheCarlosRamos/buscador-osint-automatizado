@@ -21,14 +21,18 @@ export const apiRuntime = {
     import.meta.env.VITE_USE_MOCK_API,
     import.meta.env.DEV,
   ),
+  /** Lista de dossiês vazia no mock (telas “Ainda não há dossiês”). */
+  mockEmptyDossiers: parseBoolean(
+    import.meta.env.VITE_MOCK_EMPTY_DOSSIERS,
+    false,
+  ),
   refreshEndpoint:
     import.meta.env.VITE_AUTH_REFRESH_ENDPOINT?.trim() || '/auth/refresh',
   loginEndpoint:
     import.meta.env.VITE_AUTH_LOGIN_ENDPOINT?.trim() || '/auth/login',
   logoutEndpoint:
     import.meta.env.VITE_AUTH_LOGOUT_ENDPOINT?.trim() || '/auth/logout',
-  meEndpoint:
-    import.meta.env.VITE_AUTH_ME_ENDPOINT?.trim() || '/auth/me',
+  meEndpoint: import.meta.env.VITE_AUTH_ME_ENDPOINT?.trim() || '/auth/me',
   adminResetPasswordEndpoint:
     import.meta.env.VITE_AUTH_ADMIN_RESET_PASSWORD_ENDPOINT?.trim() ||
     '/auth/admin/reset-password',
