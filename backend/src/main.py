@@ -18,17 +18,38 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request, Response, status
+import redis as redis_lib
+import structlog
+from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
+from src.auth.dependencies import get_db
 from src.auth.router import router as auth_router
+from src.core.config import RedisSettings
 from src.dossier.router import router as dossier_router
 from src.events.consumer import KafkaEventConsumer
 from src.events.kafka import KafkaEventPublisher
 from src.events.router import router as events_router
 from src.evidence.router import router as evidence_router
+from src.observability.middleware import RequestIdMiddleware
 from src.orchestration.router import router as orchestration_router
 from src.queue.router import router as dlq_router
+
+# Make ``request_id`` (bound by RequestIdMiddleware) appear in every
+# structlog event during the request. Idempotent if the host application
+# has already configured structlog — ``configure`` overwrites the chain
+# but the middleware's bind/clear contract is unchanged.
+structlog.configure(
+    processors=[
+        structlog.contextvars.merge_contextvars,
+        structlog.processors.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.dev.ConsoleRenderer(),
+    ],
+)
 
 
 def _cors_origins() -> list[str]:
@@ -88,6 +109,10 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # RequestIdMiddleware sits inside CORS so the X-Request-Id header is
+    # added before CORS computes its allow-list. Order: outermost → CORS →
+    # request-id → routing.
+    app.add_middleware(RequestIdMiddleware)
 
     @app.get("/health", tags=["health"])
     def health(request: Request, response: Response) -> dict[str, Any]:
@@ -109,6 +134,41 @@ def create_app(
             "version": "0.1.0",
             "kafka": kafka_status,
         }
+
+    @app.get("/health/db", tags=["health"])
+    def health_db(response: Response, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """Confirm PostgreSQL connectivity by running ``SELECT 1``.
+
+        Returns 200 + ``{"status": "ok"}`` on success, 503 + an ``error``
+        field on any SQLAlchemy failure (connection refused, timeout,
+        bad credentials). Body intentionally avoids leaking driver-level
+        details so a probe consumer can't enumerate engine internals.
+        """
+        try:
+            db.execute(text("SELECT 1"))
+        except SQLAlchemyError as exc:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            return {"status": "error", "error": exc.__class__.__name__}
+        return {"status": "ok"}
+
+    @app.get("/health/redis", tags=["health"])
+    def health_redis(response: Response) -> dict[str, Any]:
+        """Confirm Redis connectivity via ``PING``.
+
+        Builds a transient client per call so the probe doesn't pin a
+        connection slot — the rest of the stack (rate limiter, queue
+        monitor, SSE consumer) holds the long-lived clients.
+        """
+        settings = RedisSettings()
+        client = redis_lib.from_url(settings.url, decode_responses=True)
+        try:
+            client.ping()
+        except redis_lib.RedisError as exc:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            return {"status": "error", "error": exc.__class__.__name__}
+        finally:
+            client.close()
+        return {"status": "ok"}
 
     app.include_router(auth_router)
     app.include_router(dlq_router)
