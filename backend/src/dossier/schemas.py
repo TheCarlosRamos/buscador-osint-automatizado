@@ -144,3 +144,18 @@ class DossierDetailResponse(BaseModel):
     created_by_agent_name: str
     evidence_items: list[DossierEvidenceItemResponse]
     sources: list[DossierSourceItemResponse]
+
+
+class DossierDownloadResponse(BaseModel):
+    """200-response shape for ``GET /api/dossiers/{dossier_id}/pdf`` (#154).
+
+    The frontend follows ``download_url`` directly with the browser
+    (``window.location.assign`` or anchor click) so the PDF bytes never
+    flow through the FastAPI process — boto3's presigned URL hands the
+    bytes from MinIO straight to the browser. ``expires_at`` lets the UI
+    decide whether to re-request on user delay rather than serving a
+    stale URL that 403s.
+    """
+
+    download_url: str
+    expires_at: datetime

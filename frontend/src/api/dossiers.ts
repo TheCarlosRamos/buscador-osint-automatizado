@@ -1,5 +1,9 @@
 import { apiClient } from './client';
-import { ApiError, DossierForbiddenError } from './errors';
+import {
+  ApiError,
+  DossierDownloadGoneError,
+  DossierForbiddenError,
+} from './errors';
 import { apiRuntime } from './runtime';
 import type {
   DossierDetail,
@@ -203,6 +207,73 @@ export async function getDossierById(
       }
     }
     // Network / 5xx / 401 — surface to the caller's error alert path.
+    throw error;
+  }
+}
+
+/**
+ * Issue #154 — fetch a presigned MinIO download URL for the dossier PDF.
+ *
+ * Returns ``{downloadUrl, expiresAt}`` (camelCase) mapped from the
+ * backend's snake_case envelope. The caller is expected to redirect
+ * the browser to ``downloadUrl`` (e.g. ``window.location.assign``) so
+ * the bytes flow MinIO → browser without crossing the FastAPI process.
+ *
+ * Throws ``DossierDownloadGoneError`` for 410 (object missing in
+ * MinIO), ``DossierForbiddenError`` for 403 (RBAC), and re-throws other
+ * ApiErrors for the caller's generic error path.
+ */
+export interface DossierDownloadUrl {
+  downloadUrl: string;
+  expiresAt: string;
+}
+
+interface BackendDossierDownloadResponse {
+  download_url: string;
+  expires_at: string;
+}
+
+export async function getDossierDownloadUrl(
+  id: string,
+): Promise<DossierDownloadUrl> {
+  if (apiRuntime.useMockApi) {
+    // Mock branch: keep the existing in-browser blob behaviour by
+    // returning a sentinel URL the page recognizes. The detail page
+    // checks ``apiRuntime.useMockApi`` itself and falls back to
+    // ``triggerMockPdfDownload`` so this function only runs against
+    // the real backend in practice.
+    await new Promise((resolve) => window.setTimeout(resolve, apiRuntime.mockDelayMs));
+    return {
+      downloadUrl: `mock://dossier/${id}.pdf`,
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+    };
+  }
+
+  try {
+    const response = await apiClient.get<BackendDossierDownloadResponse>(
+      `/dossiers/${id}/pdf`,
+    );
+    return {
+      downloadUrl: response.data.download_url,
+      expiresAt: response.data.expires_at,
+    };
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.status === 410) {
+        throw new DossierDownloadGoneError({
+          endpoint: error.endpoint,
+          method: error.method,
+          details: error.details,
+        });
+      }
+      if (error.status === 403) {
+        throw new DossierForbiddenError({
+          endpoint: error.endpoint,
+          method: error.method,
+          details: error.details,
+        });
+      }
+    }
     throw error;
   }
 }

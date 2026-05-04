@@ -17,12 +17,13 @@ all. Team-scope (``team_id``) is deferred until ``users.team_id`` lands.
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
+from storage.services import gerar_url_download_dossier
 
 from database.models import Dossier, Search, User
 from src.audit import record_audit
@@ -31,6 +32,7 @@ from src.dossier.schemas import (
     CreateDossierRequest,
     DossierAcceptedResponse,
     DossierDetailResponse,
+    DossierDownloadResponse,
     DossierListItemResponse,
     DossierListResponse,
     DossierStatusResponse,
@@ -41,6 +43,11 @@ from src.dossier.service import (
     list_dossiers,
 )
 from src.events import EventType, publish_event
+
+# TTL for the presigned dossier-download URL. Issue #154 caps at 5 min;
+# short enough that an intercepted URL has limited blast radius, long
+# enough that a slow user click still works.
+_DOWNLOAD_URL_TTL_SECONDS = 300
 
 logger = structlog.get_logger(__name__)
 
@@ -243,6 +250,92 @@ def get_dossier_detail_endpoint(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
     return DossierDetailResponse.model_validate(payload)
+
+
+@router.get("/api/dossiers/{dossier_id}/pdf", response_model=DossierDownloadResponse)
+def get_dossier_pdf_endpoint(
+    dossier_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(_require_investigator),
+) -> DossierDownloadResponse:
+    """Issue presigned MinIO URL for the dossier PDF (#154).
+
+    Status codes:
+
+    - **404** — dossier_id does not match any row
+    - **403** — caller is not the generating agent and not SUPERVISOR+
+                (writes ``dossier.access_denied`` audit row, see #155)
+    - **410** — dossier metadata exists but the storage object is gone
+                (object lock window may have expired in non-prod, or
+                someone deleted the object out of band)
+    - **200** — ``{download_url, expires_at}``
+
+    Writes a ``dossier.download`` audit row BEFORE issuing the URL so a
+    request that doesn't fulfill (browser closes, network blip) still
+    leaves a chain-of-custody trace per CPP Art. 158 expectations.
+    """
+    detail = get_dossier_detail(db, dossier_id)
+    if detail is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="dossier_not_found")
+
+    payload, owner_id = detail
+    user_role = user.role.value if hasattr(user.role, "value") else user.role
+    if owner_id != user.id and user_role not in _PRIVILEGED_ROLES:
+        record_audit(
+            db,
+            action="dossier.access_denied",
+            target_table="dossiers",
+            target_id=dossier_id,
+            user_id=user.id,
+            ip=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            details={
+                "requester_role": user_role,
+                "owner_id": owner_id,
+                "endpoint": "GET /api/dossiers/{dossier_id}/pdf",
+            },
+        )
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
+
+    # Reload the row to get ``storage_path`` (the detail dict doesn't
+    # carry it — that's a chain-of-custody surface, not a UI field).
+    dossier = db.get(Dossier, dossier_id)
+    storage_path = dossier.storage_path if dossier is not None else None
+    if not storage_path:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="storage_object_missing")
+
+    # Audit BEFORE issuing the URL so the trail captures intent even if
+    # MinIO ends up returning the object to a tab the user never opened.
+    record_audit(
+        db,
+        action="dossier.download",
+        target_table="dossiers",
+        target_id=dossier_id,
+        user_id=user.id,
+        ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+        details={
+            "storage_path": storage_path,
+            "ttl_seconds": _DOWNLOAD_URL_TTL_SECONDS,
+            "sha256": dossier.sha256 if dossier is not None else None,
+        },
+    )
+
+    download_url = gerar_url_download_dossier(
+        storage_path,
+        ttl_seconds=_DOWNLOAD_URL_TTL_SECONDS,
+    )
+    if download_url is None:
+        # head_object 404'd: row exists but the bytes are gone.
+        # Commit the audit (a denied-bytes attempt is still valuable
+        # signal) before raising 410.
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="storage_object_missing")
+
+    expires_at = datetime.now(UTC) + timedelta(seconds=_DOWNLOAD_URL_TTL_SECONDS)
+    return DossierDownloadResponse(download_url=download_url, expires_at=expires_at)
 
 
 @router.get("/api/dossiers/{search_id}/status", response_model=DossierStatusResponse)

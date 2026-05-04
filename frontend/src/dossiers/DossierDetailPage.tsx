@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
-import { getDossierById } from '../api/dossiers';
-import { DossierForbiddenError } from '../api/errors';
+import { getDossierById, getDossierDownloadUrl } from '../api/dossiers';
+import {
+  ApiError,
+  DossierDownloadGoneError,
+  DossierForbiddenError,
+} from '../api/errors';
+import { apiRuntime } from '../api/runtime';
 import type { DossierDetail, SourceConsultStatus } from '../api/types';
 import { Alert, Button, Card } from '../design-system/components';
 import { useInactivityTimeout } from '../auth/use-inactivity-timeout';
@@ -82,6 +87,47 @@ export function DossierDetailPage() {
   );
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+
+  async function handleDownloadClick(detailToDownload: DossierDetail): Promise<void> {
+    // Mock branch: keep the in-browser blob behaviour from PR #117 so
+    // offline dev still works without a real backend / MinIO.
+    if (apiRuntime.useMockApi) {
+      triggerMockPdfDownload(detailToDownload);
+      return;
+    }
+
+    setDownloadError(null);
+    setDownloading(true);
+    try {
+      const { downloadUrl } = await getDossierDownloadUrl(detailToDownload.id);
+      // Browser navigates to the presigned URL — bytes flow MinIO → browser
+      // without crossing FastAPI (issue #154's "no PDF bytes through FastAPI"
+      // AC). ``window.location.assign`` is preferred over a synthetic anchor
+      // because the URL is fully signed; the browser's native handling
+      // respects ``Content-Disposition: attachment`` from MinIO.
+      window.location.assign(downloadUrl);
+    } catch (caught) {
+      if (caught instanceof DossierDownloadGoneError) {
+        setDownloadError(
+          'O PDF deste dossiê não está mais disponível. Solicite uma nova geração.',
+        );
+      } else if (caught instanceof DossierForbiddenError) {
+        setDownloadError(
+          'Você não tem permissão para baixar este dossiê.',
+        );
+      } else if (caught instanceof ApiError && caught.status === 404) {
+        setDownloadError('Dossiê não encontrado para download.');
+      } else {
+        setDownloadError(
+          'Não foi possível gerar o link de download. Tente novamente em instantes.',
+        );
+      }
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   useEffect(() => {
     if (missingId) {
@@ -231,10 +277,20 @@ export function DossierDetailPage() {
               <Button
                 type="button"
                 variant="gold"
-                onClick={() => triggerMockPdfDownload(resolvedDetail)}
+                onClick={() => void handleDownloadClick(resolvedDetail)}
+                disabled={downloading}
               >
-                Baixar PDF (mock)
+                {downloading
+                  ? 'Gerando link...'
+                  : apiRuntime.useMockApi
+                    ? 'Baixar PDF (mock)'
+                    : 'Baixar PDF'}
               </Button>
+              {downloadError ? (
+                <Alert tone="error" title="Erro ao baixar">
+                  {downloadError}
+                </Alert>
+              ) : null}
             </div>
           </Card>
 

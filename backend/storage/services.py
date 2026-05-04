@@ -26,6 +26,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from botocore.exceptions import ClientError
 from storage.client import get_s3_client
 
 from src.core.vault import VaultClient
@@ -109,6 +110,42 @@ def fazer_upload_evidencia(
         "tsa_cert_not_after": cert_metadata.not_after if cert_metadata else None,
         "tsa_url_used": tsa_url_used,
     }
+
+
+def gerar_url_download_dossier(
+    storage_path: str,
+    *,
+    ttl_seconds: int = 300,
+) -> str | None:
+    """Return a presigned ``GET`` URL for ``storage_path`` (#154).
+
+    The browser fetches the bytes directly from MinIO via the returned
+    URL — no PDF bytes flow through the FastAPI process. The TTL is
+    capped at 5 minutes by issue #154's AC; a download link that survives
+    a session cookie is intentionally avoided.
+
+    Returns ``None`` when the object is missing (HEAD returns 404 / NoSuchKey)
+    so the router can map to 410 Gone with a typed body. Anything else
+    propagates so a transport error doesn't silently produce a broken URL.
+    """
+    s3 = get_s3_client()
+    try:
+        s3.head_object(Bucket=NOME_DO_BUCKET, Key=storage_path)
+    except ClientError as exc:
+        # boto3 surfaces both 404 and NoSuchKey here depending on the
+        # backend (MinIO / SeaweedFS / real S3); treat any 404-shaped
+        # response as "object gone" so the caller can return 410.
+        error_code = exc.response.get("Error", {}).get("Code", "")
+        status_code = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        if error_code in {"404", "NoSuchKey", "NotFound"} or status_code == 404:
+            return None
+        raise
+
+    return s3.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": NOME_DO_BUCKET, "Key": storage_path},
+        ExpiresIn=ttl_seconds,
+    )
 
 
 def verify_and_get_evidencia(storage_path: str) -> bytes:

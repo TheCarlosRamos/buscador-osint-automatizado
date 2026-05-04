@@ -676,3 +676,98 @@ class TestGetDossierDetail:
         resp = client.get(f"/api/dossiers/{dossier_id}")
         assert resp.status_code == 200
         assert resp.json()["status"] == "failed"
+
+
+@pytest.mark.unit
+class TestGetDossierPdf:
+    """Tests for ``GET /api/dossiers/{id}/pdf`` (#154)."""
+
+    def test_returns_presigned_url_and_writes_download_audit(self, app_client, monkeypatch) -> None:
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            s.commit()
+
+        dossier_id, _, _ = _seed_dossier(SessionLocal, inquiry_code="INQ-PDF", agent_name="A")
+
+        # Stub the storage helper at the router's import site so the
+        # test doesn't hit boto3 / MinIO. Capture the call args.
+        captured: list[tuple[str, int]] = []
+
+        def fake_url(storage_path: str, *, ttl_seconds: int = 300) -> str:
+            captured.append((storage_path, ttl_seconds))
+            return f"https://example-minio/{storage_path}?X-Amz-Signature=abc123"
+
+        from src.dossier import router as dossier_router_mod
+
+        monkeypatch.setattr(dossier_router_mod, "gerar_url_download_dossier", fake_url)
+
+        resp = client.get(f"/api/dossiers/{dossier_id}/pdf")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["download_url"].startswith("https://example-minio/")
+        assert "X-Amz-Signature" in body["download_url"]
+        # Helper called once with the dossier's storage_path + 300s TTL.
+        assert len(captured) == 1
+        assert captured[0][1] == 300
+        assert captured[0][0].startswith("buscas/")
+
+        with SessionLocal() as s:
+            from database.models import AuditLog
+
+            row = s.query(AuditLog).filter(AuditLog.action == "dossier.download").order_by(AuditLog.id.desc()).first()
+            assert row is not None
+            assert row.entity_type == "dossiers"
+            assert row.entity_id == str(dossier_id)
+            assert row.payload["ttl_seconds"] == 300
+            assert row.payload["storage_path"].startswith("buscas/")
+
+    def test_404_for_unknown_dossier(self, app_client) -> None:
+        client, *_ = app_client
+        resp = client.get("/api/dossiers/99999/pdf")
+        assert resp.status_code == 404
+
+    def test_403_when_investigator_views_other_users_dossier(self, app_client) -> None:
+        client, SessionLocal, _user, _ = app_client
+        dossier_id, _, _ = _seed_dossier(SessionLocal, inquiry_code="INQ-OTHER-PDF", agent_name="Other")
+
+        resp = client.get(f"/api/dossiers/{dossier_id}/pdf")
+        assert resp.status_code == 403
+
+        with SessionLocal() as s:
+            from database.models import AuditLog
+
+            denied = (
+                s.query(AuditLog)
+                .filter(AuditLog.action == "dossier.access_denied")
+                .order_by(AuditLog.id.desc())
+                .first()
+            )
+            assert denied is not None
+            assert denied.payload["endpoint"] == "GET /api/dossiers/{dossier_id}/pdf"
+            # The download audit must NOT have been written — the user
+            # never had permission to obtain the URL.
+            download = s.query(AuditLog).filter(AuditLog.action == "dossier.download").first()
+            assert download is None
+
+    def test_410_when_storage_object_missing(self, app_client, monkeypatch) -> None:
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            s.commit()
+
+        dossier_id, _, _ = _seed_dossier(SessionLocal, inquiry_code="INQ-GONE", agent_name="A")
+
+        from src.dossier import router as dossier_router_mod
+
+        monkeypatch.setattr(
+            dossier_router_mod,
+            "gerar_url_download_dossier",
+            lambda _path, *, ttl_seconds=300: None,
+        )
+
+        resp = client.get(f"/api/dossiers/{dossier_id}/pdf")
+        assert resp.status_code == 410
+        assert resp.json()["detail"] == "storage_object_missing"

@@ -69,6 +69,32 @@ export class DossierForbiddenError extends ApiError {
   }
 }
 
+/**
+ * Issue #154 — backend returned 410 Gone for a dossier-PDF download
+ * because the MinIO object is missing (head_object 404). Distinct from
+ * 404 (dossier metadata also missing) and 403 (RBAC) so the UI can
+ * surface a dedicated "arquivo expirou ou não está mais disponível"
+ * message.
+ */
+export class DossierDownloadGoneError extends ApiError {
+  constructor(options: {
+    endpoint: string | null;
+    method: string | null;
+    details: unknown;
+  }) {
+    super({
+      message: 'O PDF deste dossiê expirou ou não está mais disponível.',
+      status: 410,
+      code: 'DOSSIER_DOWNLOAD_GONE',
+      endpoint: options.endpoint,
+      method: options.method,
+      retryable: false,
+      details: options.details,
+    });
+    this.name = 'DossierDownloadGoneError';
+  }
+}
+
 export function normalizeApiError(error: unknown): ApiError {
   if (error instanceof ApiError) {
     return error;
