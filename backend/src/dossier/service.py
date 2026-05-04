@@ -30,14 +30,24 @@ Out of scope (#108 / aggregator deviation):
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 from storage.services import fazer_upload_dossier
 
-from database.models import Dossier, Evidence, Search
+from database.models import (
+    CollectionResult,
+    Dossier,
+    Evidence,
+    Inquiry,
+    Search,
+    SearchCriterion,
+    Source,
+    User,
+)
 from src.audit import record_audit
 from src.events import EventType, publish_event
 from src.events.kafka import KafkaEventPublisher
@@ -261,3 +271,242 @@ def preparar_dados_para_relatorio(db: Session, id_busca: int) -> dict[str, Any]:
             for e in evidences
         ],
     }
+
+
+# Backend ``Dossier.status`` lifecycle is ``DRAFT`` (initial, while the
+# worker is still building) → ``FINAL`` (worker succeeded, PDF in MinIO)
+# / ``REVOKED`` (worker failed). The frontend-facing enum
+# (``DossierStatus`` in ``frontend/src/api/types.ts``) is the user-facing
+# rendering: completed / in_progress / failed. This map keeps the
+# translation in one place so list/detail responses agree.
+_DOSSIER_STATUS_TO_FRONTEND: dict[str, str] = {
+    "DRAFT": "in_progress",
+    "FINAL": "completed",
+    "REVOKED": "failed",
+}
+
+
+def frontend_status(dossier_status: str) -> str:
+    """Translate ``Dossier.status`` to the frontend enum value.
+
+    Unknown statuses (a future ``IN_REVIEW`` etc.) fall back to
+    ``in_progress`` so a partially-rolled-out backend doesn't 500 the
+    entire listing on a single unmapped row.
+    """
+    return _DOSSIER_STATUS_TO_FRONTEND.get(dossier_status, "in_progress")
+
+
+_PRIVILEGED_ROLES: frozenset[str] = frozenset({"SUPERVISOR", "ADMINISTRATOR"})
+
+
+def list_dossiers(
+    db: Session,
+    *,
+    requester_id: int,
+    requester_role: str,
+    page: int = 1,
+    page_size: int = 20,
+    sort_direction: str = "desc",
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    inquiry_number: str | None = None,
+    search_terms: str | None = None,
+    text_search: str | None = None,
+    status_filter: str | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Paginated, RBAC-filtered dossier list (#65).
+
+    RBAC scope:
+    - INVESTIGATOR — only dossiers where ``generated_by == requester_id``
+    - SUPERVISOR / ADMINISTRATOR — all dossiers
+
+    Filters apply over the JOIN of ``dossiers`` × ``searches`` ×
+    ``inquiries`` × ``search_criteria``. Status is the frontend-facing
+    enum (``completed`` / ``in_progress`` / ``failed``); the function
+    inverts it to the backend ``Dossier.status`` set before filtering.
+
+    Returns ``(items, total)``: the page items already shaped for
+    :class:`DossierListItemResponse` plus the total row count for
+    pagination metadata. Caller does not need to commit.
+    """
+    if page < 1 or page_size < 1 or page_size > 200:
+        raise ValueError(f"invalid_pagination:page={page}, page_size={page_size}")
+
+    # Build WHERE clauses once, apply to both the count and the page
+    # queries so they always agree.
+    where_clauses: list[Any] = []
+
+    # RBAC scope.
+    # TODO(issue-#163): when ``users.team_id`` lands, restrict SUPERVISOR
+    # to their team. Today SUPERVISOR + ADMINISTRATOR see everything.
+    if requester_role not in _PRIVILEGED_ROLES:
+        where_clauses.append(Dossier.generated_by == requester_id)
+
+    if date_from is not None:
+        where_clauses.append(Dossier.created_at >= date_from)
+    if date_to is not None:
+        where_clauses.append(Dossier.created_at <= date_to)
+    if inquiry_number:
+        where_clauses.append(Inquiry.code.ilike(f"%{inquiry_number}%"))
+
+    # Filter on a search criterion's value via a correlated EXISTS so a
+    # dossier whose search has multiple criteria is matched once (not N
+    # times by JOIN duplication).
+    if search_terms:
+        where_clauses.append(
+            select(SearchCriterion.id)
+            .where(
+                SearchCriterion.search_id == Search.id,
+                SearchCriterion.criterion_value.ilike(f"%{search_terms}%"),
+            )
+            .exists()
+        )
+
+    # Free-text search across inquiry_number AND search_terms.
+    if text_search:
+        token = f"%{text_search}%"
+        criterion_match = (
+            select(SearchCriterion.id)
+            .where(
+                SearchCriterion.search_id == Search.id,
+                SearchCriterion.criterion_value.ilike(token),
+            )
+            .exists()
+        )
+        where_clauses.append(or_(Inquiry.code.ilike(token), criterion_match))
+
+    if status_filter:
+        backend_states = [
+            backend for backend, frontend in _DOSSIER_STATUS_TO_FRONTEND.items() if frontend == status_filter
+        ]
+        if backend_states:
+            where_clauses.append(Dossier.status.in_(backend_states))
+        else:
+            # Unknown status filter → empty result, not error: matches frontend
+            # `'completed' | 'in_progress' | 'failed'` literal contract.
+            where_clauses.append(Dossier.id.is_(None))
+
+    # Total count BEFORE pagination so the envelope can drive a real pager.
+    count_stmt = (
+        select(func.count(Dossier.id))
+        .select_from(Dossier)
+        .join(Search, Search.id == Dossier.search_id)
+        .join(Inquiry, Inquiry.id == Search.inquiry_id, isouter=True)
+        .join(User, User.id == Dossier.generated_by, isouter=True)
+        .where(*where_clauses)
+    )
+    total = int(db.execute(count_stmt).scalar_one())
+
+    # Page query joins everything the list view renders in one round-trip.
+    order = Dossier.created_at.asc() if sort_direction == "asc" else Dossier.created_at.desc()
+    page_stmt = (
+        select(Dossier, Search, Inquiry, User.name)
+        .join(Search, Search.id == Dossier.search_id)
+        .join(Inquiry, Inquiry.id == Search.inquiry_id, isouter=True)
+        .join(User, User.id == Dossier.generated_by, isouter=True)
+        .where(*where_clauses)
+        .order_by(order, Dossier.id.desc())
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    )
+
+    rows = db.execute(page_stmt).all()
+
+    # For each row, fetch search_terms via the search's criteria. Doing
+    # this per-row is N+1 but the page is bounded to ``page_size`` (≤200);
+    # eager-loading via subqueryload would also work but adds complexity.
+    items: list[dict[str, Any]] = []
+    for dossier, search, inquiry, agent_name in rows:
+        criteria_values = list(
+            db.execute(select(SearchCriterion.criterion_value).where(SearchCriterion.search_id == search.id)).scalars()
+        )
+        items.append(
+            {
+                "id": dossier.id,
+                "search_id": dossier.search_id,
+                "inquiry_number": inquiry.code if inquiry else "",
+                "search_terms": criteria_values,
+                "status": frontend_status(dossier.status),
+                "classification": dossier.classification,
+                "sha256": dossier.sha256,
+                "size_bytes": dossier.size_bytes,
+                "created_at": dossier.created_at,
+                "created_by_agent_name": agent_name or "",
+            }
+        )
+
+    return items, total
+
+
+def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], int] | None:
+    """Detail-view composition for ``GET /api/dossiers/{dossier_id}`` (#65).
+
+    JOINs Dossier × Search × Inquiry × User (generating agent) and
+    fetches the matching ``SearchCriterion`` values, ``Evidence`` rows
+    (filtered to ``read_only=True``, the chain-of-custody-locked set
+    per :func:`preparar_dados_para_relatorio`), and per-source
+    ``CollectionResult`` rows joined to ``Source`` for the
+    ``sources[]`` array the frontend's :data:`DossierDetail.sources`
+    expects.
+
+    Returns ``(detail, owner_id)`` so the router can apply RBAC against
+    ``owner_id`` (= ``Dossier.generated_by``) without a second lookup.
+    Returns ``None`` when the dossier id does not exist so the router
+    can map to 404 without catching an exception.
+    """
+    row = db.execute(
+        select(Dossier, Search, Inquiry, User.name)
+        .join(Search, Search.id == Dossier.search_id)
+        .join(Inquiry, Inquiry.id == Search.inquiry_id, isouter=True)
+        .join(User, User.id == Dossier.generated_by, isouter=True)
+        .where(Dossier.id == dossier_id)
+    ).one_or_none()
+    if row is None:
+        return None
+    dossier, search, inquiry, agent_name = row
+
+    criteria_values = list(
+        db.execute(select(SearchCriterion.criterion_value).where(SearchCriterion.search_id == search.id)).scalars()
+    )
+
+    evidences = list(
+        db.execute(
+            select(Evidence)
+            .where(Evidence.search_id == search.id, Evidence.read_only.is_(True))
+            .order_by(Evidence.created_at.asc())
+        ).scalars()
+    )
+
+    # ``sources`` derived from CollectionResult rows for this search.
+    # JOINs to Source (#90/#105 added it) for the human name; left-join
+    # so a row whose source_id is null still surfaces with a placeholder.
+    source_rows = db.execute(
+        select(CollectionResult.id, Source.id, Source.name, CollectionResult.status)
+        .join(Source, Source.id == CollectionResult.source_id, isouter=True)
+        .where(CollectionResult.search_id == search.id)
+        .order_by(CollectionResult.id.asc())
+    ).all()
+    sources_payload = [
+        {
+            "id": source_id if source_id is not None else collection_id,
+            "name": source_name or "(desconhecida)",
+            "status": collection_status,
+        }
+        for collection_id, source_id, source_name, collection_status in source_rows
+    ]
+
+    detail = {
+        "id": dossier.id,
+        "search_id": dossier.search_id,
+        "inquiry_number": inquiry.code if inquiry else "",
+        "search_terms": criteria_values,
+        "status": frontend_status(dossier.status),
+        "classification": dossier.classification,
+        "sha256": dossier.sha256,
+        "size_bytes": dossier.size_bytes,
+        "created_at": dossier.created_at,
+        "created_by_agent_name": agent_name or "",
+        "evidence_items": [{"id": e.id, "title": e.source, "sha256": e.sha256} for e in evidences],
+        "sources": sources_payload,
+    }
+    return detail, dossier.generated_by

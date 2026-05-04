@@ -1,8 +1,9 @@
-"""Pydantic schemas for the dossier HTTP layer — issue #88."""
+"""Pydantic schemas for the dossier HTTP layer — issues #88, #65."""
 
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -62,3 +63,84 @@ class DossierStatusResponse(BaseModel):
     classification: str | None = None
     sha256: str | None = None
     created_at: datetime | None = None
+
+
+# Frontend-facing dossier status enum (matches ``DossierStatus`` in
+# ``frontend/src/api/types.ts``). The backend ``Dossier.status`` column
+# carries the wire-level lifecycle (``DRAFT`` | ``FINAL`` | ``REVOKED``);
+# :func:`src.dossier.service.frontend_status` maps between the two.
+DossierFrontendStatus = Literal["completed", "in_progress", "failed"]
+
+
+class DossierListItemResponse(BaseModel):
+    """One row in the paginated dossier list (#65)."""
+
+    id: int
+    search_id: int
+    inquiry_number: str
+    search_terms: list[str]
+    status: DossierFrontendStatus
+    classification: str
+    sha256: str
+    size_bytes: int
+    created_at: datetime
+    created_by_agent_name: str
+
+
+class DossierListResponse(BaseModel):
+    """Paginated envelope for ``GET /api/dossiers`` (#65).
+
+    Mirrors the ``{items, total, page, page_size}`` shape the frontend
+    already maps in :func:`mapRealListEnvelope` (``frontend/src/api/dossiers.ts``).
+    Snake_case here, camelCase on the frontend after mapping.
+    """
+
+    items: list[DossierListItemResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class DossierEvidenceItemResponse(BaseModel):
+    """Evidence anchor referenced by a dossier (#65 detail view)."""
+
+    id: int
+    title: str = Field(description="Source label (e.g. 'DODF', 'Receita Federal').")
+    sha256: str
+
+
+class DossierSourceItemResponse(BaseModel):
+    """Per-source consultation status for a dossier (#65 detail view).
+
+    Derived from ``CollectionResult`` rows joined to ``Source`` for the
+    dossier's ``search_id``. Status is the consult-time outcome
+    (``consolidated`` / ``failed`` / ``pending``), not the source's
+    overall ``health_status``.
+    """
+
+    id: int
+    name: str
+    status: str
+
+
+class DossierDetailResponse(BaseModel):
+    """Detail view for ``GET /api/dossiers/{dossier_id}`` (#65).
+
+    Composed by joining ``Dossier`` with its ``Search``, ``Inquiry``,
+    ``SearchCriterion``, ``User`` (the generating agent),
+    ``Evidence`` (filtered to ``read_only=True``), and per-source
+    ``CollectionResult`` rows.
+    """
+
+    id: int
+    search_id: int
+    inquiry_number: str
+    search_terms: list[str]
+    status: DossierFrontendStatus
+    classification: str
+    sha256: str
+    size_bytes: int
+    created_at: datetime
+    created_by_agent_name: str
+    evidence_items: list[DossierEvidenceItemResponse]
+    sources: list[DossierSourceItemResponse]

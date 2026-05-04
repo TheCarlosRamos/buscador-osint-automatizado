@@ -1,4 +1,4 @@
-"""Unit tests for the dossier HTTP layer (issue #88).
+"""Unit tests for the dossier HTTP layer (issues #88, #65).
 
 Mirrors :mod:`tests.unit.test_orchestration_router`: a real ``create_app``
 with ``dependency_overrides`` for ``get_db``, ``get_current_user``, and the
@@ -9,6 +9,7 @@ without standing up Celery.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,7 +18,16 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from database.connection import Base
-from database.models import Dossier, Inquiry, Search, User
+from database.models import (
+    CollectionResult,
+    Dossier,
+    Evidence,
+    Inquiry,
+    Search,
+    SearchCriterion,
+    Source,
+    User,
+)
 from src.auth.dependencies import get_current_user, get_db
 from src.dossier.router import get_dossier_dispatcher
 from src.main import create_app
@@ -263,3 +273,376 @@ class TestGetDossierStatus:
         resp = client.get("/api/dossiers/99999/status")
 
         assert resp.status_code == 404
+
+
+def _seed_dossier(
+    SessionLocal: sessionmaker,  # noqa: N803  # mirrors fixture name
+    *,
+    inquiry_code: str,
+    agent_name: str,
+    agent_role: str = "INVESTIGATOR",
+    classification: str = "PUBLIC",
+    backend_status: str = "FINAL",
+    criteria_values: list[str] | None = None,
+    created_at: datetime | None = None,
+) -> tuple[int, int, int]:
+    """Helper: insert a self-contained Dossier (+ Inquiry + Search + User).
+
+    Returns ``(dossier_id, search_id, agent_id)``.
+    """
+    s = SessionLocal()
+    try:
+        agent = User(
+            name=agent_name,
+            email=f"{agent_name.replace(' ', '_').lower()}-{inquiry_code}@example.com",
+            password_hash="placeholder",
+            role=agent_role,
+            status="active",
+        )
+        s.add(agent)
+        s.flush()
+        inquiry = Inquiry(code=inquiry_code)
+        s.add(inquiry)
+        s.flush()
+        search = Search(inquiry_id=inquiry.id, query="*", status="completed", created_by=agent.id)
+        s.add(search)
+        s.flush()
+        for value in criteria_values or []:
+            s.add(SearchCriterion(search_id=search.id, criterion_type="cpf", criterion_value=value))
+        dossier = Dossier(
+            search_id=search.id,
+            generated_by=agent.id,
+            status=backend_status,
+            classification=classification,
+            size_bytes=128,
+            storage_path=f"buscas/{search.id}/dossier/{inquiry_code}.pdf",
+            sha256="a" * 64,
+        )
+        if created_at is not None:
+            dossier.created_at = created_at
+        s.add(dossier)
+        s.commit()
+        return dossier.id, search.id, agent.id
+    finally:
+        s.close()
+
+
+@pytest.mark.unit
+class TestListDossiers:
+    def test_empty_when_no_dossiers(self, app_client) -> None:
+        client, *_ = app_client
+        resp = client.get("/api/dossiers")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body == {"items": [], "total": 0, "page": 1, "page_size": 20}
+
+    def test_investigator_sees_only_own_dossiers(self, app_client) -> None:
+        # Default fixture user is INVESTIGATOR (id=creator_id). Seed two
+        # dossiers: one for the current user, one for someone else. The
+        # other-user one must NOT appear in the list.
+        client, SessionLocal, user, _ = app_client
+
+        # Mine — generated_by == user.id requires the helper to wire up
+        # a fresh inquiry/search and assign Dossier.generated_by manually.
+        with SessionLocal() as s:
+            inq = Inquiry(code="INQ-MINE")
+            s.add(inq)
+            s.flush()
+            sr = Search(inquiry_id=inq.id, query="*", status="completed", created_by=user.id)
+            s.add(sr)
+            s.flush()
+            mine = Dossier(
+                search_id=sr.id,
+                generated_by=user.id,
+                status="FINAL",
+                classification="PUBLIC",
+                size_bytes=10,
+                storage_path="s3://mine.pdf",
+                sha256="m" * 64,
+            )
+            s.add(mine)
+            s.commit()
+
+        _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-OTHER",
+            agent_name="Other Agent",
+        )
+
+        resp = client.get("/api/dossiers")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total"] == 1
+        assert len(body["items"]) == 1
+        assert body["items"][0]["inquiry_number"] == "INQ-MINE"
+
+    def test_supervisor_sees_all_dossiers(self, app_client) -> None:
+        # Promote the fixture user to SUPERVISOR mid-test, seed two
+        # dossiers from different agents, expect both in the list.
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            s.commit()
+
+        _seed_dossier(SessionLocal, inquiry_code="INQ-A", agent_name="Agent A")
+        _seed_dossier(SessionLocal, inquiry_code="INQ-B", agent_name="Agent B")
+
+        resp = client.get("/api/dossiers")
+        assert resp.status_code == 200
+        assert resp.json()["total"] == 2
+
+    def test_pagination(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "ADMINISTRATOR"
+            s.commit()
+
+        for i in range(5):
+            _seed_dossier(SessionLocal, inquiry_code=f"INQ-{i:03d}", agent_name=f"A{i}")
+
+        resp = client.get("/api/dossiers?page=1&page_size=2")
+        body = resp.json()
+        assert resp.status_code == 200
+        assert body["total"] == 5
+        assert len(body["items"]) == 2
+        assert body["page"] == 1
+        assert body["page_size"] == 2
+
+        resp2 = client.get("/api/dossiers?page=3&page_size=2")
+        assert resp2.status_code == 200
+        assert resp2.json()["total"] == 5
+        assert len(resp2.json()["items"]) == 1  # 5 % 2 == 1 on the last page
+
+    def test_status_filter(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            s.commit()
+
+        _seed_dossier(SessionLocal, inquiry_code="INQ-FIN", agent_name="A1", backend_status="FINAL")
+        _seed_dossier(SessionLocal, inquiry_code="INQ-DRAFT", agent_name="A2", backend_status="DRAFT")
+        _seed_dossier(SessionLocal, inquiry_code="INQ-REV", agent_name="A3", backend_status="REVOKED")
+
+        resp = client.get("/api/dossiers?status=completed")
+        assert resp.status_code == 200
+        items = resp.json()["items"]
+        assert len(items) == 1
+        assert items[0]["inquiry_number"] == "INQ-FIN"
+        assert items[0]["status"] == "completed"
+
+        # in_progress maps to backend DRAFT.
+        resp2 = client.get("/api/dossiers?status=in_progress")
+        assert [i["inquiry_number"] for i in resp2.json()["items"]] == ["INQ-DRAFT"]
+
+        # failed maps to backend REVOKED.
+        resp3 = client.get("/api/dossiers?status=failed")
+        assert [i["inquiry_number"] for i in resp3.json()["items"]] == ["INQ-REV"]
+
+    def test_inquiry_number_filter_partial_match(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            s.commit()
+
+        _seed_dossier(SessionLocal, inquiry_code="INQ-2026-001", agent_name="A1")
+        _seed_dossier(SessionLocal, inquiry_code="INQ-2025-999", agent_name="A2")
+
+        resp = client.get("/api/dossiers?inquiry_number=2026")
+        assert [i["inquiry_number"] for i in resp.json()["items"]] == ["INQ-2026-001"]
+
+    def test_search_terms_matches_criterion_value(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            s.commit()
+
+        _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-MATCH",
+            agent_name="A1",
+            criteria_values=["12345678901"],
+        )
+        _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-NOMATCH",
+            agent_name="A2",
+            criteria_values=["00000000000"],
+        )
+
+        resp = client.get("/api/dossiers?search_terms=12345")
+        assert [i["inquiry_number"] for i in resp.json()["items"]] == ["INQ-MATCH"]
+
+    def test_sort_direction_asc_returns_oldest_first(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            s.commit()
+
+        old = datetime.now(UTC) - timedelta(days=10)
+        new = datetime.now(UTC)
+        _seed_dossier(SessionLocal, inquiry_code="INQ-OLD", agent_name="A1", created_at=old)
+        _seed_dossier(SessionLocal, inquiry_code="INQ-NEW", agent_name="A2", created_at=new)
+
+        resp = client.get("/api/dossiers?sort_direction=asc")
+        codes = [i["inquiry_number"] for i in resp.json()["items"]]
+        assert codes == ["INQ-OLD", "INQ-NEW"]
+
+    def test_invalid_status_filter_rejected_with_422(self, app_client) -> None:
+        client, *_ = app_client
+        resp = client.get("/api/dossiers?status=bogus")
+        assert resp.status_code == 422
+        assert "invalid_status" in resp.json()["detail"]
+
+
+@pytest.mark.unit
+class TestGetDossierDetail:
+    def test_returns_full_detail_envelope(self, app_client) -> None:
+        # Promote to SUPERVISOR so the detail RBAC passes for a dossier
+        # owned by someone else (covers the "supervisor sees all" path).
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            s.commit()
+
+        dossier_id, search_id, _ = _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-DET-1",
+            agent_name="Alice Investigator",
+            classification="RESTRICTED",
+            backend_status="FINAL",
+            criteria_values=["12345678901", "alice@example.com"],
+        )
+
+        # Seed an Evidence row + Source + CollectionResult so the
+        # ``evidence_items`` and ``sources`` arrays surface real data.
+        with SessionLocal() as s:
+            ev = Evidence(
+                search_id=search_id,
+                source="DODF",
+                source_url="https://dodf.example/1",
+                storage_path="x",
+                sha256="e" * 64,
+                content_type="application/pdf",
+                read_only=True,
+            )
+            s.add(ev)
+            src = Source(name="Receita Federal", type="api", priority=1, health_status="ACTIVE")
+            s.add(src)
+            s.flush()
+            s.add(
+                CollectionResult(
+                    search_id=search_id,
+                    source_id=src.id,
+                    status="consolidated",
+                    raw_data={},
+                    size_bytes=10,
+                    content_hash="h" * 64,
+                    attempts=1,
+                    collected_at=datetime.now(UTC),
+                )
+            )
+            s.commit()
+
+        resp = client.get(f"/api/dossiers/{dossier_id}")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["id"] == dossier_id
+        assert body["search_id"] == search_id
+        assert body["inquiry_number"] == "INQ-DET-1"
+        assert set(body["search_terms"]) == {"12345678901", "alice@example.com"}
+        assert body["status"] == "completed"  # FINAL → completed
+        assert body["classification"] == "RESTRICTED"
+        assert body["created_by_agent_name"] == "Alice Investigator"
+        assert len(body["evidence_items"]) == 1
+        assert body["evidence_items"][0]["sha256"] == "e" * 64
+        assert body["evidence_items"][0]["title"] == "DODF"
+        assert len(body["sources"]) == 1
+        assert body["sources"][0]["name"] == "Receita Federal"
+        assert body["sources"][0]["status"] == "consolidated"
+
+    def test_404_for_unknown_dossier(self, app_client) -> None:
+        client, *_ = app_client
+        resp = client.get("/api/dossiers/99999")
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "dossier_not_found"
+
+    def test_403_when_investigator_views_other_users_dossier(self, app_client) -> None:
+        client, SessionLocal, _user, _ = app_client
+        # Fixture user is INVESTIGATOR — seed a dossier owned by someone else.
+        dossier_id, _, _ = _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-OTHER-USER",
+            agent_name="Other Owner",
+        )
+        resp = client.get(f"/api/dossiers/{dossier_id}")
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "insufficient_role"
+
+    def test_evidence_items_filter_to_read_only_true(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            s.commit()
+
+        dossier_id, search_id, _ = _seed_dossier(SessionLocal, inquiry_code="INQ-EV", agent_name="A")
+        with SessionLocal() as s:
+            s.add(
+                Evidence(
+                    search_id=search_id,
+                    source="A",
+                    source_url="x",
+                    storage_path="x",
+                    sha256="r" * 64,
+                    content_type="x",
+                    read_only=True,
+                )
+            )
+            s.add(
+                Evidence(
+                    search_id=search_id,
+                    source="B",
+                    source_url="x",
+                    storage_path="x",
+                    sha256="m" * 64,
+                    content_type="x",
+                    read_only=False,
+                )
+            )
+            s.commit()
+
+        resp = client.get(f"/api/dossiers/{dossier_id}")
+        assert resp.status_code == 200
+        shas = [item["sha256"] for item in resp.json()["evidence_items"]]
+        assert shas == ["r" * 64]  # mutable evidence excluded
+
+    def test_status_mapping_draft_to_in_progress(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            s.commit()
+
+        dossier_id, _, _ = _seed_dossier(SessionLocal, inquiry_code="INQ-DRAFT", agent_name="A", backend_status="DRAFT")
+        resp = client.get(f"/api/dossiers/{dossier_id}")
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "in_progress"
+
+    def test_status_mapping_revoked_to_failed(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            s.commit()
+
+        dossier_id, _, _ = _seed_dossier(SessionLocal, inquiry_code="INQ-REV", agent_name="A", backend_status="REVOKED")
+        resp = client.get(f"/api/dossiers/{dossier_id}")
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "failed"

@@ -109,6 +109,13 @@ def generate_dossier(
             classificacao=classification,
             publisher=publisher,
         )
+        # Issue #65: transition the row out of DRAFT so the list/detail
+        # endpoints surface ``status="completed"`` to the frontend. The
+        # transition lives here (not in ``create_dossier``) because
+        # ``DRAFT`` is the row's true state until the worker confirms
+        # the bytes landed in MinIO.
+        dossier.status = "FINAL"
+        session.flush()
         session.commit()
 
         publish_event(
@@ -144,6 +151,7 @@ def generate_dossier(
         raise
     except DossierError as exc:
         session.rollback()
+        _mark_existing_dossier_revoked(session, search_id)
         publish_event(
             publisher,
             event_type=EventType.DOSSIER_GENERATION_FAILED,
@@ -154,6 +162,7 @@ def generate_dossier(
         raise
     except Exception as exc:
         session.rollback()
+        _mark_existing_dossier_revoked(session, search_id)
         # Catch-all: storage failure, DB outage, render bug. The audit
         # trail and Celery's failure log are the source of truth; the
         # FAILED event is the SSE handshake.
@@ -168,3 +177,25 @@ def generate_dossier(
         raise
     finally:
         session.close()
+
+
+def _mark_existing_dossier_revoked(session, search_id: int) -> None:
+    """Best-effort transition to REVOKED on the failure path.
+
+    The failure may have happened before ``create_dossier`` returned, in
+    which case there's no row to update; or after, in which case the
+    rollback above wiped any uncommitted state. We open a fresh query
+    against the **post-rollback** state to find a row that survived
+    (e.g. a row from a prior run colliding with this attempt) and flip
+    it. Swallow any error — the FAILED event is the source of truth for
+    SSE consumers.
+    """
+    from database.models import Dossier  # noqa: PLC0415
+
+    try:
+        existing = session.query(Dossier).filter(Dossier.search_id == search_id).first()
+        if existing is not None and existing.status == "DRAFT":
+            existing.status = "REVOKED"
+            session.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("dossier_status_revoked_transition_failed", search_id=search_id, error=str(exc))

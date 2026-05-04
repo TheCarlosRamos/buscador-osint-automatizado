@@ -159,6 +159,22 @@ class TestGenerateDossierHappyPath:
         assert completed["details"]["sha256"] == "c" * 64
         assert completed["details"]["classification"] == "RESTRICTED"
 
+    def test_status_transitions_to_final_on_success(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+    ) -> None:
+        # Issue #65: the worker must flip ``DRAFT`` → ``FINAL`` so the
+        # list/detail endpoints surface ``status="completed"``.
+        search, user = _seed_search_with_user(stub_session)
+
+        dossier_tasks.generate_dossier(search.id, user.id, "PUBLIC")
+
+        dossier = stub_session.query(Dossier).filter(Dossier.search_id == search.id).first()
+        assert dossier is not None
+        assert dossier.status == "FINAL"
+
 
 @pytest.mark.unit
 class TestGenerateDossierFailurePaths:

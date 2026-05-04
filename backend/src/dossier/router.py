@@ -1,30 +1,27 @@
-"""FastAPI dossier endpoints — issue #88.
+"""FastAPI dossier endpoints — issues #88, #65.
 
-Exposes the async-generation entry point and the polling fallback that
-mirrors :mod:`src.events.router`'s SSE stream.
+Endpoints:
 
-Two endpoints:
+- ``POST /api/dossiers`` — 202 Accepted (#88). Dispatch the worker.
+- ``GET /api/dossiers`` — paginated list with filters + RBAC (#65).
+- ``GET /api/dossiers/{dossier_id}`` — detail view + RBAC (#65).
+- ``GET /api/dossiers/{search_id}/status`` — polling fallback (#88).
+  **Keyed on ``search_id``**, not dossier_id, so the client can poll
+  the gap between POST accept and worker create_dossier flush.
 
-- ``POST /api/dossiers`` — 202 Accepted. Validates inputs, audits the
-  request, fires ``DOSSIER_GENERATION_STARTED``, and dispatches the
-  generate_dossier Celery task. Returns the SSE + polling URLs the client
-  should follow.
-- ``GET /api/dossiers/{search_id}/status`` — Same RBAC as
-  :func:`src.orchestration.router._check_read_rbac`: creator OR
-  SUPERVISOR / ADMINISTRATOR. Returns ``pending`` while the worker hasn't
-  flushed the row yet, the persisted ``Dossier.status`` afterwards.
-
-The polling endpoint keys on ``search_id`` (not ``dossier_id``) because the
-dossier row does not exist between accept and worker completion — keying on
-the search lets the client poll across both windows without a 404 storm.
+The list/detail RBAC scope: INVESTIGATOR sees only their own
+(``Dossier.generated_by == self.id``); SUPERVISOR + ADMINISTRATOR see
+all. Team-scope (``team_id``) is deferred until ``users.team_id`` lands.
 """
 
 from __future__ import annotations
 
 import os
+from datetime import datetime
+from typing import Annotated
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from database.models import Dossier, Search, User
@@ -33,9 +30,16 @@ from src.auth.dependencies import get_db, require_role
 from src.dossier.schemas import (
     CreateDossierRequest,
     DossierAcceptedResponse,
+    DossierDetailResponse,
+    DossierListItemResponse,
+    DossierListResponse,
     DossierStatusResponse,
 )
-from src.dossier.service import _VALID_CLASSIFICATIONS  # noqa: PLC2701
+from src.dossier.service import (
+    _VALID_CLASSIFICATIONS,  # noqa: PLC2701
+    get_dossier_detail,
+    list_dossiers,
+)
 from src.events import EventType, publish_event
 
 logger = structlog.get_logger(__name__)
@@ -135,6 +139,91 @@ def create_dossier_endpoint(
         status_url=f"/api/dossiers/{payload.search_id}/status",
         stream_url=f"/api/events/stream?search_id={payload.search_id}",
     )
+
+
+_FRONTEND_STATUS_VALUES: frozenset[str] = frozenset({"completed", "in_progress", "failed"})
+
+
+@router.get("/api/dossiers", response_model=DossierListResponse)
+def list_dossiers_endpoint(
+    db: Session = Depends(get_db),
+    user: User = Depends(_require_investigator),
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 20,
+    sort_direction: Annotated[str, Query(pattern="^(asc|desc)$")] = "desc",
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    inquiry_number: str | None = None,
+    search_terms: str | None = None,
+    text_search: str | None = None,
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+) -> DossierListResponse:
+    """Paginated dossier list (#65) with role-scoped visibility.
+
+    INVESTIGATOR sees only ``Dossier.generated_by == self.id``;
+    SUPERVISOR / ADMINISTRATOR see everything. The frontend already
+    expects the ``{items, total, page, page_size}`` envelope from
+    :func:`mapRealListEnvelope` (``frontend/src/api/dossiers.ts``).
+    """
+    if status_filter is not None and status_filter not in _FRONTEND_STATUS_VALUES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"invalid_status:{status_filter}",
+        )
+
+    user_role = user.role.value if hasattr(user.role, "value") else user.role
+    items, total = list_dossiers(
+        db,
+        requester_id=user.id,
+        requester_role=user_role,
+        page=page,
+        page_size=page_size,
+        sort_direction=sort_direction,
+        date_from=date_from,
+        date_to=date_to,
+        inquiry_number=inquiry_number,
+        search_terms=search_terms,
+        text_search=text_search,
+        status_filter=status_filter,
+    )
+
+    return DossierListResponse(
+        items=[DossierListItemResponse.model_validate(item) for item in items],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/api/dossiers/{dossier_id}", response_model=DossierDetailResponse)
+def get_dossier_detail_endpoint(
+    dossier_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(_require_investigator),
+) -> DossierDetailResponse:
+    """Detail view for one dossier (#65).
+
+    Status codes:
+
+    - **404** — dossier_id does not match any row
+    - **403** — caller is not the generating agent and not SUPERVISOR+
+    - **200** — full detail envelope (see :class:`DossierDetailResponse`)
+
+    The 403-vs-404 split is foundational here: returning 404 to a caller
+    who has the wrong role would leak existence information; instead we
+    return 404 only when the row is missing, then 403 on RBAC. PR #155
+    will refine by writing a ``dossier.access_denied`` audit row on 403.
+    """
+    detail = get_dossier_detail(db, dossier_id)
+    if detail is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="dossier_not_found")
+
+    payload, owner_id = detail
+    user_role = user.role.value if hasattr(user.role, "value") else user.role
+    if owner_id != user.id and user_role not in _PRIVILEGED_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
+
+    return DossierDetailResponse.model_validate(payload)
 
 
 @router.get("/api/dossiers/{search_id}/status", response_model=DossierStatusResponse)
