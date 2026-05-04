@@ -18,11 +18,12 @@ needs them (each tracked in its own GitHub issue, see TODO markers below).
 from __future__ import annotations
 
 import enum
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     JSON,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -90,6 +91,10 @@ class Inquiry(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
     minimization_profile: Mapped[str] = mapped_column(String(32), nullable=False, default="default")
     responsible_agent_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    inquiry_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    requesting_authority: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    deadline: Mapped[date | None] = mapped_column(Date, nullable=True)
+    classification: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     searches: Mapped[list[Search]] = relationship("Search", back_populates="inquiry")
@@ -216,10 +221,14 @@ class AuditLog(Base):
     # ON DELETE SET NULL so the audit row survives when an evidence row is
     # purged — the trigger from #26-B forbids hard-deleting audit rows anyway.
     evidence_id: Mapped[int | None] = mapped_column(ForeignKey("evidences.id"), nullable=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     actor: Mapped[str] = mapped_column(String(128), nullable=False, default="system")
     action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     entity_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
     entity_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    target_table: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    source_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
