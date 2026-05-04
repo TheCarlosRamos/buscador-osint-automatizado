@@ -314,6 +314,7 @@ class DataExport(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     file_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     storage_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)
 
 
