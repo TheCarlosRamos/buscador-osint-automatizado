@@ -44,6 +44,31 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Issue #155 — distinguishes RBAC-denied dossier access from "not found".
+ * Thrown by ``getDossierById`` when the backend returns 403 so the detail
+ * page can render a dedicated message ("você não tem permissão") instead
+ * of the generic "não encontrado" used for 404.
+ */
+export class DossierForbiddenError extends ApiError {
+  constructor(options: {
+    endpoint: string | null;
+    method: string | null;
+    details: unknown;
+  }) {
+    super({
+      message: 'Você não tem permissão para visualizar este dossiê.',
+      status: 403,
+      code: 'DOSSIER_FORBIDDEN',
+      endpoint: options.endpoint,
+      method: options.method,
+      retryable: false,
+      details: options.details,
+    });
+    this.name = 'DossierForbiddenError';
+  }
+}
+
 export function normalizeApiError(error: unknown): ApiError {
   if (error instanceof ApiError) {
     return error;

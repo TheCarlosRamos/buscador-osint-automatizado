@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import { ApiError } from './errors';
+import { ApiError, DossierForbiddenError } from './errors';
 import { apiRuntime } from './runtime';
 import type {
   DossierDetail,
@@ -186,12 +186,23 @@ export async function getDossierById(
     const response = await apiClient.get<DossierDetail>(`/dossiers/${id}`);
     return response.data;
   } catch (error) {
-    // 404 is the only failure that means "no such dossier" — every other
-    // failure (network, 5xx, 401 expired) must surface to the caller so the
-    // page can show a real error alert instead of a misleading empty state.
-    if (error instanceof ApiError && error.status === 404) {
-      return null;
+    if (error instanceof ApiError) {
+      // 404 — no such dossier. Caller renders the "não encontrado" empty
+      // state; null is the sentinel.
+      if (error.status === 404) {
+        return null;
+      }
+      // 403 — RBAC denial (issue #155). Distinct from 404 so the UI can
+      // show "você não tem permissão" instead of the generic empty state.
+      if (error.status === 403) {
+        throw new DossierForbiddenError({
+          endpoint: error.endpoint,
+          method: error.method,
+          details: error.details,
+        });
+      }
     }
+    // Network / 5xx / 401 — surface to the caller's error alert path.
     throw error;
   }
 }

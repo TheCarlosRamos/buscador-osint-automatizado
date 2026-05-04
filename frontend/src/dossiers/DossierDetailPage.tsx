@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import { getDossierById } from '../api/dossiers';
+import { DossierForbiddenError } from '../api/errors';
 import type { DossierDetail, SourceConsultStatus } from '../api/types';
 import { Alert, Button, Card } from '../design-system/components';
 import { useInactivityTimeout } from '../auth/use-inactivity-timeout';
@@ -80,6 +81,7 @@ export function DossierDetailPage() {
     undefined,
   );
   const [error, setError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
 
   useEffect(() => {
     if (missingId) {
@@ -90,19 +92,29 @@ export function DossierDetailPage() {
 
     void (async () => {
       setError(null);
+      setForbidden(false);
       setDetail(undefined);
       try {
         const next = await getDossierById(dossierId);
         if (!cancelled) {
           setDetail(next);
         }
-      } catch {
-        if (!cancelled) {
-          setError(
-            'Nao foi possivel carregar este dossier. Atualize a pagina ou volte para a lista.',
-          );
-          setDetail(null);
+      } catch (caught) {
+        if (cancelled) {
+          return;
         }
+        // Issue #155: 403 (RBAC denial) renders a dedicated message,
+        // distinct from the generic "não encontrado" empty state used
+        // for 404 (where ``getDossierById`` resolves to ``null``).
+        if (caught instanceof DossierForbiddenError) {
+          setForbidden(true);
+          setDetail(null);
+          return;
+        }
+        setError(
+          'Nao foi possivel carregar este dossier. Atualize a pagina ou volte para a lista.',
+        );
+        setDetail(null);
       }
     })();
 
@@ -143,7 +155,22 @@ export function DossierDetailPage() {
         </Card>
       ) : null}
 
-      {!loading && resolvedDetail === null && error === null ? (
+      {!loading && forbidden ? (
+        <Card>
+          <div className="dossiers-empty">
+            <h2 className="dossiers-empty__title">Acesso negado</h2>
+            <p className="dossiers-empty__body">
+              Você não tem permissão para visualizar este dossiê. Contate um
+              supervisor caso acredite que isto é um erro.
+            </p>
+            <Link className="dossiers-nav__link" to="/dossiers">
+              Voltar para lista de dossiês
+            </Link>
+          </div>
+        </Card>
+      ) : null}
+
+      {!loading && resolvedDetail === null && error === null && !forbidden ? (
         <Card>
           <div className="dossiers-empty">
             <h2 className="dossiers-empty__title">Dossier nao encontrado</h2>

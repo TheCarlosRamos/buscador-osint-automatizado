@@ -198,10 +198,11 @@ def list_dossiers_endpoint(
 @router.get("/api/dossiers/{dossier_id}", response_model=DossierDetailResponse)
 def get_dossier_detail_endpoint(
     dossier_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(_require_investigator),
 ) -> DossierDetailResponse:
-    """Detail view for one dossier (#65).
+    """Detail view for one dossier (#65, #155).
 
     Status codes:
 
@@ -209,10 +210,10 @@ def get_dossier_detail_endpoint(
     - **403** — caller is not the generating agent and not SUPERVISOR+
     - **200** — full detail envelope (see :class:`DossierDetailResponse`)
 
-    The 403-vs-404 split is foundational here: returning 404 to a caller
-    who has the wrong role would leak existence information; instead we
-    return 404 only when the row is missing, then 403 on RBAC. PR #155
-    will refine by writing a ``dossier.access_denied`` audit row on 403.
+    On 403, writes a ``dossier.access_denied`` audit row (#155) before
+    raising so a pattern of probes is detectable by Wazuh / a manual
+    audit-log scan. The body intentionally returns ``insufficient_role``
+    (not the owner id) to avoid leaking existence + ownership info.
     """
     detail = get_dossier_detail(db, dossier_id)
     if detail is None:
@@ -221,6 +222,24 @@ def get_dossier_detail_endpoint(
     payload, owner_id = detail
     user_role = user.role.value if hasattr(user.role, "value") else user.role
     if owner_id != user.id and user_role not in _PRIVILEGED_ROLES:
+        record_audit(
+            db,
+            action="dossier.access_denied",
+            target_table="dossiers",
+            target_id=dossier_id,
+            user_id=user.id,
+            ip=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            details={
+                "requester_role": user_role,
+                "owner_id": owner_id,
+                "endpoint": "GET /api/dossiers/{dossier_id}",
+            },
+        )
+        # Commit the audit row BEFORE raising — otherwise the request's
+        # session-rollback path (triggered by HTTPException) wipes it,
+        # defeating the purpose of recording the probe.
+        db.commit()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
     return DossierDetailResponse.model_validate(payload)
@@ -229,6 +248,7 @@ def get_dossier_detail_endpoint(
 @router.get("/api/dossiers/{search_id}/status", response_model=DossierStatusResponse)
 def get_dossier_status_endpoint(
     search_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(_require_investigator),
 ) -> DossierStatusResponse:
@@ -238,6 +258,10 @@ def get_dossier_status_endpoint(
     client can keep polling without distinguishing 404-during-creation from
     404-search-missing. The search itself must exist (404 if not) so a
     typo'd id gets a clear error.
+
+    On 403, writes a ``dossier.access_denied`` audit row (#155) so probes
+    against the polling endpoint show up alongside the detail-endpoint
+    rows. Same shape as :func:`get_dossier_detail_endpoint`.
     """
     search = db.get(Search, search_id)
     if search is None:
@@ -245,6 +269,24 @@ def get_dossier_status_endpoint(
 
     user_role = user.role.value if hasattr(user.role, "value") else user.role
     if search.created_by != user.id and user_role not in _PRIVILEGED_ROLES:
+        record_audit(
+            db,
+            action="dossier.access_denied",
+            target_table="dossiers",
+            target_id=None,
+            user_id=user.id,
+            ip=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            details={
+                "requester_role": user_role,
+                "owner_id": search.created_by,
+                "endpoint": "GET /api/dossiers/{search_id}/status",
+                "search_id": search_id,
+            },
+        )
+        # See note in get_dossier_detail_endpoint — commit before raising
+        # so the audit row survives the session rollback.
+        db.commit()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
     dossier = db.query(Dossier).filter(Dossier.search_id == search_id).first()

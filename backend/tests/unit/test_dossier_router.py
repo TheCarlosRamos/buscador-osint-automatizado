@@ -585,6 +585,36 @@ class TestGetDossierDetail:
         assert resp.status_code == 403
         assert resp.json()["detail"] == "insufficient_role"
 
+    def test_403_writes_dossier_access_denied_audit_row(self, app_client) -> None:
+        # Issue #155: every 403 on the detail endpoint must leave an
+        # ``audit_logs`` row so a probe pattern is detectable.
+        client, SessionLocal, user, _ = app_client
+        dossier_id, _, owner_id = _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-PROBE",
+            agent_name="Probe Owner",
+        )
+
+        resp = client.get(f"/api/dossiers/{dossier_id}")
+        assert resp.status_code == 403
+
+        with SessionLocal() as s:
+            from database.models import AuditLog
+
+            row = (
+                s.query(AuditLog)
+                .filter(AuditLog.action == "dossier.access_denied")
+                .order_by(AuditLog.id.desc())
+                .first()
+            )
+            assert row is not None
+            assert row.entity_type == "dossiers"
+            assert row.entity_id == str(dossier_id)
+            assert row.actor == f"user:{user.id}"
+            assert row.payload["requester_role"] == "INVESTIGATOR"
+            assert row.payload["owner_id"] == owner_id
+            assert row.payload["endpoint"] == "GET /api/dossiers/{dossier_id}"
+
     def test_evidence_items_filter_to_read_only_true(self, app_client) -> None:
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
