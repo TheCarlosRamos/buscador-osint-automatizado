@@ -17,7 +17,13 @@ async function loadMockCatalog(): Promise<DossierDetail[]> {
   if (apiRuntime.mockEmptyDossiers) {
     return [];
   }
-  const mod = await import('./mock-dossiers-data');
+  // Inline chunk hint so Vite/Rollup name the resulting code-split chunk
+  // ``mock-dossiers`` — makes ``ls dist/assets/`` build-output inspection
+  // straightforward and confirms the mock fixture stays out of the
+  // production critical path when ``apiRuntime.useMockApi=false``.
+  const mod = await import(
+    /* @vite-chunk-name: mock-dossiers */ './mock-dossiers-data'
+  );
   return mod.MOCK_DOSSIER_DETAILS;
 }
 
@@ -133,22 +139,124 @@ export function applyDossierListQuery(
   };
 }
 
+// Backend snake_case shape — what FastAPI's ``DossierListItemResponse``
+// returns at ``GET /api/dossiers``. The frontend uses camelCase
+// throughout so we map field-by-field rather than passing the response
+// through unchanged.
+interface BackendDossierListItem {
+  id: number;
+  search_id: number;
+  inquiry_number: string;
+  search_terms: string[];
+  status: DossierStatus;
+  classification: string;
+  sha256: string;
+  size_bytes: number;
+  created_at: string;
+  created_by_agent_name: string;
+}
+
 interface DossiersApiListEnvelope {
-  items: DossierListItem[];
+  items: BackendDossierListItem[];
   total: number;
   page: number;
   page_size: number;
+}
+
+function mapRealListItem(item: BackendDossierListItem): DossierListItem {
+  return {
+    id: String(item.id),
+    createdAt: item.created_at,
+    inquiryNumber: item.inquiry_number,
+    searchTerms: item.search_terms,
+    status: item.status,
+    createdByAgentName: item.created_by_agent_name,
+  };
 }
 
 function mapRealListEnvelope(
   data: DossiersApiListEnvelope,
 ): DossierListResponse {
   return {
-    items: data.items,
+    items: data.items.map(mapRealListItem),
     total: data.total,
     page: data.page,
     pageSize: data.page_size,
   };
+}
+
+// Backend ``DossierDetailResponse`` shape — see
+// ``backend/src/dossier/schemas.py``. ``evidence_items`` and ``sources``
+// nest snake_case fields that map to camelCase on the frontend; the
+// detail mapper recurses through them.
+interface BackendDossierEvidenceItem {
+  id: number;
+  title: string;
+  sha256: string;
+}
+
+interface BackendDossierSourceItem {
+  id: number;
+  name: string;
+  status: string;
+}
+
+interface BackendDossierDetail {
+  id: number;
+  search_id: number;
+  inquiry_number: string;
+  search_terms: string[];
+  status: DossierStatus;
+  classification: string;
+  sha256: string;
+  size_bytes: number;
+  created_at: string;
+  created_by_agent_name: string;
+  evidence_items: BackendDossierEvidenceItem[];
+  sources: BackendDossierSourceItem[];
+}
+
+function mapRealDetail(data: BackendDossierDetail): DossierDetail {
+  return {
+    id: String(data.id),
+    createdAt: data.created_at,
+    inquiryNumber: data.inquiry_number,
+    searchTerms: data.search_terms,
+    status: data.status,
+    createdByAgentName: data.created_by_agent_name,
+    evidenceItems: data.evidence_items.map((e) => ({
+      id: String(e.id),
+      title: e.title,
+      sha256: e.sha256,
+    })),
+    sources: data.sources.map((s) => ({
+      id: String(s.id),
+      name: s.name,
+      // Backend ``CollectionResult.status`` (e.g. ``consolidated`` |
+      // ``pending`` | ``failed``) is mapped to the frontend's narrower
+      // ``SourceConsultStatus`` enum at the boundary so the UI badge
+      // logic doesn't have to know about backend lifecycle codes.
+      status: mapBackendSourceStatus(s.status),
+      detail: undefined,
+    })),
+  };
+}
+
+function mapBackendSourceStatus(
+  backend: string,
+): import('./types').SourceConsultStatus {
+  switch (backend) {
+    case 'consolidated':
+      return 'success';
+    case 'failed':
+      return 'failed';
+    case 'pending':
+      return 'pending';
+    case 'skipped':
+      return 'skipped';
+    default:
+      return 'pending';
+  }
 }
 
 export async function listDossiers(
@@ -187,8 +295,10 @@ export async function getDossierById(
   }
 
   try {
-    const response = await apiClient.get<DossierDetail>(`/dossiers/${id}`);
-    return response.data;
+    const response = await apiClient.get<BackendDossierDetail>(
+      `/dossiers/${id}`,
+    );
+    return mapRealDetail(response.data);
   } catch (error) {
     if (error instanceof ApiError) {
       // 404 — no such dossier. Caller renders the "não encontrado" empty

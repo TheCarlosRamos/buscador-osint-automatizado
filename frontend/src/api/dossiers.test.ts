@@ -186,3 +186,211 @@ describe('applyDossierListQuery', () => {
     ).toBe(true);
   });
 });
+
+// Real-API path tests (issue #153). Use ``vi.mock`` of ``./client`` to
+// stub ``apiClient.get`` rather than MSW (not in the dev deps). Each test
+// flips ``apiRuntime.useMockApi`` to false so the real branch runs.
+import { afterEach, beforeEach, vi } from 'vitest';
+
+vi.mock('./client', () => ({
+  apiClient: { get: vi.fn() },
+}));
+
+vi.mock('./runtime', () => ({
+  apiRuntime: { useMockApi: false, mockEmptyDossiers: false, mockDelayMs: 0, baseUrl: '/api' },
+}));
+
+import { apiClient } from './client';
+import { ApiError, DossierForbiddenError } from './errors';
+import { getDossierById, listDossiers } from './dossiers';
+
+describe('listDossiers — real backend path (#153)', () => {
+  beforeEach(() => {
+    vi.mocked(apiClient.get).mockReset();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('maps the snake_case envelope and items to camelCase', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            id: 1,
+            search_id: 10,
+            inquiry_number: 'INQ-2026-001',
+            search_terms: ['12345678901'],
+            status: 'completed',
+            classification: 'PUBLIC',
+            sha256: 'a'.repeat(64),
+            size_bytes: 128,
+            created_at: '2026-04-01T12:00:00Z',
+            created_by_agent_name: 'Alice',
+          },
+        ],
+        total: 42,
+        page: 1,
+        page_size: 20,
+      },
+    });
+
+    const result = await listDossiers({
+      page: 1,
+      pageSize: 20,
+      sortDirection: 'desc',
+    });
+
+    expect(result.total).toBe(42);
+    expect(result.pageSize).toBe(20);
+    expect(result.items).toEqual([
+      {
+        id: '1',
+        createdAt: '2026-04-01T12:00:00Z',
+        inquiryNumber: 'INQ-2026-001',
+        searchTerms: ['12345678901'],
+        status: 'completed',
+        createdByAgentName: 'Alice',
+      },
+    ]);
+
+    // Forwards filters as snake_case query params.
+    const callArgs = vi.mocked(apiClient.get).mock.calls[0];
+    expect(callArgs[0]).toBe('/dossiers');
+    expect(callArgs[1]?.params).toMatchObject({
+      page: 1,
+      page_size: 20,
+      sort_direction: 'desc',
+    });
+  });
+
+  it('forwards optional filters as snake_case', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      data: { items: [], total: 0, page: 1, page_size: 20 },
+    });
+
+    await listDossiers({
+      page: 1,
+      pageSize: 20,
+      sortDirection: 'asc',
+      dateFrom: '2026-01-01',
+      dateTo: '2026-04-01',
+      inquiryNumber: 'INQ-2026',
+      searchTerms: '12345',
+      textSearch: 'silva',
+      status: 'completed',
+    });
+
+    const callArgs = vi.mocked(apiClient.get).mock.calls[0];
+    expect(callArgs[1]?.params).toMatchObject({
+      page: 1,
+      page_size: 20,
+      sort_direction: 'asc',
+      date_from: '2026-01-01',
+      date_to: '2026-04-01',
+      inquiry_number: 'INQ-2026',
+      search_terms: '12345',
+      text_search: 'silva',
+      status: 'completed',
+    });
+  });
+});
+
+describe('getDossierById — real backend path (#153)', () => {
+  beforeEach(() => {
+    vi.mocked(apiClient.get).mockReset();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('maps the detail snake_case payload to camelCase', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      data: {
+        id: 42,
+        search_id: 7,
+        inquiry_number: 'INQ-2026-001',
+        search_terms: ['12345678901', 'alice@example.com'],
+        status: 'completed',
+        classification: 'RESTRICTED',
+        sha256: 'b'.repeat(64),
+        size_bytes: 256,
+        created_at: '2026-04-01T12:00:00Z',
+        created_by_agent_name: 'Alice Investigator',
+        evidence_items: [
+          { id: 100, title: 'DODF', sha256: 'e'.repeat(64) },
+        ],
+        sources: [
+          { id: 1, name: 'Receita Federal', status: 'consolidated' },
+          { id: 2, name: 'DODF', status: 'failed' },
+        ],
+      },
+    });
+
+    const detail = await getDossierById('42');
+
+    expect(detail).not.toBeNull();
+    expect(detail?.id).toBe('42');
+    expect(detail?.inquiryNumber).toBe('INQ-2026-001');
+    expect(detail?.createdByAgentName).toBe('Alice Investigator');
+    expect(detail?.evidenceItems).toEqual([
+      { id: '100', title: 'DODF', sha256: 'e'.repeat(64) },
+    ]);
+    expect(detail?.sources).toEqual([
+      { id: '1', name: 'Receita Federal', status: 'success', detail: undefined },
+      { id: '2', name: 'DODF', status: 'failed', detail: undefined },
+    ]);
+  });
+
+  it('returns null on 404', async () => {
+    vi.mocked(apiClient.get).mockRejectedValueOnce(
+      new ApiError({
+        message: 'not found',
+        status: 404,
+        code: 'HTTP_404',
+        endpoint: '/dossiers/missing',
+        method: 'GET',
+        retryable: false,
+        details: null,
+      }),
+    );
+
+    const result = await getDossierById('missing');
+    expect(result).toBeNull();
+  });
+
+  it('throws DossierForbiddenError on 403', async () => {
+    vi.mocked(apiClient.get).mockRejectedValueOnce(
+      new ApiError({
+        message: 'denied',
+        status: 403,
+        code: 'HTTP_403',
+        endpoint: '/dossiers/42',
+        method: 'GET',
+        retryable: false,
+        details: null,
+      }),
+    );
+
+    await expect(getDossierById('42')).rejects.toBeInstanceOf(
+      DossierForbiddenError,
+    );
+  });
+
+  it('re-throws non-403/404 ApiError to the caller', async () => {
+    const fivexx = new ApiError({
+      message: 'boom',
+      status: 500,
+      code: 'HTTP_500',
+      endpoint: '/dossiers/42',
+      method: 'GET',
+      retryable: true,
+      details: null,
+    });
+    vi.mocked(apiClient.get).mockRejectedValueOnce(fivexx);
+
+    await expect(getDossierById('42')).rejects.toBe(fivexx);
+  });
+});
