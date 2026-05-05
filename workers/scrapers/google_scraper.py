@@ -22,7 +22,12 @@ from workers.shared.result_adapter import make_results
 _SEARCH_URL = "https://www.google.com/search"
 
 
-@scraper_plugin(name="google", supports=["NAME", "CPF", "EMAIL", "PHONE"], requires_role="SUPERVISOR")
+@scraper_plugin(
+    name="google",
+    supports=["NAME", "CPF", "EMAIL", "PHONE"],
+    requires_role="SUPERVISOR",
+    requires_residential_proxy=True,
+)
 class GoogleScraper(BaseScraper):
     def search(self, intent: dict[str, Any]) -> list[dict[str, Any]]:
         value = str(intent.get("value", "")).strip()

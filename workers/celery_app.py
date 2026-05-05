@@ -51,20 +51,31 @@ def _bootstrap_plugins(**_: object) -> None:
     """Import every plugin module + register each plugin name with the backend.
 
     1. ``discover_plugins()`` walks ``workers.scrapers`` so every
-       ``@scraper_plugin`` decorator fires.
-    2. For each registered name, POST to ``/api/internal/sources/{name}``
-       so a corresponding ``Source`` row exists. Idempotent — existing rows
-       are no-ops.
+       ``@scraper_plugin`` decorator fires (full registry, including
+       residential-only plugins — keeps tests + future env flips simple).
+    2. For each plugin returned by ``list_active_plugins()`` (filters out
+       ``requires_residential_proxy=True`` plugins until
+       ``RESIDENTIAL_PROXY_ENABLED=true`` — see #198), POST to
+       ``/api/internal/sources/{name}`` so a corresponding ``Source`` row
+       exists. Idempotent — existing rows are no-ops.
 
     Registration is best-effort: if the backend is unreachable on cold
     start, the worker still serves tasks and registration is retried on
     the next boot.
     """
-    from workers.shared.registry import discover_plugins  # noqa: PLC0415
+    from workers.shared.registry import discover_plugins, list_active_plugins  # noqa: PLC0415
     from workers.shared.telemetry_client import ensure_source_registered  # noqa: PLC0415
 
     plugins = discover_plugins()
-    logger.info("workers_boot", plugin_count=len(plugins), plugins=sorted(plugins))
+    active = list_active_plugins()
+    skipped = sorted(set(plugins) - set(active))
+    logger.info(
+        "workers_boot",
+        plugin_count=len(plugins),
+        active_count=len(active),
+        plugins=sorted(plugins),
+        skipped_residential_only=skipped,
+    )
 
-    for name in sorted(plugins):
+    for name in sorted(active):
         ensure_source_registered(source_name=name)

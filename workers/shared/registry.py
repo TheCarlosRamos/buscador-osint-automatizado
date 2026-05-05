@@ -10,6 +10,7 @@ calls :func:`select_for_query` to pick plugins for a given intent type.
 from __future__ import annotations
 
 import importlib
+import os
 import pkgutil
 from typing import TYPE_CHECKING
 
@@ -23,12 +24,27 @@ logger = structlog.get_logger(__name__)
 _REGISTRY: dict[str, type[BaseScraper]] = {}
 
 
+def _residential_proxy_enabled() -> bool:
+    """``True`` when ``RESIDENTIAL_PROXY_ENABLED`` is set to a truthy value.
+
+    The Tor MVP from the ``proxy-tor`` compose profile gives effective
+    egress-IP rotation for civic-data sites (Wikipedia, DOU, DODF,
+    Jusbrasil, LinkedIn, Kwai) but Tor exit nodes are aggressively
+    blocked by Google + the major social networks. Plugins that hit
+    those targets declare ``requires_residential_proxy=True``; we flip
+    this env var to ``true`` once the procured residential pool from
+    #198 is wired up.
+    """
+    return os.environ.get("RESIDENTIAL_PROXY_ENABLED", "false").strip().lower() == "true"
+
+
 def scraper_plugin(
     name: str,
     *,
     supports: list[str],
     requires_role: str = "INVESTIGATOR",
     needs_browser: bool = False,
+    requires_residential_proxy: bool = False,
 ) -> object:
     """Class decorator that registers a :class:`BaseScraper` subclass.
 
@@ -38,7 +54,11 @@ def scraper_plugin(
     plugins should set ``"SUPERVISOR"`` so the orchestration filter drops
     them for INVESTIGATOR callers without a warrant). ``needs_browser=True``
     routes the task to the ``scrapers-headed`` Celery queue served by the
-    Playwright image (#24).
+    Playwright image (#24). ``requires_residential_proxy=True`` flags
+    plugins whose target site blocks Tor + datacenter ASNs — they are
+    registered in the in-memory registry (so tests still see them) but
+    :func:`select_for_query` and :func:`list_active_plugins` filter them
+    out until ``RESIDENTIAL_PROXY_ENABLED=true`` (see #198).
 
     Re-registering an existing ``name`` raises :class:`ValueError` — a
     silent overwrite would mask a real plugin name collision.
@@ -51,6 +71,7 @@ def scraper_plugin(
         cls.supports = list(supports)
         cls.requires_role = requires_role
         cls.needs_browser = needs_browser
+        cls.requires_residential_proxy = requires_residential_proxy
         _REGISTRY[name] = cls
         logger.debug(
             "scraper_plugin_registered",
@@ -58,6 +79,7 @@ def scraper_plugin(
             supports=cls.supports,
             requires_role=requires_role,
             needs_browser=needs_browser,
+            requires_residential_proxy=requires_residential_proxy,
         )
         return cls
 
@@ -96,13 +118,38 @@ def select_for_query(
     plugins typically declare ``requires_role="SUPERVISOR"``, so an
     INVESTIGATOR caller silently never sees them. The audit trail still
     records the original search request at the orchestration layer.
+
+    Plugins that declare ``requires_residential_proxy=True`` are
+    additionally filtered out unless ``RESIDENTIAL_PROXY_ENABLED=true``
+    — see :func:`_residential_proxy_enabled` and #198.
     """
-    return [cls for cls in _REGISTRY.values() if cls.can_handle(intent_type) and cls.role_satisfied_by(caller_role)]
+    residential_ok = _residential_proxy_enabled()
+    return [
+        cls
+        for cls in _REGISTRY.values()
+        if cls.can_handle(intent_type)
+        and cls.role_satisfied_by(caller_role)
+        and (residential_ok or not cls.requires_residential_proxy)
+    ]
 
 
 def list_plugins() -> dict[str, type[BaseScraper]]:
     """Snapshot of the registry — primarily for tests + the boot-time hook."""
     return dict(_REGISTRY)
+
+
+def list_active_plugins() -> dict[str, type[BaseScraper]]:
+    """Plugins that should be registered as active ``Source`` rows on boot.
+
+    Filters out residential-required plugins (Google + the social-media
+    set) when ``RESIDENTIAL_PROXY_ENABLED`` is not set — those plugins
+    cannot run successfully through the Tor MVP and creating their
+    ``Source`` rows would just litter the dashboard with permanently-
+    BROKEN entries. They re-appear automatically the moment the env
+    var flips after #198 lands.
+    """
+    residential_ok = _residential_proxy_enabled()
+    return {name: cls for name, cls in _REGISTRY.items() if residential_ok or not cls.requires_residential_proxy}
 
 
 def _reset_for_tests() -> None:

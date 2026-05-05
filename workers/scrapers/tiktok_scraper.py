@@ -50,7 +50,12 @@ def _username_candidates(name: str) -> list[str]:
     return unique[:3]
 
 
-@scraper_plugin(name="tiktok", supports=["NAME"], requires_role="INVESTIGATOR")
+@scraper_plugin(
+    name="tiktok",
+    supports=["NAME"],
+    requires_role="INVESTIGATOR",
+    requires_residential_proxy=True,
+)
 class TikTokScraper(BaseScraper):
     def search(self, intent: dict[str, Any]) -> list[dict[str, Any]]:
         value = str(intent.get("value", "")).strip()

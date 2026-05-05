@@ -43,6 +43,13 @@ class BaseScraper(ABC):
     supports: ClassVar[list[str]]
     requires_role: ClassVar[str] = "INVESTIGATOR"
     needs_browser: ClassVar[bool] = False
+    # ``requires_residential_proxy=True`` means the target site blocks
+    # Tor exit nodes + datacenter-ASN proxies (Google, Instagram, TikTok,
+    # Facebook). Until the residential pool lands via #198 the registry
+    # filters these plugins out and the boot hook skips registering their
+    # ``Source`` rows. Default ``False`` keeps every existing plugin
+    # working with the Tor MVP from the proxy-tor profile.
+    requires_residential_proxy: ClassVar[bool] = False
 
     def __init__(self, http_client: HTTPClient | None = None) -> None:
         self.http_client = http_client

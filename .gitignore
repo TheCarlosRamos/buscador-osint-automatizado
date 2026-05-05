@@ -114,6 +114,10 @@ logs/
 *.keystore
 credentials.json
 secrets.json
+# ``.local.md`` is the dev-only convention for ad-hoc docs that contain
+# real credentials (proxy pool, test accounts, etc.). They sit next to the
+# committed docs so they're discoverable but never end up in git.
+*.local.md
 
 # =========================
 # Wazuh — local-only generated assets (issue #30)

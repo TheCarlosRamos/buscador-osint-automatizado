@@ -17,7 +17,12 @@ from workers.shared.result_adapter import make_results
 _PROFILE_URL = "https://www.instagram.com/{username}/"
 
 
-@scraper_plugin(name="instagram", supports=["NAME", "EMAIL"], requires_role="INVESTIGATOR")
+@scraper_plugin(
+    name="instagram",
+    supports=["NAME", "EMAIL"],
+    requires_role="INVESTIGATOR",
+    requires_residential_proxy=True,
+)
 class InstagramScraper(BaseScraper):
     def search(self, intent: dict[str, Any]) -> list[dict[str, Any]]:
         value = str(intent.get("value", "")).replace(" ", "").lower()

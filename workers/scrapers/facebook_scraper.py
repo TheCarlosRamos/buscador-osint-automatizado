@@ -20,7 +20,12 @@ from workers.shared.result_adapter import make_results
 _DDG_URL = "https://html.duckduckgo.com/html/"
 
 
-@scraper_plugin(name="facebook", supports=["NAME"], requires_role="INVESTIGATOR")
+@scraper_plugin(
+    name="facebook",
+    supports=["NAME"],
+    requires_role="INVESTIGATOR",
+    requires_residential_proxy=True,
+)
 class FacebookScraper(BaseScraper):
     def search(self, intent: dict[str, Any]) -> list[dict[str, Any]]:
         from bs4 import BeautifulSoup  # noqa: PLC0415

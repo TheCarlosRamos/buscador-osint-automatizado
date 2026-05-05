@@ -9,14 +9,26 @@ from workers.shared.registry import (
     _reset_for_tests,
     discover_plugins,
     get_plugin,
+    list_active_plugins,
     list_plugins,
     scraper_plugin,
     select_for_query,
 )
 
 
-def _make_plugin(name: str, *, supports: list[str], requires_role: str = "INVESTIGATOR"):
-    @scraper_plugin(name=name, supports=supports, requires_role=requires_role)
+def _make_plugin(
+    name: str,
+    *,
+    supports: list[str],
+    requires_role: str = "INVESTIGATOR",
+    requires_residential_proxy: bool = False,
+):
+    @scraper_plugin(
+        name=name,
+        supports=supports,
+        requires_role=requires_role,
+        requires_residential_proxy=requires_residential_proxy,
+    )
     class Plugin(BaseScraper):
         def search(self, intent):
             return []
@@ -114,3 +126,53 @@ def test_discover_plugins_imports_scraper_modules():
     plugins = discover_plugins()
     # The StubScraper ships with the package and must always be discovered.
     assert "stub" in plugins
+
+
+@pytest.mark.unit
+class TestResidentialProxyFilter:
+    """``requires_residential_proxy`` gating — Tor MVP / #198."""
+
+    def test_decorator_records_flag(self):
+        cls = _make_plugin("blocked-by-tor", supports=["NAME"], requires_residential_proxy=True)
+        assert cls.requires_residential_proxy is True
+
+    def test_default_flag_is_false(self):
+        cls = _make_plugin("tor-friendly", supports=["NAME"])
+        assert cls.requires_residential_proxy is False
+
+    def test_select_for_query_filters_residential_when_disabled(self, monkeypatch):
+        monkeypatch.delenv("RESIDENTIAL_PROXY_ENABLED", raising=False)
+        _make_plugin("tor-ok", supports=["NAME"])
+        _make_plugin("tor-blocked", supports=["NAME"], requires_residential_proxy=True)
+
+        names = {cls.name for cls in select_for_query("NAME", caller_role="INVESTIGATOR")}
+        assert names == {"tor-ok"}
+
+    def test_select_for_query_keeps_residential_when_enabled(self, monkeypatch):
+        monkeypatch.setenv("RESIDENTIAL_PROXY_ENABLED", "true")
+        _make_plugin("tor-ok", supports=["NAME"])
+        _make_plugin("tor-blocked", supports=["NAME"], requires_residential_proxy=True)
+
+        names = {cls.name for cls in select_for_query("NAME", caller_role="INVESTIGATOR")}
+        assert names == {"tor-ok", "tor-blocked"}
+
+    def test_list_active_plugins_skips_residential_by_default(self, monkeypatch):
+        monkeypatch.delenv("RESIDENTIAL_PROXY_ENABLED", raising=False)
+        _make_plugin("tor-ok", supports=["NAME"])
+        _make_plugin("tor-blocked", supports=["NAME"], requires_residential_proxy=True)
+
+        assert set(list_active_plugins()) == {"tor-ok"}
+
+    def test_list_active_plugins_includes_residential_when_enabled(self, monkeypatch):
+        monkeypatch.setenv("RESIDENTIAL_PROXY_ENABLED", "TRUE")  # case-insensitive
+        _make_plugin("tor-ok", supports=["NAME"])
+        _make_plugin("tor-blocked", supports=["NAME"], requires_residential_proxy=True)
+
+        assert set(list_active_plugins()) == {"tor-ok", "tor-blocked"}
+
+    def test_unrecognised_env_value_treated_as_false(self, monkeypatch):
+        monkeypatch.setenv("RESIDENTIAL_PROXY_ENABLED", "yes-please")
+        _make_plugin("tor-ok", supports=["NAME"])
+        _make_plugin("tor-blocked", supports=["NAME"], requires_residential_proxy=True)
+
+        assert set(list_active_plugins()) == {"tor-ok"}

@@ -57,27 +57,31 @@ def _import_all_plugins():
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "name,expected_role,expected_browser",
+    "name,expected_role,expected_browser,expected_residential",
     [
-        ("wikipedia", "INVESTIGATOR", False),
-        ("dou", "SUPERVISOR", False),
-        ("dodf", "SUPERVISOR", False),
-        ("jusbrasil", "SUPERVISOR", False),
-        ("linkedin", "INVESTIGATOR", False),
-        ("kwai", "INVESTIGATOR", False),
-        ("instagram", "INVESTIGATOR", False),
-        ("tiktok", "INVESTIGATOR", False),
-        ("facebook", "INVESTIGATOR", False),
-        ("google", "SUPERVISOR", False),
+        # Civic-data sources — work via Tor MVP today.
+        ("wikipedia", "INVESTIGATOR", False, False),
+        ("dou", "SUPERVISOR", False, False),
+        ("dodf", "SUPERVISOR", False, False),
+        ("jusbrasil", "SUPERVISOR", False, False),
+        ("linkedin", "INVESTIGATOR", False, False),
+        ("kwai", "INVESTIGATOR", False, False),
+        # Targets that block Tor + datacenter ASNs — gated on #198 + the
+        # ``RESIDENTIAL_PROXY_ENABLED`` flag.
+        ("instagram", "INVESTIGATOR", False, True),
+        ("tiktok", "INVESTIGATOR", False, True),
+        ("facebook", "INVESTIGATOR", False, True),
+        ("google", "SUPERVISOR", False, True),
     ],
 )
-def test_decorator_metadata(name, expected_role, expected_browser):
+def test_decorator_metadata(name, expected_role, expected_browser, expected_residential):
     _import_all_plugins()
     cls = get_plugin(name)
     assert cls is not None, f"plugin {name!r} not registered"
     assert cls.name == name
     assert cls.requires_role == expected_role
     assert cls.needs_browser is expected_browser
+    assert cls.requires_residential_proxy is expected_residential
     assert cls.supports, f"{name} declares no supports list"
 
 
