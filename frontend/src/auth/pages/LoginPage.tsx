@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import { login } from '../../api/auth';
 import { ApiError } from '../../api/errors';
@@ -26,8 +26,24 @@ function mapLoginError(error: unknown): string {
   return 'Falha inesperada ao tentar autenticar. Tente novamente.';
 }
 
+interface RedirectFromState {
+  from?: { pathname: string; search?: string };
+}
+
+function readRedirectTarget(state: unknown): string {
+  if (state && typeof state === 'object' && 'from' in state) {
+    const from = (state as RedirectFromState).from;
+    if (from && typeof from.pathname === 'string') {
+      const search = typeof from.search === 'string' ? from.search : '';
+      return `${from.pathname}${search}`;
+    }
+  }
+  return '/';
+}
+
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { signIn } = useSession();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -41,7 +57,9 @@ export function LoginPage() {
     try {
       const tokens = await login({ email, password });
       await signIn(tokens);
-      navigate('/', { replace: true });
+      // After sign-in, return the user to the URL they originally tried
+      // to reach (set by ``ProtectedRoute``); fall back to the dashboard.
+      navigate(readRedirectTarget(location.state), { replace: true });
     } catch (err) {
       setErrorMessage(mapLoginError(err));
     } finally {

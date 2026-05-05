@@ -4,7 +4,14 @@ import {
   DossierDownloadGoneError,
   DossierForbiddenError,
 } from './errors';
-import { apiRuntime } from './runtime';
+import { getCurrentMockUser } from './mock-data';
+import { MOCK_DOSSIER_DETAILS } from './mock-dossiers-data';
+import type { MockDossierRecord } from './mock-dossiers-data';
+import {
+  apiRuntime,
+  readMockDownloadErrorFlag,
+  readMockEmptyDossiersFlag,
+} from './runtime';
 import type {
   DossierDetail,
   DossierListItem,
@@ -13,18 +20,47 @@ import type {
   DossierStatus,
 } from './types';
 
-async function loadMockCatalog(): Promise<DossierDetail[]> {
-  if (apiRuntime.mockEmptyDossiers) {
+// The mock catalogue is statically imported. Vite 8 / rolldown collapses
+// dynamic imports into the main chunk in this project, so the previous
+// dynamic-import + ``@vite-chunk-name`` comment did not actually code-split
+// the fixture — and broke at runtime once additional consumers (this file's
+// RBAC scope helper) referenced the same module. Bringing the fixture into
+// the static graph is structurally simpler; tree-shaking still drops the
+// fixture in real-API builds because the only consumer is the
+// ``apiRuntime.useMockApi`` branch below. TODO(issue-#170): once Vite /
+// rolldown ships a stable chunk-naming directive, reintroduce dynamic
+// loading here.
+function loadMockCatalog(): MockDossierRecord[] {
+  if (readMockEmptyDossiersFlag()) {
     return [];
   }
-  // Inline chunk hint so Vite/Rollup name the resulting code-split chunk
-  // ``mock-dossiers`` — makes ``ls dist/assets/`` build-output inspection
-  // straightforward and confirms the mock fixture stays out of the
-  // production critical path when ``apiRuntime.useMockApi=false``.
-  const mod = await import(
-    /* @vite-chunk-name: mock-dossiers */ './mock-dossiers-data'
-  );
-  return mod.MOCK_DOSSIER_DETAILS;
+  return MOCK_DOSSIER_DETAILS;
+}
+
+/**
+ * RBAC filter mirroring ``backend/src/dossier/service.list_dossiers``:
+ *
+ * - INVESTIGATOR sees only dossiers they generated (``generatedById === id``).
+ * - SUPERVISOR sees all dossiers (the team-scope variant from #163 is not
+ *   yet implemented end-to-end; mock follows the simpler shipped rule).
+ * - ADMINISTRATOR sees all dossiers.
+ *
+ * The filter runs **before** ``applyDossierListQuery`` so the user-facing
+ * filters (status, dates, etc.) operate on the role-scoped subset, matching
+ * the real backend's evaluation order.
+ */
+function applyMockRoleScope(catalog: MockDossierRecord[]): MockDossierRecord[] {
+  const user = getCurrentMockUser();
+  if (user.role === 'INVESTIGATOR') {
+    return catalog.filter((record) => record.generatedById === user.id);
+  }
+  return catalog;
+}
+
+function stripMockOnlyFields(record: MockDossierRecord): DossierDetail {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { generatedById, ...detail } = record;
+  return detail;
 }
 
 function mockDelay(): Promise<void> {
@@ -264,8 +300,9 @@ export async function listDossiers(
 ): Promise<DossierListResponse> {
   if (apiRuntime.useMockApi) {
     await mockDelay();
-    const catalog = await loadMockCatalog();
-    return applyDossierListQuery(catalog, query);
+    const catalog = loadMockCatalog();
+    const scoped = applyMockRoleScope(catalog);
+    return applyDossierListQuery(scoped, query);
   }
 
   const response = await apiClient.get<DossiersApiListEnvelope>('/dossiers', {
@@ -290,8 +327,23 @@ export async function getDossierById(
 ): Promise<DossierDetail | null> {
   if (apiRuntime.useMockApi) {
     await mockDelay();
-    const catalog = await loadMockCatalog();
-    return catalog.find((d) => d.id === id) ?? null;
+    const catalog = loadMockCatalog();
+    const record = catalog.find((d) => d.id === id);
+    if (!record) {
+      return null;
+    }
+    // Mirror real backend RBAC: INVESTIGATOR who is not the owner gets a
+    // 403 (DossierForbiddenError) — distinct from a 404 / null response so
+    // the detail page renders the dedicated "Acesso negado" branch (#155).
+    const user = getCurrentMockUser();
+    if (user.role === 'INVESTIGATOR' && record.generatedById !== user.id) {
+      throw new DossierForbiddenError({
+        endpoint: `/dossiers/${id}`,
+        method: 'GET',
+        details: { detail: 'mock_role_scope' },
+      });
+    }
+    return stripMockOnlyFields(record);
   }
 
   try {
@@ -351,8 +403,27 @@ export async function getDossierDownloadUrl(
     // returning a sentinel URL the page recognizes. The detail page
     // checks ``apiRuntime.useMockApi`` itself and falls back to
     // ``triggerMockPdfDownload`` so this function only runs against
-    // the real backend in practice.
-    await new Promise((resolve) => window.setTimeout(resolve, apiRuntime.mockDelayMs));
+    // the real backend in practice — *unless* the test forces a
+    // download error via the ``?downloadError=forbidden|gone`` URL flag
+    // (issue #15 visual regression for the 403 / 410 alert states).
+    await new Promise((resolve) =>
+      window.setTimeout(resolve, apiRuntime.mockDelayMs),
+    );
+    const forced = readMockDownloadErrorFlag();
+    if (forced === 'forbidden') {
+      throw new DossierForbiddenError({
+        endpoint: `/dossiers/${id}/pdf`,
+        method: 'GET',
+        details: { detail: 'mock_forced_forbidden' },
+      });
+    }
+    if (forced === 'gone') {
+      throw new DossierDownloadGoneError({
+        endpoint: `/dossiers/${id}/pdf`,
+        method: 'GET',
+        details: { detail: 'mock_forced_gone' },
+      });
+    }
     return {
       downloadUrl: `mock://dossier/${id}.pdf`,
       expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),

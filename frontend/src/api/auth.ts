@@ -1,8 +1,10 @@
 import { apiClient } from './client';
 import { apiRuntime } from './runtime';
 import {
-  mockAuthenticatedUser,
+  getCurrentMockUser,
   mockTokenPair,
+  selectMockUserByLoginEmail,
+  setCurrentMockUserId,
 } from './mock-data';
 import type {
   AdminResetPasswordRequest,
@@ -31,6 +33,12 @@ function mapTokenPair(payload: TokenPairApiResponse): TokenPair {
 export async function login(body: LoginRequest): Promise<TokenPair> {
   if (apiRuntime.useMockApi) {
     await delay(apiRuntime.mockDelayMs);
+    // Issue #15 — set the active mock user from the e-mail the form posted
+    // so subsequent ``getCurrentUser`` / ``listDossiers`` calls behave as
+    // if that role logged in. Unknown e-mails fall back to the legacy
+    // ``mockAuthenticatedUser`` (administrator).
+    const selected = selectMockUserByLoginEmail(body.email);
+    setCurrentMockUserId(selected.id);
     return mockTokenPair;
   }
   const response = await apiClient.post<TokenPairApiResponse>(
@@ -43,6 +51,7 @@ export async function login(body: LoginRequest): Promise<TokenPair> {
 export async function logout(refreshToken: string): Promise<void> {
   if (apiRuntime.useMockApi) {
     await delay(apiRuntime.mockDelayMs);
+    setCurrentMockUserId(null);
     return;
   }
   await apiClient.post<void>(apiRuntime.logoutEndpoint, {
@@ -53,7 +62,7 @@ export async function logout(refreshToken: string): Promise<void> {
 export async function getCurrentUser(): Promise<AuthenticatedUser> {
   if (apiRuntime.useMockApi) {
     await delay(apiRuntime.mockDelayMs);
-    return mockAuthenticatedUser;
+    return getCurrentMockUser();
   }
   const response = await apiClient.get<AuthenticatedUserApiResponse>(
     apiRuntime.meEndpoint,

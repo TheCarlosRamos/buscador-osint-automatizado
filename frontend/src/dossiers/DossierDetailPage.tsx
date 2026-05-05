@@ -7,7 +7,7 @@ import {
   DossierDownloadGoneError,
   DossierForbiddenError,
 } from '../api/errors';
-import { apiRuntime } from '../api/runtime';
+import { apiRuntime, readMockDownloadErrorFlag } from '../api/runtime';
 import type { DossierDetail, SourceConsultStatus } from '../api/types';
 import { Alert, Button, Card } from '../design-system/components';
 import { useInactivityTimeout } from '../auth/use-inactivity-timeout';
@@ -90,10 +90,15 @@ export function DossierDetailPage() {
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
 
-  async function handleDownloadClick(detailToDownload: DossierDetail): Promise<void> {
+  async function handleDownloadClick(
+    detailToDownload: DossierDetail,
+  ): Promise<void> {
     // Mock branch: keep the in-browser blob behaviour from PR #117 so
-    // offline dev still works without a real backend / MinIO.
-    if (apiRuntime.useMockApi) {
+    // offline dev still works without a real backend / MinIO. When the
+    // ``?downloadError=forbidden|gone`` flag is set (issue #15 visual
+    // regression), fall through to the real-flow code so the alert UX
+    // renders exactly the way it does in production.
+    if (apiRuntime.useMockApi && readMockDownloadErrorFlag() === null) {
       triggerMockPdfDownload(detailToDownload);
       return;
     }
@@ -114,9 +119,7 @@ export function DossierDetailPage() {
           'O PDF deste dossiê não está mais disponível. Solicite uma nova geração.',
         );
       } else if (caught instanceof DossierForbiddenError) {
-        setDownloadError(
-          'Você não tem permissão para baixar este dossiê.',
-        );
+        setDownloadError('Você não tem permissão para baixar este dossiê.');
       } else if (caught instanceof ApiError && caught.status === 404) {
         setDownloadError('Dossiê não encontrado para download.');
       } else {

@@ -6,6 +6,31 @@ import type {
   SourceConsultStatus,
 } from './types';
 
+/**
+ * Mock-only extension of ``DossierDetail`` carrying the FK that the real
+ * backend stores in ``Dossier.generated_by``. The frontend doesn't expose
+ * this column on the public API surface (the user-facing UI only sees
+ * ``createdByAgentName``); we keep the ID internal to mock fixtures so the
+ * mock branch of ``listDossiers`` / ``getDossierById`` can apply the same
+ * RBAC rule the real service applies in PostgreSQL (issue #15).
+ */
+export interface MockDossierRecord extends DossierDetail {
+  generatedById: number;
+}
+
+/**
+ * Mock user IDs that own dossiers, cycled across the catalogue so each role
+ * has a deterministic, predictable share of records:
+ *
+ * - id 1 = ADMINISTRATOR (admin@pcdf.example.com)
+ * - id 2 = INVESTIGATOR  (investigator@pcdf.example.com)
+ * - id 3 = SUPERVISOR    (supervisor@pcdf.example.com)
+ *
+ * The cycle keeps page-1 of the date-desc-sorted listing populated for every
+ * role: with 42 records and a 3-cycle, each role owns 14 dossiers.
+ */
+const MOCK_OWNER_CYCLE: readonly number[] = [1, 2, 3] as const;
+
 const AGENTS = [
   'Ana Silva',
   'Bruno Costa',
@@ -80,7 +105,7 @@ function buildSources(row: number): DossierSourceItem[] {
   });
 }
 
-export function buildMockDossierDetails(count: number): DossierDetail[] {
+export function buildMockDossierDetails(count: number): MockDossierRecord[] {
   return Array.from({ length: count }, (_, i) => {
     const id = `dos-${String(i + 1).padStart(4, '0')}`;
     const created = new Date(Date.UTC(2026, 3, 28, 12, 0, 0));
@@ -104,11 +129,12 @@ export function buildMockDossierDetails(count: number): DossierDetail[] {
       searchTerms: terms,
       status: pickStatus(i),
       createdByAgentName: AGENTS[i % AGENTS.length],
+      generatedById: MOCK_OWNER_CYCLE[i % MOCK_OWNER_CYCLE.length],
       evidenceItems: buildEvidence(id, 2 + (i % 3)),
       sources: buildSources(i),
     };
   });
 }
 
-export const MOCK_DOSSIER_DETAILS: DossierDetail[] =
+export const MOCK_DOSSIER_DETAILS: MockDossierRecord[] =
   buildMockDossierDetails(42);

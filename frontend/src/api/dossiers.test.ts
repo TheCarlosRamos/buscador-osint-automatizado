@@ -80,9 +80,7 @@ describe('applyDossierListQuery', () => {
 
     expect(filtered.total).toBeGreaterThan(0);
     expect(
-      filtered.items.every(
-        (row) => row.createdAt.slice(0, 10) >= day,
-      ),
+      filtered.items.every((row) => row.createdAt.slice(0, 10) >= day),
     ).toBe(true);
   });
 
@@ -99,9 +97,7 @@ describe('applyDossierListQuery', () => {
 
     expect(filtered.total).toBeGreaterThan(0);
     expect(
-      filtered.items.every(
-        (row) => row.createdAt.slice(0, 10) <= day,
-      ),
+      filtered.items.every((row) => row.createdAt.slice(0, 10) <= day),
     ).toBe(true);
   });
 
@@ -159,7 +155,9 @@ describe('applyDossierListQuery', () => {
   it('combines multiple filters (status + textSearch)', () => {
     const completedSample = sample.find((d) => d.status === 'completed');
     if (!completedSample) {
-      throw new Error('expected at least one completed dossier in the mock catalog');
+      throw new Error(
+        'expected at least one completed dossier in the mock catalog',
+      );
     }
     const fragment = completedSample.inquiryNumber.slice(0, 8);
 
@@ -197,7 +195,12 @@ vi.mock('./client', () => ({
 }));
 
 vi.mock('./runtime', () => ({
-  apiRuntime: { useMockApi: false, mockEmptyDossiers: false, mockDelayMs: 0, baseUrl: '/api' },
+  apiRuntime: {
+    useMockApi: false,
+    mockEmptyDossiers: false,
+    mockDelayMs: 0,
+    baseUrl: '/api',
+  },
 }));
 
 import { apiClient } from './client';
@@ -319,9 +322,7 @@ describe('getDossierById — real backend path (#153)', () => {
         size_bytes: 256,
         created_at: '2026-04-01T12:00:00Z',
         created_by_agent_name: 'Alice Investigator',
-        evidence_items: [
-          { id: 100, title: 'DODF', sha256: 'e'.repeat(64) },
-        ],
+        evidence_items: [{ id: 100, title: 'DODF', sha256: 'e'.repeat(64) }],
         sources: [
           { id: 1, name: 'Receita Federal', status: 'consolidated' },
           { id: 2, name: 'DODF', status: 'failed' },
@@ -339,7 +340,12 @@ describe('getDossierById — real backend path (#153)', () => {
       { id: '100', title: 'DODF', sha256: 'e'.repeat(64) },
     ]);
     expect(detail?.sources).toEqual([
-      { id: '1', name: 'Receita Federal', status: 'success', detail: undefined },
+      {
+        id: '1',
+        name: 'Receita Federal',
+        status: 'success',
+        detail: undefined,
+      },
       { id: '2', name: 'DODF', status: 'failed', detail: undefined },
     ]);
   });
