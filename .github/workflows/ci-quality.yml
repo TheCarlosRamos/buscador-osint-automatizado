@@ -3,10 +3,11 @@ name: CI Quality & Security
 on:
   push:
     branches: [main, web_crawlers]
-  pull_request:
-    # Run on every PR regardless of target branch so stacked / feature-to-feature
-    # PRs still get CI coverage before they're auto-retargeted to main.
-    branches: ['**']
+  # NOTE: ``pull_request`` trigger temporarily removed to stay under the
+  # GitHub Actions spending cap. PR-time CI is delegated to local pre-push
+  # (ruff, pytest, vitest, playwright) until the cap resets. See
+  # ``documentation/secops/ci-actions-cap.md`` for the revert recipe.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
