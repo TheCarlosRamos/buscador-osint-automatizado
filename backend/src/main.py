@@ -26,6 +26,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from src.audit.router import router as audit_router
 from src.auth.dependencies import get_db
 from src.auth.router import router as auth_router
 from src.core.config import RedisSettings
@@ -170,6 +171,7 @@ def create_app(
             client.close()
         return {"status": "ok"}
 
+    app.include_router(audit_router)
     app.include_router(auth_router)
     app.include_router(dlq_router)
     app.include_router(dossier_router)

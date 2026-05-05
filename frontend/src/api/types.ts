@@ -155,3 +155,44 @@ export interface SearchListResponse {
   page: number;
   pageSize: number;
 }
+
+/**
+ * #177 — audit-log viewer (SUPERVISOR + ADMINISTRATOR).
+ *
+ * The ``audit_logs`` table is partitioned + write-only by trigger
+ * (migrations 0005 / 0006), so each row surfaced here is structurally
+ * immutable. The frontend renders an "imutável" badge from the row's
+ * presence alone — there is no per-row HMAC chain (that's a separate
+ * hardening follow-up).
+ */
+export interface AuditLogItem {
+  id: number;
+  createdAt: string;
+  actor: string;
+  action: string;
+  userId: number | null;
+  userName: string | null;
+  targetTable: string | null;
+  targetId: string | null;
+  sourceIp: string | null;
+  userAgent: string | null;
+  payload: Record<string, unknown>;
+}
+
+export interface AuditLogQuery {
+  page: number;
+  pageSize: number;
+  action?: string;
+  userId?: string;
+  targetTable?: string;
+  targetId?: string;
+  dateFrom?: string;
+  dateTo?: string;
+}
+
+export interface AuditLogListResponse {
+  items: AuditLogItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}

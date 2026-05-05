@@ -17,6 +17,7 @@ from src.audit.service import (
     get_history_by_evidence,
     get_history_by_record,
     get_history_by_user,
+    list_audit_logs,
     record_audit,
 )
 
@@ -24,5 +25,6 @@ __all__ = [
     "get_history_by_evidence",
     "get_history_by_record",
     "get_history_by_user",
+    "list_audit_logs",
     "record_audit",
 ]

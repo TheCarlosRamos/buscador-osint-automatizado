@@ -37,12 +37,14 @@ The auth and ETL audit-write call sites have been migrated to this service
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.orm import aliased
 
-from database.models import AuditLog
+from database.models import AuditLog, User
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -157,3 +159,108 @@ def get_history_by_evidence(db: Session, evidence_id: int) -> list[AuditLog]:
         .scalars()
         .all()
     )
+
+
+def list_audit_logs(
+    db: Session,
+    *,
+    requester_role: str,
+    requester_team_id: int | None = None,
+    page: int = 1,
+    page_size: int = 20,
+    action: str | None = None,
+    user_id: int | None = None,
+    target_table: str | None = None,
+    target_id: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Paginated audit-log read for the SUPERVISOR + ADMINISTRATOR viewer (#177).
+
+    RBAC scope mirrors :func:`src.dossier.service.list_dossiers` (#163):
+
+    - ``ADMINISTRATOR`` — sees every audit row.
+    - ``SUPERVISOR`` — sees rows whose ``user_id`` belongs to a User with
+      the requester's ``team_id``. SUPERVISOR with ``team_id=None``
+      collapses to an empty visibility set (defensive default — same as
+      the dossier rule). System-emitted rows (``user_id IS NULL``) are
+      visible to ``ADMINISTRATOR`` only.
+    - ``INVESTIGATOR`` — should never reach here (the router blocks
+      with 403 + ``audit.access_denied`` row before the service is
+      called); the service raises ``ValueError`` if a non-privileged
+      role slips through, as a defensive belt-and-braces guard.
+
+    Returns ``(items, total)`` shaped for :class:`AuditLogItemResponse`.
+    """
+    if page < 1 or page_size < 1 or page_size > 200:
+        raise ValueError(f"invalid_pagination:page={page}, page_size={page_size}")
+
+    if requester_role not in {"SUPERVISOR", "ADMINISTRATOR"}:
+        # Belt-and-braces — the router gate is the primary check.
+        raise ValueError(f"insufficient_role:{requester_role}")
+
+    where_clauses: list[Any] = []
+
+    if requester_role == "SUPERVISOR":
+        if requester_team_id is None:
+            # No team → no scope. Return zero rows rather than the world.
+            where_clauses.append(AuditLog.id.is_(None))
+        else:
+            # Scope to actors on the same team. Aliased so SQLAlchemy
+            # doesn't auto-correlate this User reference with the outer
+            # query's JOIN to ``users`` (which would leave the EXISTS
+            # subquery without a FROM clause and raise
+            # ``InvalidRequestError``).
+            user_scope = aliased(User)
+            where_clauses.append(
+                select(user_scope.id)
+                .where(user_scope.id == AuditLog.user_id, user_scope.team_id == requester_team_id)
+                .exists()
+            )
+    # ADMINISTRATOR — no scope clause.
+
+    if action:
+        where_clauses.append(AuditLog.action == action)
+    if user_id is not None:
+        where_clauses.append(AuditLog.user_id == user_id)
+    if target_table:
+        where_clauses.append(AuditLog.entity_type == target_table)
+    if target_id is not None:
+        where_clauses.append(AuditLog.entity_id == target_id)
+    if date_from is not None:
+        where_clauses.append(AuditLog.created_at >= date_from)
+    if date_to is not None:
+        where_clauses.append(AuditLog.created_at <= date_to)
+
+    count_stmt = select(func.count(AuditLog.id)).where(*where_clauses)
+    total = int(db.execute(count_stmt).scalar_one())
+
+    page_stmt = (
+        select(AuditLog, User.name)
+        .join(User, User.id == AuditLog.user_id, isouter=True)
+        .where(*where_clauses)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    )
+
+    rows = db.execute(page_stmt).all()
+
+    items: list[dict[str, Any]] = [
+        {
+            "id": row.id,
+            "created_at": row.created_at,
+            "actor": row.actor,
+            "action": row.action,
+            "user_id": row.user_id,
+            "user_name": user_name,
+            "target_table": row.entity_type,
+            "target_id": row.entity_id,
+            "source_ip": row.source_ip,
+            "user_agent": row.user_agent,
+            "payload": row.payload or {},
+        }
+        for row, user_name in rows
+    ]
+
+    return items, total
