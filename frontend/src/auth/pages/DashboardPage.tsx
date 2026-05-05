@@ -1,25 +1,9 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-
-import { Button, Card } from '../../design-system/components';
+import { Card } from '../../design-system/components';
 import { useSession } from '../use-session';
-import { useInactivityTimeout } from '../use-inactivity-timeout';
 import './auth-pages.css';
 
 export function DashboardPage() {
-  useInactivityTimeout();
-  const navigate = useNavigate();
-  const { user, signOut } = useSession();
-  const [signingOut, setSigningOut] = useState(false);
-
-  async function handleLogout() {
-    setSigningOut(true);
-    try {
-      await signOut();
-    } finally {
-      navigate('/login', { replace: true });
-    }
-  }
+  const { user } = useSession();
 
   return (
     <main className="dashboard-shell">
@@ -42,24 +26,6 @@ export function DashboardPage() {
             <span className="dashboard-card__label">Perfil</span>
             <span className="dashboard-card__value">{user?.role ?? '—'}</span>
           </div>
-        </div>
-
-        <div className="dashboard-card__actions">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => navigate('/dossiers')}
-          >
-            Dossiês gerados
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleLogout}
-            loading={signingOut}
-          >
-            Sair
-          </Button>
         </div>
       </Card>
     </main>

@@ -15,7 +15,6 @@ import {
   FormField,
   Input,
 } from '../design-system/components';
-import { useInactivityTimeout } from '../auth/use-inactivity-timeout';
 import { dossierStatusLabel, formatDateTimePt } from './dossier-present';
 import './dossiers-pages.css';
 
@@ -57,7 +56,6 @@ function statusBadgeClass(status: DossierStatus): string {
 }
 
 export function DossiersListPage() {
-  useInactivityTimeout();
   const [draft, setDraft] = useState(defaultDraft);
   const [query, setQuery] = useState<DossierListQuery>({
     page: 1,
@@ -141,17 +139,10 @@ export function DossiersListPage() {
 
   return (
     <main className="dossiers-shell">
-      <nav className="dossiers-nav" aria-label="Navegacao principal">
-        <div className="dossiers-nav__brand">
-          <p className="dossiers-nav__eyebrow">PCDF · OSINT · RF05</p>
-          <h1 className="dossiers-nav__title">Dossiês gerados</h1>
-        </div>
-        <div className="dossiers-nav__actions">
-          <Link className="dossiers-nav__link" to="/">
-            Painel inicial
-          </Link>
-        </div>
-      </nav>
+      <header className="dossiers-nav__brand">
+        <p className="dossiers-nav__eyebrow">PCDF · OSINT · RF05</p>
+        <h1 className="dossiers-nav__title">Dossiês gerados</h1>
+      </header>
 
       <Card>
         <section aria-labelledby="dossiers-filters-heading">

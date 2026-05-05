@@ -1,0 +1,1 @@
+export { MinhasBuscasPage } from './MinhasBuscasPage';

@@ -63,9 +63,12 @@ test.describe('Auth screens', () => {
     await expect(
       page.getByRole('heading', { name: 'Painel inicial' }),
     ).toBeVisible();
-    await expect(page.getByText('Administrador Mock')).toBeVisible();
+    // ``Administrador Mock`` and ``ADMINISTRATOR`` appear both in the
+    // sidebar and the identity card on the dashboard — strict-mode
+    // ``getByText`` fails on multiple matches, so scope to first.
+    await expect(page.getByText('Administrador Mock').first()).toBeVisible();
     await expect(page.getByText('admin@pcdf.test')).toBeVisible();
-    await expect(page.getByText('ADMINISTRATOR')).toBeVisible();
+    await expect(page.getByText('ADMINISTRATOR').first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Sair' })).toBeVisible();
 
     await expect(page).toHaveScreenshot('dashboard-authenticated.png', {
