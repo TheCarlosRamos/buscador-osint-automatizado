@@ -108,6 +108,10 @@ logs/
 # =========================
 *.pem
 *.key
+*.pfx
+*.p12
+*.jks
+*.keystore
 credentials.json
 secrets.json
 
