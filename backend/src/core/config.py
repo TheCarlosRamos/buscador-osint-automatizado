@@ -8,6 +8,10 @@ from urllib.parse import quote_plus
 
 from pydantic_settings import BaseSettings
 
+# Re-exported from the shared package (issues #23, #24) so existing
+# ``from src.core.config import VaultSettings`` imports continue to resolve.
+from shared.vault.settings import VaultSettings  # noqa: F401
+
 
 class OrchestrationSettings(BaseSettings):
     """Search-orchestrator knobs — issue #21.
@@ -72,24 +76,6 @@ class RedisSettings(BaseSettings):
         if self.password:
             return f"redis://:{self.password}@{self.host}:{self.port}/{self.db}"
         return f"redis://{self.host}:{self.port}/{self.db}"
-
-
-class VaultSettings(BaseSettings):
-    """HashiCorp Vault connection settings.
-
-    When enabled=False (default), secrets fall back to environment variables.
-    This allows development without a Vault instance.
-    """
-
-    model_config = {"env_prefix": "VAULT_"}
-
-    enabled: bool = False
-    addr: str = "http://localhost:8200"
-    token: str = ""
-    mount_point: str = "secret"
-    proxy_path: str = "osint/proxy"
-    tsa_path: str = "osint/icp"
-    timeout: int = 5
 
 
 class AuthSettings(BaseSettings):

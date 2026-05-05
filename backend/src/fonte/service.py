@@ -166,6 +166,7 @@ def update_telemetria_fonte(
 
     new_rate = new_successes / new_attempts
 
+    previous_status = row.health_status
     row.total_attempts = new_attempts
     row.total_successes = new_successes
     row.avg_latency_ms = int(new_avg)
@@ -187,6 +188,22 @@ def update_telemetria_fonte(
         success_rate=row.success_rate,
         health_status=row.health_status,
     )
+
+    # Issue #23: emit a Wazuh ``scraper_broken`` alert on transition into
+    # BROKEN. Best-effort — a SIEM outage must not roll back the
+    # telemetry write. The emitter itself never raises.
+    if row.health_status == "BROKEN" and previous_status != "BROKEN":
+        try:
+            from src.observability.wazuh import WazuhEmitter  # noqa: PLC0415
+
+            WazuhEmitter().emit_scraper_broken(
+                source_name=row.name,
+                last_failure_reason=row.last_failure_reason,
+                success_rate=float(row.success_rate) if row.success_rate is not None else None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("scraper_broken_alert_failed", source_id=row.id, error=str(exc))
+
     return row
 
 

@@ -216,6 +216,15 @@ def start_search(
         # inject a stub ScraperResult so the existing ETL pipeline can
         # run end-to-end against the new search; real scraper dispatch
         # is a follow-up.
+        #
+        # TODO(orch-fanout): the actual fan-out will iterate over
+        # ``workers.shared.registry.select_for_query(intent_type,
+        # caller_role=role)`` (the role kwarg is the LGPD warrant gate
+        # that drops CPF-capable plugins for INVESTIGATOR callers) and
+        # ``run_scraper_plugin.delay(plugin.name, intent)`` for each.
+        # The plugin registry, role filter, and dispatch task all ship
+        # in #23/#24; only the call site is pending the orchestration
+        # integration follow-up.
         if dispatcher is not None:
             payload = _build_dispatch_payload(search, canonical_cpf, criterios)
             try:

@@ -32,6 +32,7 @@ logger = structlog.get_logger(__name__)
 _LOCKOUT_EVENT = "account_locked"
 _QUEUE_GROWTH_EVENT = "queue_depth_growth"
 _TSA_CERT_EXPIRING_EVENT = "tsa_cert_expiring"
+_SCRAPER_BROKEN_EVENT = "scraper_broken"
 _ALLOWED_WEBHOOK_SCHEMES = frozenset({"http", "https"})
 
 
@@ -101,6 +102,31 @@ class WazuhEmitter:
         logger.warning(_QUEUE_GROWTH_EVENT, **fields)
         if self._settings.transport == "webhook":
             self._post_webhook({"event": _QUEUE_GROWTH_EVENT, **fields})
+
+    def emit_scraper_broken(
+        self,
+        *,
+        source_name: str,
+        last_failure_reason: str | None,
+        success_rate: float | None,
+    ) -> None:
+        """Emit a scraper-BROKEN-state alert (#23). Never raises.
+
+        Fires when ``update_telemetria_fonte`` transitions a Source's
+        ``health_status`` from non-BROKEN to BROKEN — i.e. the running
+        success rate fell below the threshold after enough samples. An
+        operator should investigate (proxy pool exhausted? target site
+        layout changed? scraper bug?) and take action — possibly disable
+        the source via the admin UI until fixed.
+        """
+        fields: dict[str, Any] = {
+            "source": source_name,
+            "last_failure_reason": last_failure_reason,
+            "success_rate": success_rate,
+        }
+        logger.warning(_SCRAPER_BROKEN_EVENT, **fields)
+        if self._settings.transport == "webhook":
+            self._post_webhook({"event": _SCRAPER_BROKEN_EVENT, **fields})
 
     def emit_tsa_cert_expiring(
         self,

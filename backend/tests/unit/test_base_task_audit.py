@@ -12,8 +12,13 @@ from src.queue.base_task import BaseScraperTask, _dispatch_evidence_pipeline, _r
 
 @pytest.fixture
 def patched_record_audit():
-    """Patch the helper at the import site so we can assert how hooks call it."""
-    with patch("src.queue.base_task._record_task_audit") as mock:
+    """Patch the helper at the import site so we can assert how hooks call it.
+
+    The class methods that call ``_record_task_audit`` are defined in
+    ``shared.celery.base_task``; patching ``src.queue.base_task._record_task_audit``
+    (the shim re-export) would not intercept those calls.
+    """
+    with patch("shared.celery.base_task._record_task_audit") as mock:
         yield mock
 
 

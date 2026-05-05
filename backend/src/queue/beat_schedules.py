@@ -52,4 +52,15 @@ BEAT_SCHEDULE = {
         "schedule": crontab(hour=3, minute=15),
         "options": {"queue": "default"},
     },
+    # Parked-proxy recovery probe (#24). 5-min cadence — quick enough that
+    # transient proxy outages don't park a proxy for hours; slow enough
+    # that a genuinely-dead proxy isn't probed every minute. The probe
+    # itself runs on the workers tier (it needs the ProxyPool + workers
+    # network), so the task lives in workers.shared.scraper_task and
+    # this entry just dispatches it.
+    "recover-parked-proxies": {
+        "task": "workers.shared.scraper_task.recover_parked_proxies",
+        "schedule": interval_schedule(run_every=300.0),
+        "options": {"queue": "scrapers"},
+    },
 }

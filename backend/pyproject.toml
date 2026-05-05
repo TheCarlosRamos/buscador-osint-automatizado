@@ -7,6 +7,7 @@ authors = [
 ]
 requires-python = ">=3.12,<4.0"
 dependencies = [
+    "buscador-osint-shared",
     "celery[redis]>=5.4.0",
     "redis>=5.0.0",
     "sqlalchemy-celery-beat>=0.8.4,<0.9",
@@ -96,3 +97,9 @@ select = ["E", "F", "W", "I", "N", "S", "B", "A", "C4", "UP"]
 dev = [
     "ruff (>=0.15.11,<0.16.0)"
 ]
+
+# Path source for the cross-package shared/ tree (issues #23, #24). Resolved
+# by uv during ``uv pip install``. Plain-pip users must run
+# ``pip install -e ../shared`` before ``pip install -e .``.
+[tool.uv.sources]
+buscador-osint-shared = { path = "../shared", editable = true }
