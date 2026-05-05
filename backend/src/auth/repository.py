@@ -6,8 +6,9 @@ All queries use SQLAlchemy bind parameters — no f-string SQL.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from database.models import User, UserSession
@@ -27,6 +28,53 @@ def get_user_by_email(db: Session, email: str) -> User | None:
 
 def get_user_by_id(db: Session, user_id: int) -> User | None:
     return db.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
+
+
+def list_users(
+    db: Session,
+    *,
+    email_substring: str | None = None,
+    name_substring: str | None = None,
+    role: str | None = None,
+    status: str | None = None,
+    team_id: int | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[User], int]:
+    """Paginated users list for the ADMIN viewer (#178).
+
+    Returns ``(items, total)`` so the caller can drive pagination
+    metadata. Filters are case-insensitive substring matches for
+    ``email`` / ``name``; exact match for ``role`` / ``status`` /
+    ``team_id``.
+    """
+    if page < 1 or page_size < 1 or page_size > 200:
+        raise ValueError(f"invalid_pagination:page={page}, page_size={page_size}")
+
+    where_clauses: list[Any] = []
+    if email_substring:
+        where_clauses.append(User.email.ilike(f"%{email_substring}%"))
+    if name_substring:
+        where_clauses.append(User.name.ilike(f"%{name_substring}%"))
+    if role:
+        where_clauses.append(User.role == role)
+    if status:
+        where_clauses.append(User.status == status)
+    if team_id is not None:
+        where_clauses.append(User.team_id == team_id)
+
+    count_stmt = select(func.count(User.id)).where(*where_clauses)
+    total = int(db.execute(count_stmt).scalar_one())
+
+    page_stmt = (
+        select(User)
+        .where(*where_clauses)
+        .order_by(User.created_at.desc(), User.id.desc())
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    )
+    items = list(db.execute(page_stmt).scalars())
+    return items, total
 
 
 def create_user(

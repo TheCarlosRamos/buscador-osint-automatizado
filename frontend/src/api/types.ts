@@ -196,3 +196,52 @@ export interface AuditLogListResponse {
   page: number;
   pageSize: number;
 }
+
+/**
+ * #178 — admin user management. Backend ``UserStatus`` enum:
+ * ``ACTIVE | INACTIVE | SUSPENDED``. The admin page surfaces these
+ * verbatim plus the lockout indicator (locked_until + failed_login_count).
+ */
+export type AdminUserStatus = 'active' | 'inactive' | 'suspended';
+
+export interface AdminUserListItem {
+  id: number;
+  email: string;
+  name: string;
+  role: UserRole;
+  status: AdminUserStatus;
+  lastLoginAt: string | null;
+  failedLoginCount: number;
+  lockedUntil: string | null;
+  teamId: number | null;
+  createdAt: string;
+}
+
+export interface AdminUserListQuery {
+  page: number;
+  pageSize: number;
+  email?: string;
+  name?: string;
+  role?: UserRole | '';
+  status?: AdminUserStatus | '';
+  teamId?: number;
+}
+
+export interface AdminUserListResponse {
+  items: AdminUserListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface CreateAdminUserRequest {
+  name: string;
+  email: string;
+  plainPassword: string;
+  role: UserRole;
+  status?: AdminUserStatus;
+}
+
+export interface UpdateAdminUserStatusRequest {
+  status: AdminUserStatus;
+}

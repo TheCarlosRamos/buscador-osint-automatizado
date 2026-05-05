@@ -414,3 +414,67 @@
 .dossiers-table__mono {
   word-break: break-word;
 }
+
+/* Admin user management (#178) — modal + row-action layout. */
+.admin-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.admin-modal-backdrop {
+  align-items: center;
+  background: rgba(7, 12, 22, 0.65);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: var(--space-6);
+  position: fixed;
+  z-index: 50;
+}
+
+.admin-modal {
+  background: var(--color-bg-surface-1);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+  max-width: 520px;
+  overflow: hidden;
+  width: 100%;
+}
+
+.admin-modal__header {
+  align-items: center;
+  border-bottom: 1px solid var(--color-border-default);
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-5);
+}
+
+.admin-modal__title {
+  color: var(--color-text-primary);
+  font-family: var(--font-display);
+  font-size: 18px;
+  margin: 0;
+}
+
+.admin-modal__body {
+  overflow-y: auto;
+  padding: var(--space-5);
+}
+
+.admin-modal__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.admin-modal__actions {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}

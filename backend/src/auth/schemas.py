@@ -5,6 +5,7 @@ These also drive the auto-generated OpenAPI / Swagger documentation.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -23,6 +24,8 @@ __all__ = [
     "Role",
     "TokenPair",
     "UpdateUserStatusRequest",
+    "UserListItemResponse",
+    "UserListResponse",
     "UserStatus",
 ]
 
@@ -86,3 +89,35 @@ class AuthenticatedUser(BaseModel):
     email: EmailStr
     name: str
     role: Role
+
+
+class UserListItemResponse(BaseModel):
+    """One row in the paginated ``GET /api/auth/admin/users`` envelope (#178).
+
+    **Never** carries ``password_hash`` — even though the underlying
+    ``User`` model has it, the ADMIN UI lists users without exposing
+    credentials. The fields below are the operational ones the admin
+    needs to spot lockouts / inactive accounts at a glance.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: EmailStr
+    name: str
+    role: Role
+    status: UserStatus
+    last_login_at: datetime | None = None
+    failed_login_count: int = 0
+    locked_until: datetime | None = None
+    team_id: int | None = None
+    created_at: datetime
+
+
+class UserListResponse(BaseModel):
+    """Paginated envelope for ``GET /api/auth/admin/users`` (#178)."""
+
+    items: list[UserListItemResponse]
+    total: int
+    page: int
+    page_size: int
