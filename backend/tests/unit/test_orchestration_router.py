@@ -133,11 +133,26 @@ class TestPostSearches:
         assert response.status_code == 422
         assert "inquiry_number" in response.json()["detail"].lower()
 
-    def test_returns_404_for_unknown_inquiry(self, app_client):
-        client, _, _, _ = app_client
-        body = {**_VALID_BODY, "inquiry_number": "9999-2099.9999.99999.9999"}
+    def test_auto_creates_inquiry_on_first_reference(self, app_client):
+        """Issue #214 — a valid-format inquiry number that doesn't yet
+        exist must mint the Inquiry row implicitly and dispatch the
+        search (no 404)."""
+        client, SessionLocal, _, _ = app_client
+        new_code = "9999-2099.9999.99999.9999"
+        body = {**_VALID_BODY, "inquiry_number": new_code}
+
         response = client.post("/api/searches", json=body)
-        assert response.status_code == 404
+        assert response.status_code == 202, response.text
+        assert response.json()["search_id"] > 0
+
+        s = SessionLocal()
+        try:
+            inquiry = s.query(Inquiry).filter(Inquiry.code == new_code).one()
+            search = s.get(Search, response.json()["search_id"])
+            assert search is not None
+            assert search.inquiry_id == inquiry.id
+        finally:
+            s.close()
 
     def test_returns_429_when_rate_limit_exceeded(self, app_client):
         client, SessionLocal, _, _ = app_client

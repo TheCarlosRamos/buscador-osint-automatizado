@@ -3,8 +3,9 @@
 Single entry point :func:`start_search` that does the steps the
 acceptance criteria mandate, in this order:
 
-1. Validate CPF + inquiry-number (typed errors mapped to 422 / 404 by
-   the router).
+1. Validate CPF + inquiry-number (typed errors mapped to 422 by the
+   router; an unknown inquiry-number is auto-created on first reference
+   per #214, so there is no 404 path from the orchestrator).
 2. Acquire a rate-limit slot (raises :class:`RateLimitExceeded` →
    429).
 3. Write the audit row BEFORE any Celery task is dispatched. This is
@@ -34,6 +35,7 @@ from typing import Any
 
 import structlog
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database.models import AuditLog, Dossier, Inquiry, Search, SearchCriterion, User
@@ -78,9 +80,14 @@ class OrchestrationError(ValueError):
 
 
 class UnknownInquiryError(OrchestrationError):
-    """Raised when no inquiry matches the validated number. The
-    orchestrator surfaces this as 404 (rather than 422) so the client
-    can distinguish a malformed number from a missing one."""
+    """Raised when no inquiry matches the validated number.
+
+    Historically mapped to 404 by the router. Issue #214 changed
+    ``start_search`` to auto-create the row on first reference so this
+    exception is no longer thrown by the search-dispatch path. Kept for
+    defensive use elsewhere (e.g. legacy callers, future read-only
+    endpoints that don't want to mint inquiries on lookup).
+    """
 
 
 class UnknownSearchError(OrchestrationError):
@@ -146,16 +153,49 @@ def start_search(
     in_flight = rate_limiter.acquire(user.id, role)
 
     try:
-        # 3. Look up the inquiry first so the audit row can carry a
-        # search-id reference. ``investigacao.create_busca`` already
-        # rejects a missing inquiry, but doing the lookup here lets us
-        # raise the orchestrator's typed error (mapped to 404 by the
-        # router).
+        # 3. Resolve the inquiry — implicitly create it on first reference
+        # (issue #214). The investigator workflow has no separate "register
+        # inquiry" step, and there's no PCDF ingestion job yet, so the
+        # search-dispatch path mints the row when the code is unknown.
+        # The UNIQUE constraint on ``Inquiry.code`` is the race guard for
+        # two concurrent dispatches with the same new code; the
+        # ``begin_nested()`` SAVEPOINT ensures the constraint violation
+        # rolls back ONLY the implicit insert, not the whole search-create
+        # transaction.
         from database.models import Inquiry  # noqa: PLC0415
 
         inquiry = db.query(Inquiry).filter(Inquiry.code == canonical_inquiry).one_or_none()
-        if inquiry is None:
-            raise UnknownInquiryError(f"inquiry not found for number {canonical_inquiry}")
+        implicit_create = inquiry is None
+        if implicit_create:
+            try:
+                with db.begin_nested():
+                    inquiry = Inquiry(code=canonical_inquiry)
+                    db.add(inquiry)
+                    db.flush()
+            except IntegrityError:
+                # Concurrent dispatcher won the race; re-fetch and treat
+                # as a normal lookup hit (no implicit-create audit row).
+                inquiry = db.query(Inquiry).filter(Inquiry.code == canonical_inquiry).one()
+                implicit_create = False
+            if implicit_create:
+                # Attribute the creation to the user who triggered it (not
+                # the system-level actor ``create_inquerito`` would use)
+                # so chain-of-custody stays intact for LGPD review.
+                record_audit(
+                    db,
+                    actor=f"user:{user.id}",
+                    action="inquiry.create_implicit",
+                    target_table="inquiries",
+                    target_id=inquiry.id,
+                    user_id=user.id,
+                    ip=ip,
+                    user_agent=user_agent,
+                    details={
+                        "code": canonical_inquiry,
+                        "via": "search.orchestrate.dispatch",
+                        "role": role,
+                    },
+                )
 
         # 4. Persist the Search + criteria atomically. CPF, when present,
         # is forwarded as a structured criterion so downstream consumers

@@ -42,7 +42,6 @@ from src.orchestration.service import (
     InvalidCPFError,
     InvalidInquiryNumberError,
     ResultsNotReadyError,
-    UnknownInquiryError,
     UnknownSearchError,
     get_search_results,
     get_search_status,
@@ -113,10 +112,10 @@ def start_search_endpoint(
     Status codes:
 
     - **422** — invalid CPF or invalid inquiry-number format
-    - **404** — inquiry-number is well-formed but no inquiry matches
     - **429** — rate-limit cap exceeded
     - **401 / 403** — auth / role gate
-    - **202** — accepted, dispatch in progress
+    - **202** — accepted, dispatch in progress (the inquiry row is
+      created on first reference per #214 — no 404 path)
     """
     # Pre-validate inquiry-number outside ``start_search`` so we can
     # convert it to 422 before hitting the rate limiter (don't punish
@@ -145,8 +144,6 @@ def start_search_endpoint(
         )
     except (InvalidCPFError, InvalidInquiryNumberError) as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-    except UnknownInquiryError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except RateLimitExceeded as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

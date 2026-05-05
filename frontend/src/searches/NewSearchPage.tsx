@@ -31,14 +31,14 @@ export function NewSearchPage() {
     } catch (error) {
       // The form caller renders the alert above the inputs; we only
       // pick a friendly Portuguese message based on the typed error.
+      // Issue #214 removed the 404 path: the orchestrator now creates
+      // the Inquiry row implicitly on first reference.
       const message =
         error instanceof ApiError && error.status === 422
           ? 'Algum campo é inválido. Revise e tente novamente.'
-          : error instanceof ApiError && error.status === 404
-            ? 'Inquérito não encontrado. Confira o número informado.'
-            : error instanceof ApiError && error.status === 429
-              ? 'Você atingiu o limite de buscas simultâneas. Aguarde uma concluir.'
-              : 'Não foi possível iniciar a busca. Tente novamente em instantes.';
+          : error instanceof ApiError && error.status === 429
+            ? 'Você atingiu o limite de buscas simultâneas. Aguarde uma concluir.'
+            : 'Não foi possível iniciar a busca. Tente novamente em instantes.';
       setSubmitError(message);
       setSubmitting(false);
     }

@@ -197,7 +197,7 @@ export function SearchForm({
             label="Número do inquérito *"
             htmlFor="search-form-inquiry"
             error={touched.inquiryNumber ? errors.inquiryNumber : undefined}
-            helperText="Formato: XXXX-YYYY.ZZZZ.WWWWW.UUUU"
+            helperText="Formato: XXXX-YYYY.ZZZZ.WWWWW.UUUU · será registrado automaticamente se for novo"
           >
             <Input
               id="search-form-inquiry"

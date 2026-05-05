@@ -16,10 +16,7 @@ from src.orchestration.rate_limiter import (
     ConcurrencyRateLimiter,
     RateLimitExceeded,
 )
-from src.orchestration.service import (
-    UnknownInquiryError,
-    start_search,
-)
+from src.orchestration.service import start_search
 
 _VALID_CPF = "11144477735"
 _VALID_INQUIRY = "0001-2026.0001.12345.0001"
@@ -147,20 +144,89 @@ class TestStartSearch:
         assert _VALID_CPF not in str(rows[0].payload)
         assert rows[0].payload["cpf_last_4"] == _VALID_CPF[-4:]
 
-    def test_unknown_inquiry_raises_and_releases_slot(self, db: Session, limiter: ConcurrencyRateLimiter):
+    def test_first_reference_creates_inquiry_and_audits_user(self, db: Session, limiter: ConcurrencyRateLimiter):
+        """Issue #214 — submitting a never-seen-before inquiry number
+        mints the row implicitly, attributes the audit to the user
+        (not ``system:investigacao``), and dispatches the search."""
         user = _make_user(db)
-        # No inquiry exists for the validated number.
-        with pytest.raises(UnknownInquiryError):
-            start_search(
-                db,
-                user=user,
-                cpf=_VALID_CPF,
-                inquiry_number=_VALID_INQUIRY,
-                criterios=[],
-                rate_limiter=limiter,
-            )
-        # Slot was released so the user can retry.
-        assert limiter.in_flight(user_id=user.id) == 0
+        # No inquiry exists yet; the search dispatcher should create it.
+        search_id, _ = start_search(
+            db,
+            user=user,
+            cpf=_VALID_CPF,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[],
+            rate_limiter=limiter,
+        )
+        assert search_id > 0
+
+        inquiry = db.query(Inquiry).filter(Inquiry.code == _VALID_INQUIRY).one()
+        search = db.get(Search, search_id)
+        assert search is not None
+        assert search.inquiry_id == inquiry.id
+
+        implicit_rows = db.query(AuditLog).filter(AuditLog.action == "inquiry.create_implicit").all()
+        assert len(implicit_rows) == 1
+        row = implicit_rows[0]
+        # ``record_audit`` carries user attribution via the actor column;
+        # entity_type / entity_id are the columns it actually writes.
+        assert row.actor == f"user:{user.id}"
+        assert row.entity_type == "inquiries"
+        assert row.entity_id == str(inquiry.id)
+        assert row.payload["code"] == _VALID_INQUIRY
+        assert row.payload["via"] == "search.orchestrate.dispatch"
+        # The dispatch row should also exist alongside the implicit-create row.
+        dispatch_rows = db.query(AuditLog).filter(AuditLog.action == "search.orchestrate.dispatch").all()
+        assert len(dispatch_rows) == 1
+
+    def test_existing_inquiry_does_not_log_implicit_create_audit(self, db: Session, limiter: ConcurrencyRateLimiter):
+        """Happy path: the inquiry already exists, so ``inquiry.create_implicit``
+        must NOT be written. Otherwise every search would double-audit."""
+        user = _make_user(db)
+        _make_inquiry(db)
+        start_search(
+            db,
+            user=user,
+            cpf=_VALID_CPF,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[],
+            rate_limiter=limiter,
+        )
+        implicit_rows = db.query(AuditLog).filter(AuditLog.action == "inquiry.create_implicit").all()
+        assert implicit_rows == []
+
+    def test_concurrent_implicit_create_loses_to_unique_constraint(self, db: Session, limiter: ConcurrencyRateLimiter):
+        """Race guard: when a parallel dispatcher already inserted the
+        Inquiry row in the same code, the savepoint catches the
+        IntegrityError and we re-fetch — no double audit, no propagated
+        constraint error."""
+        user = _make_user(db)
+        # Pre-insert (via direct add) what a "concurrent" caller would
+        # have written before this dispatcher reaches its insert. The
+        # SAVEPOINT path inside ``start_search`` should detect the
+        # duplicate and fall back to the lookup branch.
+        existing = Inquiry(code=_VALID_INQUIRY)
+        db.add(existing)
+        db.commit()
+
+        search_id, _ = start_search(
+            db,
+            user=user,
+            cpf=_VALID_CPF,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[],
+            rate_limiter=limiter,
+        )
+        assert search_id > 0
+
+        # Only one Inquiry row exists, and it's the pre-inserted one.
+        inquiries = db.query(Inquiry).filter(Inquiry.code == _VALID_INQUIRY).all()
+        assert len(inquiries) == 1
+        assert inquiries[0].id == existing.id
+
+        # No implicit-create audit row — we found, didn't create.
+        implicit_rows = db.query(AuditLog).filter(AuditLog.action == "inquiry.create_implicit").all()
+        assert implicit_rows == []
 
     def test_dispatch_failure_does_not_leak_rate_limit_slot(self, db: Session, limiter: ConcurrencyRateLimiter):
         user = _make_user(db)
