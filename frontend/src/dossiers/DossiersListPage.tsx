@@ -15,30 +15,29 @@ import {
   FormField,
   Input,
 } from '../design-system/components';
+import { useFilterQueryParams } from '../lib/useFilterQueryParams';
 import { dossierStatusLabel, formatDateTimePt } from './dossier-present';
 import './dossiers-pages.css';
 
 const PAGE_SIZE = 20;
 
-const defaultDraft = {
-  dateFrom: '',
-  dateTo: '',
-  inquiryNumber: '',
-  searchTerms: '',
-  textSearch: '',
-  status: '' as DossierStatus | '',
-};
-
-function queryHasActiveFilters(query: DossierListQuery): boolean {
-  return Boolean(
-    query.dateFrom ||
-    query.dateTo ||
-    query.inquiryNumber?.trim() ||
-    query.searchTerms?.trim() ||
-    query.textSearch?.trim() ||
-    query.status,
-  );
+interface DossierFilters extends Record<string, string | undefined> {
+  date_from?: string;
+  date_to?: string;
+  inquiry_number?: string;
+  search_terms?: string;
+  text_search?: string;
+  status?: string;
 }
+
+const defaultFilters: DossierFilters = {
+  date_from: undefined,
+  date_to: undefined,
+  inquiry_number: undefined,
+  search_terms: undefined,
+  text_search: undefined,
+  status: undefined,
+};
 
 function statusBadgeClass(status: DossierStatus): string {
   switch (status) {
@@ -56,12 +55,20 @@ function statusBadgeClass(status: DossierStatus): string {
 }
 
 export function DossiersListPage() {
-  const [draft, setDraft] = useState(defaultDraft);
-  const [query, setQuery] = useState<DossierListQuery>({
-    page: 1,
-    pageSize: PAGE_SIZE,
-    sortDirection: 'desc',
+  const queryState = useFilterQueryParams<DossierFilters>({
+    defaultFilters,
+    defaultPageSize: PAGE_SIZE,
   });
+  const { filters, page, pageSize, sortDirection } = queryState;
+
+  const [draft, setDraft] = useState(() => ({
+    dateFrom: filters.date_from ?? '',
+    dateTo: filters.date_to ?? '',
+    inquiryNumber: filters.inquiry_number ?? '',
+    searchTerms: filters.search_terms ?? '',
+    textSearch: filters.text_search ?? '',
+    status: (filters.status ?? '') as DossierStatus | '',
+  }));
   const [data, setData] = useState<DossierListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +80,17 @@ export function DossiersListPage() {
       setLoading(true);
       setError(null);
       try {
+        const query: DossierListQuery = {
+          page,
+          pageSize,
+          sortDirection,
+          dateFrom: filters.date_from,
+          dateTo: filters.date_to,
+          inquiryNumber: filters.inquiry_number,
+          searchTerms: filters.search_terms,
+          textSearch: filters.text_search,
+          status: (filters.status ?? '') as DossierStatus | '',
+        };
         const response = await listDossiers(query);
         if (!cancelled) {
           setData(response);
@@ -94,46 +112,55 @@ export function DossiersListPage() {
     return () => {
       cancelled = true;
     };
-  }, [query]);
+  }, [
+    page,
+    pageSize,
+    sortDirection,
+    filters.date_from,
+    filters.date_to,
+    filters.inquiry_number,
+    filters.search_terms,
+    filters.text_search,
+    filters.status,
+  ]);
 
   function handleApplyFilters() {
-    setQuery((previous) => ({
-      ...previous,
-      page: 1,
-      dateFrom: draft.dateFrom.trim() || undefined,
-      dateTo: draft.dateTo.trim() || undefined,
-      inquiryNumber: draft.inquiryNumber.trim() || undefined,
-      searchTerms: draft.searchTerms.trim() || undefined,
-      textSearch: draft.textSearch.trim() || undefined,
-      status: draft.status,
-    }));
+    queryState.setFilters({
+      date_from: draft.dateFrom.trim() || undefined,
+      date_to: draft.dateTo.trim() || undefined,
+      inquiry_number: draft.inquiryNumber.trim() || undefined,
+      search_terms: draft.searchTerms.trim() || undefined,
+      text_search: draft.textSearch.trim() || undefined,
+      status: draft.status || undefined,
+    });
   }
 
   function handleClearFilters() {
-    setDraft(defaultDraft);
-    setQuery((previous) => ({
-      ...previous,
-      page: 1,
-      dateFrom: undefined,
-      dateTo: undefined,
-      inquiryNumber: undefined,
-      searchTerms: undefined,
-      textSearch: undefined,
+    setDraft({
+      dateFrom: '',
+      dateTo: '',
+      inquiryNumber: '',
+      searchTerms: '',
+      textSearch: '',
       status: '',
-    }));
+    });
+    queryState.clearFilters();
   }
 
   function handleSortChange(next: DossierSortDirection) {
-    setQuery((previous) => ({
-      ...previous,
-      sortDirection: next,
-      page: 1,
-    }));
+    queryState.setSortDirection(next);
   }
 
   const total = data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const activeFilters = queryHasActiveFilters(query);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const activeFilters = Boolean(
+    filters.date_from ||
+      filters.date_to ||
+      filters.inquiry_number ||
+      filters.search_terms ||
+      filters.text_search ||
+      filters.status,
+  );
   const emptyBecauseFilters = total === 0 && activeFilters;
   const emptyCatalog = total === 0 && !activeFilters;
 
@@ -219,7 +246,7 @@ export function DossiersListPage() {
               <select
                 id="filter-sort"
                 className="dossiers-select"
-                value={query.sortDirection}
+                value={sortDirection}
                 onChange={(event) =>
                   handleSortChange(event.target.value as DossierSortDirection)
                 }
@@ -341,20 +368,15 @@ export function DossiersListPage() {
             <div className="dossiers-pagination">
               <p className="dossiers-pagination__meta">
                 Mostrando {data?.items.length ?? 0} de {total} dossiês · Pagina{' '}
-                {query.page} de {totalPages}
+                {page} de {totalPages}
               </p>
               <div className="dossiers-pagination__buttons">
                 <Button
                   variant="secondary"
                   size="sm"
                   type="button"
-                  disabled={query.page <= 1 || loading}
-                  onClick={() =>
-                    setQuery((previous) => ({
-                      ...previous,
-                      page: Math.max(1, previous.page - 1),
-                    }))
-                  }
+                  disabled={page <= 1 || loading}
+                  onClick={() => queryState.setPage(Math.max(1, page - 1))}
                 >
                   Anterior
                 </Button>
@@ -362,12 +384,9 @@ export function DossiersListPage() {
                   variant="secondary"
                   size="sm"
                   type="button"
-                  disabled={query.page >= totalPages || loading}
+                  disabled={page >= totalPages || loading}
                   onClick={() =>
-                    setQuery((previous) => ({
-                      ...previous,
-                      page: Math.min(totalPages, previous.page + 1),
-                    }))
+                    queryState.setPage(Math.min(totalPages, page + 1))
                   }
                 >
                   Proxima

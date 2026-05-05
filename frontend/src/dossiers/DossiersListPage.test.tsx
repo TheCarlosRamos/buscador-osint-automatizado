@@ -58,9 +58,9 @@ function makeResponse(
   };
 }
 
-function renderListPage() {
+function renderListPage(initialPath = '/dossiers') {
   return render(
-    <MemoryRouter initialEntries={['/dossiers']}>
+    <MemoryRouter initialEntries={[initialPath]}>
       <Routes>
         <Route path="/dossiers" element={<DossiersListPage />} />
       </Routes>
@@ -215,6 +215,29 @@ describe('DossiersListPage', () => {
 
     expect(screen.getByRole('button', { name: 'Anterior' })).not.toBeDisabled();
     expect(screen.getByRole('button', { name: 'Proxima' })).toBeDisabled();
+  });
+
+  it('hydrates form draft and query from URL search params on mount (#186)', async () => {
+    vi.mocked(listDossiers).mockResolvedValue(makeResponse([]));
+
+    renderListPage(
+      '/dossiers?status=completed&inquiry_number=PCDF/2026/INQ-1200&page=2',
+    );
+
+    await waitFor(() => expect(listDossiers).toHaveBeenCalledTimes(1));
+
+    const firstCall = vi.mocked(listDossiers).mock
+      .calls[0]![0] as DossierListQuery;
+    expect(firstCall.status).toBe('completed');
+    expect(firstCall.inquiryNumber).toBe('PCDF/2026/INQ-1200');
+    expect(firstCall.page).toBe(2);
+
+    expect(
+      (screen.getByLabelText('Numero do inquerito') as HTMLInputElement).value,
+    ).toBe('PCDF/2026/INQ-1200');
+    expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe(
+      'completed',
+    );
   });
 
   it('shows the error alert when listDossiers rejects', async () => {

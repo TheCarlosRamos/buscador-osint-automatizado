@@ -2,10 +2,9 @@ import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 /**
- * Generic URL-backed filter state. Used by the four list pages added in
- * issues #176-#179 so a deep-link reproduces the exact filter set the
- * agent had open. The dossier list is intentionally **not** migrated in
- * this PR — see follow-up issue.
+ * Generic URL-backed filter state. Used by the list pages added in
+ * issues #176-#179 plus the dossier list (#186) so a deep-link
+ * reproduces the exact filter set the agent had open.
  *
  * Shape contract:
  * - ``filters``: a record of optional string filters (anything the user
