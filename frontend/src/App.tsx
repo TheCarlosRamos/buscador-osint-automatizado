@@ -4,6 +4,7 @@ import { GerenciarUsuariosPage, ScrapersHealthPage } from './admin';
 import { AuditLogPage } from './audit';
 import { DashboardPage, LoginPage, ProtectedRoute } from './auth';
 import { DossierDetailPage, DossiersListPage } from './dossiers';
+import { InqueritosListPage } from './inquiries';
 import { AppLayout, ErrorBoundary, RoleGuard } from './layout';
 import {
   MinhasBuscasPage,
@@ -27,6 +28,7 @@ function App() {
           <Route path="/searches" element={<MinhasBuscasPage />} />
           <Route path="/searches/new" element={<NewSearchPage />} />
           <Route path="/searches/:searchId" element={<SearchProgressPage />} />
+          <Route path="/inquiries" element={<InqueritosListPage />} />
           <Route path="/dossiers" element={<DossiersListPage />} />
           <Route path="/dossiers/:id" element={<DossierDetailPage />} />
           <Route

@@ -1,0 +1,1 @@
+export { InqueritosListPage } from './InqueritosListPage';

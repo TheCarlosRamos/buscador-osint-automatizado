@@ -24,13 +24,14 @@ service surface matches what the API / Celery layers will call.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from database.models import Inquiry, Search, SearchCriterion
+from database.models import Inquiry, Search, SearchCriterion, User
 from src.audit import record_audit
 
 logger = structlog.get_logger(__name__)
@@ -199,6 +200,111 @@ def list_inqueritos_por_agente(db: Session, id_agente: int) -> list[Inquiry]:
     """Every inquiry assigned to ``id_agente``."""
     stmt = select(Inquiry).where(Inquiry.responsible_agent_id == id_agente)
     return list(db.execute(stmt).scalars())
+
+
+def list_inqueritos(
+    db: Session,
+    *,
+    requester_id: int,
+    requester_role: str,
+    requester_team_id: int | None = None,
+    page: int = 1,
+    page_size: int = 20,
+    sort_direction: str = "desc",
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    code: str | None = None,
+    status_filter: str | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Paginated, RBAC-filtered inquiry list (#216).
+
+    RBAC scope mirrors :func:`src.orchestration.service.list_searches`
+    rather than ``list_inqueritos_por_agente`` — the latter filters on
+    ``Inquiry.responsible_agent_id`` which the implicit-create path
+    (#214) never sets, so an investigator would see zero of their
+    inquiries. Instead we scope through ``Search.created_by``:
+
+    - ``INVESTIGATOR`` — inquiries linked to any Search they created.
+    - ``SUPERVISOR`` — same plus inquiries whose linked Search creators
+      share the requester's ``team_id``. ``team_id=None`` falls back to
+      own-only (defensive default — a misconfigured supervisor account
+      never accidentally exposes other agents' work).
+    - ``ADMINISTRATOR`` — all inquiries.
+
+    Returns ``(items, total)``. Each item is a dict shaped for
+    :class:`InquiryListItemResponse`. ``linked_search_count`` is filled
+    via a per-row sub-query — same N+1 trade-off ``list_searches``
+    accepts for ``search_terms`` over a bounded page (≤200).
+    """
+    if page < 1 or page_size < 1 or page_size > 200:
+        raise ValueError(f"invalid_pagination:page={page}, page_size={page_size}")
+
+    where_clauses: list[Any] = []
+
+    # RBAC scope. The subquery returns the inquiry ids the requester is
+    # allowed to see; the outer WHERE clause applies it via ``IN``.
+    if requester_role == "INVESTIGATOR":
+        scope_subq = select(Search.inquiry_id).where(Search.created_by == requester_id)
+        where_clauses.append(Inquiry.id.in_(scope_subq))
+    elif requester_role == "SUPERVISOR":
+        if requester_team_id is None:
+            scope_subq = select(Search.inquiry_id).where(Search.created_by == requester_id)
+            where_clauses.append(Inquiry.id.in_(scope_subq))
+        else:
+            scope_subq = (
+                select(Search.inquiry_id)
+                .join(User, User.id == Search.created_by, isouter=True)
+                .where(or_(User.team_id == requester_team_id, Search.created_by == requester_id))
+            )
+            where_clauses.append(Inquiry.id.in_(scope_subq))
+    # ADMINISTRATOR — no scope clause.
+
+    if date_from is not None:
+        where_clauses.append(Inquiry.created_at >= date_from)
+    if date_to is not None:
+        where_clauses.append(Inquiry.created_at <= date_to)
+    if code:
+        where_clauses.append(Inquiry.code.ilike(f"%{code}%"))
+    if status_filter:
+        where_clauses.append(Inquiry.status == status_filter)
+
+    count_stmt = select(func.count(Inquiry.id)).select_from(Inquiry).where(*where_clauses)
+    total = int(db.execute(count_stmt).scalar_one())
+
+    order = Inquiry.created_at.asc() if sort_direction == "asc" else Inquiry.created_at.desc()
+    page_stmt = (
+        select(Inquiry, User.name)
+        .join(User, User.id == Inquiry.responsible_agent_id, isouter=True)
+        .where(*where_clauses)
+        .order_by(order, Inquiry.id.desc())
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    )
+
+    rows = db.execute(page_stmt).all()
+
+    items: list[dict[str, Any]] = []
+    for inquiry, agent_name in rows:
+        # Per-row count of linked searches. Bounded page keeps this
+        # cheap; if the page size grows we can swap for a single
+        # GROUP BY in the page query.
+        linked_count = int(
+            db.execute(select(func.count(Search.id)).where(Search.inquiry_id == inquiry.id)).scalar_one()
+        )
+        items.append(
+            {
+                "id": inquiry.id,
+                "code": inquiry.code,
+                "status": inquiry.status,
+                "created_at": inquiry.created_at,
+                "responsible_agent_name": agent_name,
+                "deadline": inquiry.deadline,
+                "classification": inquiry.classification,
+                "linked_search_count": linked_count,
+            }
+        )
+
+    return items, total
 
 
 def update_inquerito_status(db: Session, id_inquerito: int, novo_status: str) -> Inquiry:

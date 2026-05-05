@@ -453,3 +453,49 @@ export interface SearchEvent {
   userId?: number;
   details: Record<string, unknown>;
 }
+
+/**
+ * Issue #216 — `/inqueritos` list page + `GET /api/inquiries` route.
+ *
+ * Backend ``Inquiry.status`` lifecycle is allow-listed in
+ * ``backend/src/investigacao/service._INQUIRY_STATUSES`` —
+ * ``open | closed | suspended``. Surfaced verbatim so the UI badge
+ * computes labels client-side without translation.
+ */
+export type InquiryStatus = 'open' | 'closed' | 'suspended';
+
+export interface InquiryListItem {
+  id: number;
+  /** Canonical inquiry code, e.g. ``0001-2026.0001.12345.0001``. */
+  code: string;
+  status: InquiryStatus;
+  createdAt: string;
+  /**
+   * Display name of the user holding ``Inquiry.responsible_agent_id``.
+   * ``null`` for inquiries created implicitly via #214 (no agent
+   * assigned yet).
+   */
+  responsibleAgentName: string | null;
+  /** ``YYYY-MM-DD`` (no time component); ``null`` when unset. */
+  deadline: string | null;
+  classification: string | null;
+  linkedSearchCount: number;
+}
+
+export interface InquiryListQuery {
+  page: number;
+  pageSize: number;
+  sortDirection: 'asc' | 'desc';
+  dateFrom?: string;
+  dateTo?: string;
+  /** Substring match against ``Inquiry.code`` (case-insensitive). */
+  code?: string;
+  status?: InquiryStatus | '';
+}
+
+export interface InquiryListResponse {
+  items: InquiryListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}

@@ -18,6 +18,7 @@ const ALL_ROLES: ReadonlyArray<UserRole> = [
 const NAV_ITEMS: ReadonlyArray<NavItem> = [
   { label: 'Nova Busca', to: '/searches/new', allowed: ALL_ROLES },
   { label: 'Minhas Buscas', to: '/searches', allowed: ALL_ROLES },
+  { label: 'Inquéritos', to: '/inquiries', allowed: ALL_ROLES },
   { label: 'Dossiês', to: '/dossiers', allowed: ALL_ROLES },
   {
     label: 'Audit Log',

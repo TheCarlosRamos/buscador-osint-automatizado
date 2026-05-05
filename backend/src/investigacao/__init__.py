@@ -8,6 +8,7 @@ enforced at the application boundary.
 """
 
 from src.investigacao.service import (
+    _INQUIRY_STATUSES,
     InvalidCriterionError,
     InvestigacaoError,
     UnknownInquiryError,
@@ -16,11 +17,13 @@ from src.investigacao.service import (
     get_busca_por_id,
     get_buscas_por_usuario,
     get_inquerito_por_id,
+    list_inqueritos,
     list_inqueritos_por_agente,
     update_inquerito_status,
 )
 
 __all__ = [
+    "_INQUIRY_STATUSES",
     "InvalidCriterionError",
     "InvestigacaoError",
     "UnknownInquiryError",
@@ -29,6 +32,7 @@ __all__ = [
     "get_busca_por_id",
     "get_buscas_por_usuario",
     "get_inquerito_por_id",
+    "list_inqueritos",
     "list_inqueritos_por_agente",
     "update_inquerito_status",
 ]
