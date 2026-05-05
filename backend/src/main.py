@@ -38,6 +38,7 @@ from src.evidence.router import router as evidence_router
 from src.observability.middleware import RequestIdMiddleware
 from src.orchestration.router import router as orchestration_router
 from src.queue.router import router as dlq_router
+from src.scrapers.router import router as scrapers_router
 
 # Make ``request_id`` (bound by RequestIdMiddleware) appear in every
 # structlog event during the request. Idempotent if the host application
@@ -178,6 +179,7 @@ def create_app(
     app.include_router(evidence_router)
     app.include_router(events_router)
     app.include_router(orchestration_router)
+    app.include_router(scrapers_router)
     return app
 
 

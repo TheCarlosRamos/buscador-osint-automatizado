@@ -245,3 +245,32 @@ export interface CreateAdminUserRequest {
 export interface UpdateAdminUserStatusRequest {
   status: AdminUserStatus;
 }
+
+/**
+ * #179 — scraper-health dashboard.
+ *
+ * Backend ``Source.health_status`` lifecycle: ``UNKNOWN`` →
+ * ``ACTIVE`` (telemetry healthy) → ``DEGRADED`` (low success rate /
+ * high latency) → ``BROKEN``. The state machine lives in
+ * ``backend/src/fonte/service.update_telemetria_fonte``; surfaced
+ * verbatim so the UI can colour-code without translation.
+ */
+export type ScraperHealthStatus =
+  | 'UNKNOWN'
+  | 'ACTIVE'
+  | 'DEGRADED'
+  | 'BROKEN';
+
+export interface ScraperHealthItem {
+  name: string;
+  status: ScraperHealthStatus;
+  successRate: number | null;
+  avgLatencyMs: number | null;
+  lastCheckAt: string | null;
+  /** Currently always null — see follow-up issue (column not on Source yet). */
+  lastFailureReason: string | null;
+}
+
+export interface ScraperHealthListResponse {
+  items: ScraperHealthItem[];
+}

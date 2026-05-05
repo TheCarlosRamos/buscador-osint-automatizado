@@ -1,0 +1,195 @@
+"""Unit tests for :mod:`src.scrapers.router` (issue #179)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from database.connection import Base
+from database.models import AuditLog, Source, User
+from src.auth.dependencies import get_current_user, get_db
+from src.main import create_app
+
+
+@pytest.fixture
+def app_client() -> Iterator[tuple[TestClient, sessionmaker, dict[str, int]]]:
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False, future=True)
+
+    def _override_get_db() -> Iterator[Session]:
+        session = SessionLocal()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    seed = SessionLocal()
+    investigator = User(
+        name="Inv",
+        email="inv@example.com",
+        password_hash="x",
+        role="INVESTIGATOR",
+        status="active",
+    )
+    administrator = User(
+        name="Admin",
+        email="admin@example.com",
+        password_hash="x",
+        role="ADMINISTRATOR",
+        status="active",
+    )
+    seed.add_all([investigator, administrator])
+    seed.flush()
+
+    now = datetime.now(UTC) - timedelta(minutes=5)
+    seed.add_all(
+        [
+            Source(
+                name="cnpj-public-registry",
+                type="public-registry",
+                health_status="ACTIVE",
+                success_rate=0.987,
+                avg_latency_ms=412,
+                total_attempts=900,
+                total_successes=888,
+                last_check_at=now,
+            ),
+            Source(
+                name="social-search-x",
+                type="social",
+                health_status="DEGRADED",
+                success_rate=0.621,
+                avg_latency_ms=2890,
+                total_attempts=400,
+                total_successes=248,
+                last_check_at=now - timedelta(minutes=2),
+            ),
+            Source(
+                name="legacy-no-telemetry",
+                type="public-registry",
+                health_status="UNKNOWN",
+                # Defaults: success_rate / avg_latency_ms are None until
+                # the first scrape lands.
+            ),
+        ]
+    )
+    seed.commit()
+
+    user_ids = {
+        "investigator": investigator.id,
+        "administrator": administrator.id,
+    }
+    seed.close()
+
+    current_user_id = {"value": user_ids["investigator"]}
+
+    def _override_current_user() -> User:
+        s = SessionLocal()
+        try:
+            user = s.get(User, current_user_id["value"])
+            assert user is not None
+            return user
+        finally:
+            s.close()
+
+    app = create_app()
+    app.dependency_overrides[get_db] = _override_get_db
+    app.dependency_overrides[get_current_user] = _override_current_user
+
+    client = TestClient(app)
+
+    def _set_current(role_key: str) -> None:
+        current_user_id["value"] = user_ids[role_key]
+
+    client.set_current_user = _set_current  # type: ignore[attr-defined]
+
+    try:
+        yield client, SessionLocal, user_ids
+    finally:
+        client.close()
+        engine.dispose()
+
+
+@pytest.mark.unit
+class TestListScraperHealth:
+    def test_administrator_sees_every_source(self, app_client):
+        client, _, _ = app_client
+        client.set_current_user("administrator")
+
+        response = client.get("/api/scrapers/health")
+        assert response.status_code == 200
+        items = response.json()["items"]
+        assert len(items) == 3
+        names = [item["name"] for item in items]
+        assert names == sorted(names)
+
+    def test_response_carries_telemetry_and_null_last_failure_reason(self, app_client):
+        client, _, _ = app_client
+        client.set_current_user("administrator")
+
+        response = client.get("/api/scrapers/health")
+        assert response.status_code == 200
+        items = response.json()["items"]
+        by_name = {item["name"]: item for item in items}
+
+        active = by_name["cnpj-public-registry"]
+        assert active["status"] == "ACTIVE"
+        assert active["success_rate"] == pytest.approx(0.987, rel=1e-3)
+        assert active["avg_latency_ms"] == 412
+        # See the follow-up issue — Source has no last_failure_reason
+        # column today, so the API surfaces null.
+        assert active["last_failure_reason"] is None
+
+        legacy = by_name["legacy-no-telemetry"]
+        assert legacy["status"] == "UNKNOWN"
+        assert legacy["success_rate"] is None
+        assert legacy["avg_latency_ms"] is None
+
+    def test_investigator_gets_403_and_writes_access_denied_audit_row(self, app_client):
+        client, SessionLocal, _ = app_client
+        client.set_current_user("investigator")
+
+        response = client.get("/api/scrapers/health")
+        assert response.status_code == 403
+        assert response.json()["detail"] == "insufficient_role"
+
+        s = SessionLocal()
+        try:
+            denied = s.query(AuditLog).filter(AuditLog.action == "scrapers.health.access_denied").all()
+            assert len(denied) == 1
+            payload = denied[0].payload
+            assert payload["requester_role"] == "INVESTIGATOR"
+            assert payload["endpoint"] == "GET /api/scrapers/health"
+        finally:
+            s.close()
+
+    def test_writes_health_viewed_audit_row_on_success(self, app_client):
+        client, SessionLocal, _ = app_client
+        client.set_current_user("administrator")
+
+        response = client.get("/api/scrapers/health")
+        assert response.status_code == 200
+
+        s = SessionLocal()
+        try:
+            rows = s.query(AuditLog).filter(AuditLog.action == "scrapers.health.viewed").all()
+            assert len(rows) == 1
+            assert rows[0].payload["count"] == 3
+        finally:
+            s.close()

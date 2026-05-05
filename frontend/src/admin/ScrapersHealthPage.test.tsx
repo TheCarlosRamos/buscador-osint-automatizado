@@ -1,0 +1,212 @@
+/**
+ * Issue #179 — ScrapersHealthPage component coverage.
+ */
+
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type {
+  ScraperHealthItem,
+  ScraperHealthListResponse,
+} from '../api/types';
+import { ScrapersHealthPage } from './ScrapersHealthPage';
+
+vi.mock('../api/scrapers', () => ({
+  listScraperHealth: vi.fn(),
+}));
+
+vi.mock('../auth/use-inactivity-timeout', () => ({
+  useInactivityTimeout: () => undefined,
+}));
+
+import { listScraperHealth } from '../api/scrapers';
+
+function makeItem(overrides: Partial<ScraperHealthItem> = {}): ScraperHealthItem {
+  return {
+    name: 'cnpj-public-registry',
+    status: 'ACTIVE',
+    successRate: 0.987,
+    avgLatencyMs: 412,
+    lastCheckAt: '2026-04-28T14:25:00Z',
+    lastFailureReason: null,
+    ...overrides,
+  };
+}
+
+function makeResponse(items: ScraperHealthItem[]): ScraperHealthListResponse {
+  return { items };
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={['/admin/scrapers']}>
+      <Routes>
+        <Route path="/admin/scrapers" element={<ScrapersHealthPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function setVisibility(state: 'visible' | 'hidden') {
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => state,
+  });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+describe('ScrapersHealthPage', () => {
+  beforeEach(() => {
+    // Real timers by default — fake timers stall ``waitFor`` because
+    // testing-library's polling relies on real timers internally. Only
+    // the two auto-refresh tests opt into fake timers locally.
+    vi.useRealTimers();
+    vi.mocked(listScraperHealth).mockReset();
+    setVisibility('visible');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('renders one card per source colour-coded by status', async () => {
+    vi.mocked(listScraperHealth).mockResolvedValueOnce(
+      makeResponse([
+        makeItem({ name: 'cnpj-public-registry', status: 'ACTIVE' }),
+        makeItem({
+          name: 'social-search-x',
+          status: 'DEGRADED',
+          successRate: 0.62,
+        }),
+        makeItem({
+          name: 'darkweb-mirror-pool',
+          status: 'BROKEN',
+          successRate: 0.014,
+        }),
+        makeItem({
+          name: 'legacy-no-telemetry',
+          status: 'UNKNOWN',
+          successRate: null,
+          avgLatencyMs: null,
+          lastCheckAt: null,
+        }),
+      ]),
+    );
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('cnpj-public-registry')).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole('listitem')).toHaveLength(4);
+    // Status badges render the localised label.
+    expect(screen.getByText('Ativo')).toBeInTheDocument();
+    expect(screen.getByText('Degradado')).toBeInTheDocument();
+    expect(screen.getByText('Quebrado')).toBeInTheDocument();
+    expect(screen.getByText('Desconhecido')).toBeInTheDocument();
+  });
+
+  it('formats success rate as a percentage and latency >= 1s as seconds', async () => {
+    vi.mocked(listScraperHealth).mockResolvedValueOnce(
+      makeResponse([
+        makeItem({
+          name: 'social-search-x',
+          successRate: 0.621,
+          avgLatencyMs: 2890,
+        }),
+      ]),
+    );
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('social-search-x')).toBeInTheDocument();
+    });
+    const card = screen.getByRole('listitem');
+    expect(within(card).getByText('62.1%')).toBeInTheDocument();
+    expect(within(card).getByText('2.89 s')).toBeInTheDocument();
+  });
+
+  it('renders em-dash placeholders when telemetry is null', async () => {
+    vi.mocked(listScraperHealth).mockResolvedValueOnce(
+      makeResponse([
+        makeItem({
+          name: 'legacy-no-telemetry',
+          status: 'UNKNOWN',
+          successRate: null,
+          avgLatencyMs: null,
+          lastCheckAt: null,
+        }),
+      ]),
+    );
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('legacy-no-telemetry')).toBeInTheDocument();
+    });
+    const card = screen.getByRole('listitem');
+    // Three of the four metric cells should be em-dash placeholders
+    // (success rate, latency, last check) plus the always-null
+    // "Última falha" cell — four total.
+    const dashes = within(card)
+      .getAllByText('—');
+    expect(dashes.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('renders the empty-catalog state when no sources are registered', async () => {
+    vi.mocked(listScraperHealth).mockResolvedValueOnce(makeResponse([]));
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Nenhum scraper registrado'),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it('shows the error alert when listScraperHealth rejects', async () => {
+    vi.mocked(listScraperHealth).mockRejectedValueOnce(new Error('boom'));
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Erro ao carregar')).toBeInTheDocument();
+    });
+  });
+
+  it('pauses auto-refresh when the tab becomes hidden', async () => {
+    vi.mocked(listScraperHealth).mockResolvedValue(
+      makeResponse([makeItem()]),
+    );
+
+    renderPage();
+    await waitFor(() => expect(listScraperHealth).toHaveBeenCalledTimes(1));
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // Tab goes into the background.
+      act(() => {
+        setVisibility('hidden');
+      });
+
+      // The interval should be cleared — advancing makes no call.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      expect(listScraperHealth).toHaveBeenCalledTimes(1);
+
+      // Coming back to the foreground triggers an immediate refetch.
+      // Switch back to real timers so the refetch promise resolves.
+      vi.useRealTimers();
+      act(() => {
+        setVisibility('visible');
+      });
+      await waitFor(() => expect(listScraperHealth).toHaveBeenCalledTimes(2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

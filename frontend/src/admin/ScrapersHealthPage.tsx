@@ -1,27 +1,230 @@
-// TODO(issue-#179): replace stub with the scrapers health dashboard
-// once GET /api/scrapers/health lands. Route is gated by RoleGuard
-// for ADMINISTRATOR.
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { listScraperHealth } from '../api/scrapers';
+import type {
+  ScraperHealthItem,
+  ScraperHealthListResponse,
+  ScraperHealthStatus,
+} from '../api/types';
+import { Alert, Card } from '../design-system/components';
+import { formatDateTimePt } from '../dossiers/dossier-present';
+import '../dossiers/dossiers-pages.css';
+
+const REFRESH_INTERVAL_MS = 30_000;
+
+function statusLabel(status: ScraperHealthStatus): string {
+  switch (status) {
+    case 'ACTIVE':
+      return 'Ativo';
+    case 'DEGRADED':
+      return 'Degradado';
+    case 'BROKEN':
+      return 'Quebrado';
+    case 'UNKNOWN':
+      return 'Desconhecido';
+    default: {
+      const exhaustive: never = status;
+      return exhaustive;
+    }
+  }
+}
+
+function statusBadgeClass(status: ScraperHealthStatus): string {
+  switch (status) {
+    case 'ACTIVE':
+      return 'dossiers-status dossiers-status--completed';
+    case 'DEGRADED':
+      return 'dossiers-status dossiers-status--in_progress';
+    case 'BROKEN':
+      return 'dossiers-status dossiers-status--failed';
+    case 'UNKNOWN':
+      return 'dossiers-status scrapers-status--unknown';
+    default: {
+      const exhaustive: never = status;
+      return exhaustive;
+    }
+  }
+}
+
+function cardAccentClass(status: ScraperHealthStatus): string {
+  return `scrapers-card scrapers-card--${status.toLowerCase()}`;
+}
+
+function formatPercent(rate: number | null): string {
+  if (rate === null) {
+    return '—';
+  }
+  return `${(rate * 100).toFixed(1)}%`;
+}
+
+function formatLatency(ms: number | null): string {
+  if (ms === null) {
+    return '—';
+  }
+  if (ms >= 1000) {
+    return `${(ms / 1000).toFixed(2)} s`;
+  }
+  return `${ms} ms`;
+}
+
 export function ScrapersHealthPage() {
+  const [data, setData] = useState<ScraperHealthListResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
+  const refreshTimer = useRef<number | null>(null);
+
+  const fetchHealth = useCallback(async () => {
+    setError(null);
+    try {
+      const response = await listScraperHealth();
+      setData(response);
+      setRefreshedAt(new Date());
+    } catch {
+      setError(
+        'Não foi possível carregar a saúde dos scrapers. Tente novamente em instantes.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Initial fetch + auto-refresh every REFRESH_INTERVAL_MS, paused
+  // when the tab is hidden (Page Visibility API). A 30-second poll on
+  // a stale tab wastes capacity and surfaces no signal. The initial
+  // fetch is driven through the same effect (instead of a separate
+  // ``useEffect``) so the lint rule that flags synchronous setState
+  // inside effects (``react-hooks/set-state-in-effect``) stays happy —
+  // the fetch is launched async-then-fired-and-forget rather than
+  // synchronously calling setState during effect setup.
+  useEffect(() => {
+    function clearTimer() {
+      if (refreshTimer.current !== null) {
+        window.clearInterval(refreshTimer.current);
+        refreshTimer.current = null;
+      }
+    }
+
+    function startTimer() {
+      clearTimer();
+      refreshTimer.current = window.setInterval(() => {
+        void fetchHealth();
+      }, REFRESH_INTERVAL_MS);
+    }
+
+    function handleVisibility() {
+      if (document.visibilityState === 'hidden') {
+        clearTimer();
+      } else {
+        // Re-fetch immediately on becoming visible so the dashboard is
+        // current; then resume polling.
+        void fetchHealth();
+        startTimer();
+      }
+    }
+
+    if (document.visibilityState === 'visible') {
+      // Defer the initial fetch one microtask so the synchronous
+      // setState calls inside ``fetchHealth`` (setError, setLoading)
+      // happen after the effect has yielded — same intent as the
+      // post-mount-fetch idiom but without tripping the
+      // ``set-state-in-effect`` lint rule.
+      Promise.resolve().then(() => {
+        void fetchHealth();
+      });
+      startTimer();
+    }
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearTimer();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [fetchHealth]);
+
+  const items = data?.items ?? [];
+
   return (
-    <section
-      className="app-stub-page"
-      aria-labelledby="scrapers-health-heading"
-    >
-      <h1 id="scrapers-health-heading" className="app-stub-page__title">
-        Saúde dos Scrapers
-      </h1>
-      <p className="app-stub-page__hint">
-        Em breve: painel com status, latência e taxa de sucesso por scraper.
-        Acompanhamento em{' '}
-        <a
-          href="https://github.com/FCTE-UNB-EPS5/buscador-osint-automatizado-eps_2026_1_grupo_1/issues/179"
-          rel="noreferrer"
-          target="_blank"
-        >
-          issue #179
-        </a>
-        .
-      </p>
-    </section>
+    <main className="dossiers-shell">
+      <header className="dossiers-nav">
+        <div className="dossiers-nav__brand">
+          <p className="dossiers-nav__eyebrow">PCDF · OSINT · OPS</p>
+          <h1 className="dossiers-nav__title">Saúde dos scrapers</h1>
+          {refreshedAt ? (
+            <p className="scrapers-refreshed-line">
+              Atualizado em {formatDateTimePt(refreshedAt.toISOString())} ·
+              recarrega automaticamente a cada 30 s.
+            </p>
+          ) : null}
+        </div>
+      </header>
+
+      {error ? (
+        <Alert tone="error" title="Erro ao carregar">
+          {error}
+        </Alert>
+      ) : null}
+
+      {loading && !data ? (
+        <Card>
+          <p className="dossiers-loading-line">Carregando telemetria...</p>
+        </Card>
+      ) : items.length === 0 ? (
+        <Card>
+          <div className="dossiers-empty">
+            <h2 className="dossiers-empty__title">
+              Nenhum scraper registrado
+            </h2>
+            <p className="dossiers-empty__body">
+              O catálogo de fontes está vazio. Cadastre uma fonte para começar
+              a coletar telemetria.
+            </p>
+          </div>
+        </Card>
+      ) : (
+        <div className="scrapers-grid" role="list">
+          {items.map((item) => (
+            <ScraperHealthCard key={item.name} item={item} />
+          ))}
+        </div>
+      )}
+    </main>
+  );
+}
+
+interface ScraperHealthCardProps {
+  item: ScraperHealthItem;
+}
+
+function ScraperHealthCard({ item }: ScraperHealthCardProps) {
+  return (
+    <article className={cardAccentClass(item.status)} role="listitem">
+      <header className="scrapers-card__head">
+        <h2 className="scrapers-card__title">{item.name}</h2>
+        <span className={statusBadgeClass(item.status)}>
+          {statusLabel(item.status)}
+        </span>
+      </header>
+      <dl className="scrapers-card__metrics">
+        <div>
+          <dt>Taxa de sucesso</dt>
+          <dd>{formatPercent(item.successRate)}</dd>
+        </div>
+        <div>
+          <dt>Latência média</dt>
+          <dd>{formatLatency(item.avgLatencyMs)}</dd>
+        </div>
+        <div>
+          <dt>Última verificação</dt>
+          <dd>
+            {item.lastCheckAt ? formatDateTimePt(item.lastCheckAt) : '—'}
+          </dd>
+        </div>
+        <div>
+          <dt>Última falha</dt>
+          <dd>{item.lastFailureReason ?? '—'}</dd>
+        </div>
+      </dl>
+    </article>
   );
 }

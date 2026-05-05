@@ -478,3 +478,93 @@
   gap: var(--space-2);
   justify-content: flex-end;
 }
+
+/* Scrapers health dashboard (#179) — card grid colour-coded by
+   ``Source.health_status``. Reuses the dossiers-status palette plus a
+   neutral tone for the UNKNOWN state. */
+.scrapers-refreshed-line {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  margin: var(--space-1) 0 0;
+}
+
+.scrapers-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+
+.scrapers-card {
+  background: var(--color-bg-surface-1);
+  border: 1px solid var(--color-border-default);
+  border-left: 4px solid transparent;
+  border-radius: var(--radius-lg);
+  padding: var(--space-4) var(--space-5);
+}
+
+.scrapers-card--active {
+  border-left-color: var(--color-status-success);
+}
+
+.scrapers-card--degraded {
+  border-left-color: var(--color-status-warning);
+}
+
+.scrapers-card--broken {
+  border-left-color: var(--color-status-error);
+}
+
+.scrapers-card--unknown {
+  border-left-color: var(--color-text-muted);
+}
+
+.scrapers-status--unknown {
+  background-color: rgba(127, 127, 127, 0.12);
+  border: 1px solid var(--color-text-muted);
+  color: var(--color-text-muted);
+}
+
+.scrapers-card__head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
+}
+
+.scrapers-card__title {
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  margin: 0;
+  word-break: break-all;
+}
+
+.scrapers-card__metrics {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 1fr 1fr;
+  margin: 0;
+}
+
+.scrapers-card__metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.scrapers-card__metrics dt {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.scrapers-card__metrics dd {
+  color: var(--color-text-primary);
+  font-size: 14px;
+  margin: 0;
+}
