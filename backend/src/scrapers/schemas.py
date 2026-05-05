@@ -15,9 +15,6 @@ class ScraperHealthItemResponse(BaseModel):
     :func:`src.fonte.service.update_telemetria_fonte` after each scrape
     attempt. ``ScraperHealth`` is the modelling-doc name for the same
     concept; the live data lives on ``Source`` per #90 / #105.
-
-    ``last_failure_reason`` is currently always ``None`` — see the
-    follow-up issue filed alongside this PR for the column + writer.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -38,8 +35,7 @@ class ScraperHealthItemResponse(BaseModel):
     last_failure_reason: str | None = Field(
         default=None,
         description=(
-            "Human-readable last-failure cause. Currently always null — a "
-            "follow-up issue adds the column + writer to ``Source``."
+            "Human-readable last-failure cause (issue #188). Written on scrape failure, cleared on the next success."
         ),
     )
 

@@ -1,4 +1,4 @@
-"""Scraper-health read service (issue #179).
+"""Scraper-health read service (issue #179, extended in #188).
 
 The dashboard reads from :class:`database.models.Source`, not from
 ``ScraperHealth``. The ``Source`` row carries the live per-source
@@ -6,10 +6,9 @@ telemetry maintained by :func:`src.fonte.service.update_telemetria_fonte`
 after every scrape attempt; ``ScraperHealth`` is an unused stub that
 predates that telemetry path.
 
-``last_failure_reason`` is not yet a column on ``Source`` — the spec
-in #179 lists it but the column doesn't exist. We return ``None`` for
-now and the follow-up issue filed alongside this PR adds the column +
-writer.
+``last_failure_reason`` was added by migration 0023 (issue #188) and is
+populated by the writer in :mod:`src.fonte.service` — surfaced here
+verbatim, cleared on the next successful scrape.
 """
 
 from __future__ import annotations
@@ -43,8 +42,7 @@ def list_scraper_health(db: Session) -> list[dict[str, Any]]:
             "success_rate": float(row.success_rate) if row.success_rate is not None else None,
             "avg_latency_ms": row.avg_latency_ms,
             "last_check_at": row.last_check_at,
-            # See module docstring + the follow-up issue.
-            "last_failure_reason": None,
+            "last_failure_reason": row.last_failure_reason,
         }
         for row in rows
     ]

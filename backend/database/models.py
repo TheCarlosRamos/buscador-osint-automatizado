@@ -468,4 +468,5 @@ class Source(Base):
     total_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_successes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

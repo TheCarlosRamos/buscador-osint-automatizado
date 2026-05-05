@@ -183,6 +183,81 @@ class TestUpdateTelemetriaFonte:
         with pytest.raises(SourceNotFoundError, match="not_found"):
             update_telemetria_fonte(db, 99999, sucesso=True, tempo_ms=10)
 
+    def test_writes_failure_reason_on_failure(self, db: Session) -> None:
+        # Issue #188 — the dashboard surfaces last_failure_reason; the
+        # writer is what populates it. Failure path must persist the
+        # provided reason verbatim (subject to length cap, asserted
+        # below).
+        row = create_fonte(db, {"name": "x", "type": "api"})
+
+        update_telemetria_fonte(
+            db,
+            row.id,
+            sucesso=False,
+            tempo_ms=2500,
+            motivo_falha="HTTP 503 from upstream registry",
+        )
+
+        assert row.last_failure_reason == "HTTP 503 from upstream registry"
+
+    def test_clears_failure_reason_on_success(self, db: Session) -> None:
+        # Acceptance criterion: after a subsequent success, the cell clears.
+        row = create_fonte(db, {"name": "x", "type": "api"})
+        update_telemetria_fonte(
+            db,
+            row.id,
+            sucesso=False,
+            tempo_ms=2500,
+            motivo_falha="HTTP 503 from upstream registry",
+        )
+        assert row.last_failure_reason is not None
+
+        update_telemetria_fonte(db, row.id, sucesso=True, tempo_ms=120)
+
+        assert row.last_failure_reason is None
+
+    def test_truncates_long_failure_reason(self, db: Session) -> None:
+        # Stack traces must not balloon the column. 500 char cap.
+        row = create_fonte(db, {"name": "x", "type": "api"})
+
+        update_telemetria_fonte(
+            db,
+            row.id,
+            sucesso=False,
+            tempo_ms=10,
+            motivo_falha="x" * 5000,
+        )
+
+        assert row.last_failure_reason is not None
+        assert len(row.last_failure_reason) == 500
+
+    def test_failure_without_reason_leaves_column_unchanged(self, db: Session) -> None:
+        # Older callers that don't pass motivo_falha shouldn't wipe out a
+        # previously-recorded reason on a subsequent failure — the column
+        # only flips on (a) a fresh failure WITH a reason, or (b) any
+        # success.
+        row = create_fonte(db, {"name": "x", "type": "api"})
+        update_telemetria_fonte(db, row.id, sucesso=False, tempo_ms=10, motivo_falha="rate-limited")
+
+        update_telemetria_fonte(db, row.id, sucesso=False, tempo_ms=10)
+
+        assert row.last_failure_reason == "rate-limited"
+
+    def test_success_call_ignores_provided_failure_reason(self, db: Session) -> None:
+        # A successful scrape, by construction, has no failure reason.
+        # Defensive: even if a caller passes one, we drop it.
+        row = create_fonte(db, {"name": "x", "type": "api"})
+
+        update_telemetria_fonte(
+            db,
+            row.id,
+            sucesso=True,
+            tempo_ms=120,
+            motivo_falha="should be ignored",
+        )
+
+        assert row.last_failure_reason is None
+
 
 class TestToggleStatusFonte:
     def test_disables_active(self, db: Session) -> None:

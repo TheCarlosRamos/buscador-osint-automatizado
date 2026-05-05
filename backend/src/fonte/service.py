@@ -54,6 +54,11 @@ _DEGRADED_RATE = 0.50
 _REQUIRED_FIELDS: tuple[str, ...] = ("name", "type")
 _ALLOWED_TYPES: frozenset[str] = frozenset({"engine", "social", "registry", "api"})
 
+# Cap the persisted failure reason so a stack trace from a misbehaving
+# scraper can't blow up the row. Surface enough to be diagnostic on the
+# dashboard card (HTTP 503 line, exception type + first message line).
+_FAILURE_REASON_MAX_LEN = 500
+
 
 class FonteServiceError(ValueError):
     """Base for source-service domain errors."""
@@ -116,7 +121,13 @@ def get_fontes_ativas(db: Session) -> list[Source]:
     )
 
 
-def update_telemetria_fonte(db: Session, id_fonte: int, sucesso: bool, tempo_ms: int) -> Source:
+def update_telemetria_fonte(
+    db: Session,
+    id_fonte: int,
+    sucesso: bool,
+    tempo_ms: int,
+    motivo_falha: str | None = None,
+) -> Source:
     """Record one scrape outcome and recompute the running stats.
 
     The cumulative running mean keeps the math O(1) per call and stable
@@ -127,6 +138,14 @@ def update_telemetria_fonte(db: Session, id_fonte: int, sucesso: bool, tempo_ms:
     ``tempo_ms < 0`` is rejected — negative latencies indicate a bug at the
     caller (clock skew, mis-wired stopwatch) and would silently corrupt the
     average. Better to surface it.
+
+    ``motivo_falha`` (issue #188) is the human-readable last-failure cause
+    surfaced on the Saúde dos Scrapers dashboard. It is written on
+    ``sucesso=False`` (truncated to :data:`_FAILURE_REASON_MAX_LEN`) and
+    cleared to ``NULL`` on the next ``sucesso=True``, so an operator can
+    tell at a glance whether the source is currently failing or has
+    recovered. Passing ``motivo_falha`` on a successful call is ignored —
+    a successful scrape, by construction, has no failure reason.
     """
     if tempo_ms < 0:
         raise FonteServiceError(f"source.negative_latency:{tempo_ms}")
@@ -154,6 +173,10 @@ def update_telemetria_fonte(db: Session, id_fonte: int, sucesso: bool, tempo_ms:
     row.success_rate = round(new_rate, 4)
     row.last_check_at = datetime.now(UTC)
     row.health_status = _classify_health(new_rate, new_attempts)
+    if sucesso:
+        row.last_failure_reason = None
+    elif motivo_falha is not None:
+        row.last_failure_reason = motivo_falha[:_FAILURE_REASON_MAX_LEN]
 
     db.flush()
     logger.info(

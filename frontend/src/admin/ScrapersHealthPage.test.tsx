@@ -147,12 +147,33 @@ describe('ScrapersHealthPage', () => {
       expect(screen.getByText('legacy-no-telemetry')).toBeInTheDocument();
     });
     const card = screen.getByRole('listitem');
-    // Three of the four metric cells should be em-dash placeholders
-    // (success rate, latency, last check) plus the always-null
-    // "Última falha" cell — four total.
+    // All four metric cells should be em-dash placeholders: success
+    // rate, latency, last check, and (no current failure) última falha.
     const dashes = within(card)
       .getAllByText('—');
     expect(dashes.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('surfaces the last failure reason on a degraded card (#188)', async () => {
+    vi.mocked(listScraperHealth).mockResolvedValueOnce(
+      makeResponse([
+        makeItem({
+          name: 'social-search-x',
+          status: 'DEGRADED',
+          lastFailureReason: 'HTTP 429 from upstream — rate-limited',
+        }),
+      ]),
+    );
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('social-search-x')).toBeInTheDocument();
+    });
+    const card = screen.getByRole('listitem');
+    expect(
+      within(card).getByText('HTTP 429 from upstream — rate-limited'),
+    ).toBeInTheDocument();
   });
 
   it('renders the empty-catalog state when no sources are registered', async () => {

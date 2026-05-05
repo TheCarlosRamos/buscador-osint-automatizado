@@ -79,6 +79,7 @@ def app_client() -> Iterator[tuple[TestClient, sessionmaker, dict[str, int]]]:
                 total_attempts=400,
                 total_successes=248,
                 last_check_at=now - timedelta(minutes=2),
+                last_failure_reason="HTTP 429 from upstream — rate-limited",
             ),
             Source(
                 name="legacy-no-telemetry",
@@ -139,7 +140,7 @@ class TestListScraperHealth:
         names = [item["name"] for item in items]
         assert names == sorted(names)
 
-    def test_response_carries_telemetry_and_null_last_failure_reason(self, app_client):
+    def test_response_carries_telemetry_and_last_failure_reason(self, app_client):
         client, _, _ = app_client
         client.set_current_user("administrator")
 
@@ -152,14 +153,20 @@ class TestListScraperHealth:
         assert active["status"] == "ACTIVE"
         assert active["success_rate"] == pytest.approx(0.987, rel=1e-3)
         assert active["avg_latency_ms"] == 412
-        # See the follow-up issue — Source has no last_failure_reason
-        # column today, so the API surfaces null.
+        # ACTIVE source: no current failure, column is NULL.
         assert active["last_failure_reason"] is None
+
+        # DEGRADED source seeded with a failure reason — must surface verbatim
+        # (issue #188).
+        degraded = by_name["social-search-x"]
+        assert degraded["status"] == "DEGRADED"
+        assert degraded["last_failure_reason"] == "HTTP 429 from upstream — rate-limited"
 
         legacy = by_name["legacy-no-telemetry"]
         assert legacy["status"] == "UNKNOWN"
         assert legacy["success_rate"] is None
         assert legacy["avg_latency_ms"] is None
+        assert legacy["last_failure_reason"] is None
 
     def test_investigator_gets_403_and_writes_access_denied_audit_row(self, app_client):
         client, SessionLocal, _ = app_client

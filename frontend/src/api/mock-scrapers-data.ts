@@ -25,7 +25,7 @@ export const MOCK_SCRAPER_HEALTH: ScraperHealthItem[] = [
     successRate: 0.621,
     avgLatencyMs: 2890,
     lastCheckAt: fixedDate(2026, 4, 28, 14, 23),
-    lastFailureReason: null,
+    lastFailureReason: 'HTTP 429 from upstream — rate-limited',
   },
   {
     name: 'darkweb-mirror-pool',
@@ -33,7 +33,7 @@ export const MOCK_SCRAPER_HEALTH: ScraperHealthItem[] = [
     successRate: 0.014,
     avgLatencyMs: 8120,
     lastCheckAt: fixedDate(2026, 4, 28, 14, 18),
-    lastFailureReason: null,
+    lastFailureReason: 'TLS handshake timeout after 30s',
   },
   {
     name: 'legacy-no-telemetry',
