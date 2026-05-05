@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from src.api.v1 import health, ingestion
+from src.api.v1 import health, ingestion, vinculos
 
 app = FastAPI(
     title="RAG Module API",
@@ -10,6 +10,7 @@ app = FastAPI(
 
 app.include_router(health.router, prefix="/api/v1")
 app.include_router(ingestion.router, prefix="/api/v1")
+app.include_router(vinculos.router, prefix="/api/v1")
 
 
 @app.get("/")
