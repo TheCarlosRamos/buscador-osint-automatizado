@@ -21,6 +21,7 @@ from src.dossier.service import (
     DossierAlreadyExistsError,
     InvalidClassificationError,
     UnknownSearchError,
+    can_view_dossier,
     create_dossier,
     get_dossier_por_busca,
     get_dossier_por_id,
@@ -274,3 +275,75 @@ class TestPrepararDadosParaRelatorio:
     def test_unknown_search_raises(self, db: Session):
         with pytest.raises(UnknownSearchError):
             preparar_dados_para_relatorio(db, 9999)
+
+
+@pytest.mark.unit
+class TestCanViewDossier:
+    """Pure-function RBAC matrix for :func:`can_view_dossier` (#163).
+
+    Pinning each branch here makes a future scope refactor fail fast,
+    independently of the FastAPI plumbing exercised in the router tests.
+    """
+
+    def test_administrator_sees_everything(self):
+        assert can_view_dossier(
+            requester_role="ADMINISTRATOR",
+            requester_id=1,
+            requester_team_id=None,
+            owner_id=999,
+            owner_team_id=42,
+        )
+
+    def test_investigator_sees_own(self):
+        assert can_view_dossier(
+            requester_role="INVESTIGATOR",
+            requester_id=7,
+            requester_team_id=None,
+            owner_id=7,
+            owner_team_id=None,
+        )
+
+    def test_investigator_blocked_from_others(self):
+        assert not can_view_dossier(
+            requester_role="INVESTIGATOR",
+            requester_id=7,
+            requester_team_id=42,
+            owner_id=8,
+            owner_team_id=42,
+        )
+
+    def test_supervisor_sees_same_team(self):
+        assert can_view_dossier(
+            requester_role="SUPERVISOR",
+            requester_id=1,
+            requester_team_id=42,
+            owner_id=2,
+            owner_team_id=42,
+        )
+
+    def test_supervisor_blocked_across_teams(self):
+        assert not can_view_dossier(
+            requester_role="SUPERVISOR",
+            requester_id=1,
+            requester_team_id=42,
+            owner_id=2,
+            owner_team_id=99,
+        )
+
+    def test_supervisor_with_no_team_sees_only_own(self):
+        # Defensive default: an un-team'd supervisor never matches a
+        # cross-account row, even when the row's owner is also un-team'd.
+        assert can_view_dossier(
+            requester_role="SUPERVISOR",
+            requester_id=1,
+            requester_team_id=None,
+            owner_id=1,
+            owner_team_id=None,
+        )
+        assert not can_view_dossier(
+            requester_role="SUPERVISOR",
+            requester_id=1,
+            requester_team_id=None,
+            owner_id=2,
+            owner_team_id=None,
+        )

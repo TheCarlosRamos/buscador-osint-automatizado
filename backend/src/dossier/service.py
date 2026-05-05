@@ -296,7 +296,33 @@ def frontend_status(dossier_status: str) -> str:
     return _DOSSIER_STATUS_TO_FRONTEND.get(dossier_status, "in_progress")
 
 
-_PRIVILEGED_ROLES: frozenset[str] = frozenset({"SUPERVISOR", "ADMINISTRATOR"})
+def can_view_dossier(
+    *,
+    requester_role: str,
+    requester_id: int,
+    requester_team_id: int | None,
+    owner_id: int | None,
+    owner_team_id: int | None,
+) -> bool:
+    """RBAC scope check for a single dossier (#163).
+
+    Mirrors the list-scope semantics so detail / PDF endpoints stay in
+    lockstep with list visibility:
+
+    - ``ADMINISTRATOR`` — sees everything.
+    - ``SUPERVISOR`` — sees own + any dossier whose owner shares the same
+      ``team_id``. SUPERVISOR with ``team_id=None`` is a defensive empty
+      set (no team → no scope), so the only thing they can see is their
+      own.
+    - ``INVESTIGATOR`` — sees own only.
+    """
+    if requester_role == "ADMINISTRATOR":
+        return True
+    if owner_id == requester_id:
+        return True
+    if requester_role == "SUPERVISOR":
+        return requester_team_id is not None and owner_team_id == requester_team_id
+    return False
 
 
 def list_dossiers(
@@ -304,6 +330,7 @@ def list_dossiers(
     *,
     requester_id: int,
     requester_role: str,
+    requester_team_id: int | None = None,
     page: int = 1,
     page_size: int = 20,
     sort_direction: str = "desc",
@@ -314,11 +341,16 @@ def list_dossiers(
     text_search: str | None = None,
     status_filter: str | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Paginated, RBAC-filtered dossier list (#65).
+    """Paginated, RBAC-filtered dossier list (#65, #163).
 
     RBAC scope:
-    - INVESTIGATOR — only dossiers where ``generated_by == requester_id``
-    - SUPERVISOR / ADMINISTRATOR — all dossiers
+    - ``INVESTIGATOR`` — only dossiers where ``generated_by == requester_id``.
+    - ``SUPERVISOR`` — own dossiers + any dossier whose generator shares
+      the requester's ``team_id`` (#163). A SUPERVISOR with
+      ``requester_team_id=None`` falls back to own-only — defensive
+      default so a misconfigured account never accidentally exposes
+      other agents' work.
+    - ``ADMINISTRATOR`` — all dossiers.
 
     Filters apply over the JOIN of ``dossiers`` × ``searches`` ×
     ``inquiries`` × ``search_criteria``. Status is the frontend-facing
@@ -336,11 +368,18 @@ def list_dossiers(
     # queries so they always agree.
     where_clauses: list[Any] = []
 
-    # RBAC scope.
-    # TODO(issue-#163): when ``users.team_id`` lands, restrict SUPERVISOR
-    # to their team. Today SUPERVISOR + ADMINISTRATOR see everything.
-    if requester_role not in _PRIVILEGED_ROLES:
+    # RBAC scope (must mirror :func:`can_view_dossier`).
+    if requester_role == "INVESTIGATOR":
         where_clauses.append(Dossier.generated_by == requester_id)
+    elif requester_role == "SUPERVISOR":
+        if requester_team_id is None:
+            # Defensive default: no team → own only.
+            where_clauses.append(Dossier.generated_by == requester_id)
+        else:
+            # Same-team OR own (a supervisor without team_id on a
+            # specific dossier's owner still sees rows they generated).
+            where_clauses.append(or_(User.team_id == requester_team_id, Dossier.generated_by == requester_id))
+    # ADMINISTRATOR — no scope clause.
 
     if date_from is not None:
         where_clauses.append(Dossier.created_at >= date_from)
@@ -438,8 +477,8 @@ def list_dossiers(
     return items, total
 
 
-def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], int] | None:
-    """Detail-view composition for ``GET /api/dossiers/{dossier_id}`` (#65).
+def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], int | None, int | None] | None:
+    """Detail-view composition for ``GET /api/dossiers/{dossier_id}`` (#65, #163).
 
     JOINs Dossier × Search × Inquiry × User (generating agent) and
     fetches the matching ``SearchCriterion`` values, ``Evidence`` rows
@@ -449,13 +488,14 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
     ``sources[]`` array the frontend's :data:`DossierDetail.sources`
     expects.
 
-    Returns ``(detail, owner_id)`` so the router can apply RBAC against
-    ``owner_id`` (= ``Dossier.generated_by``) without a second lookup.
-    Returns ``None`` when the dossier id does not exist so the router
-    can map to 404 without catching an exception.
+    Returns ``(detail, owner_id, owner_team_id)`` so the router can
+    apply RBAC against ``owner_id`` (= ``Dossier.generated_by``) and
+    the owner's ``team_id`` (#163) without a second lookup. Returns
+    ``None`` when the dossier id does not exist so the router can map
+    to 404 without catching an exception.
     """
     row = db.execute(
-        select(Dossier, Search, Inquiry, User.name)
+        select(Dossier, Search, Inquiry, User.name, User.team_id)
         .join(Search, Search.id == Dossier.search_id)
         .join(Inquiry, Inquiry.id == Search.inquiry_id, isouter=True)
         .join(User, User.id == Dossier.generated_by, isouter=True)
@@ -463,7 +503,7 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
     ).one_or_none()
     if row is None:
         return None
-    dossier, search, inquiry, agent_name = row
+    dossier, search, inquiry, agent_name, owner_team_id = row
 
     criteria_values = list(
         db.execute(select(SearchCriterion.criterion_value).where(SearchCriterion.search_id == search.id)).scalars()
@@ -509,4 +549,4 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
         "evidence_items": [{"id": e.id, "title": e.source, "sha256": e.sha256} for e in evidences],
         "sources": sources_payload,
     }
-    return detail, dossier.generated_by
+    return detail, dossier.generated_by, owner_team_id

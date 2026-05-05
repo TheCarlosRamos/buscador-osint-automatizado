@@ -9,9 +9,17 @@ Endpoints:
   **Keyed on ``search_id``**, not dossier_id, so the client can poll
   the gap between POST accept and worker create_dossier flush.
 
-The list/detail RBAC scope: INVESTIGATOR sees only their own
-(``Dossier.generated_by == self.id``); SUPERVISOR + ADMINISTRATOR see
-all. Team-scope (``team_id``) is deferred until ``users.team_id`` lands.
+The list/detail RBAC scope (#163):
+
+- ``INVESTIGATOR`` — only their own (``Dossier.generated_by == self.id``).
+- ``SUPERVISOR`` — own + same-team investigators
+  (``users.team_id == self.team_id``). SUPERVISOR with no team sees
+  only their own (defensive default).
+- ``ADMINISTRATOR`` — all dossiers.
+
+The same scope predicate (:func:`src.dossier.service.can_view_dossier`)
+is applied to list, detail, and PDF endpoints so visibility stays
+consistent across all three.
 """
 
 from __future__ import annotations
@@ -39,6 +47,7 @@ from src.dossier.schemas import (
 )
 from src.dossier.service import (
     _VALID_CLASSIFICATIONS,  # noqa: PLC2701
+    can_view_dossier,
     get_dossier_detail,
     list_dossiers,
 )
@@ -54,7 +63,6 @@ logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["dossiers"])
 
 _require_investigator = require_role("INVESTIGATOR", "SUPERVISOR", "ADMINISTRATOR")
-_PRIVILEGED_ROLES: frozenset[str] = frozenset({"SUPERVISOR", "ADMINISTRATOR"})
 
 
 def get_dossier_dispatcher() -> object | None:
@@ -92,7 +100,10 @@ def create_dossier_endpoint(
 
     - **422** — invalid classification (not in the allow-list)
     - **404** — search_id does not match any row
-    - **403** — caller is not the search creator and not SUPERVISOR+
+    - **403** — caller is outside the role's RBAC scope (per
+      :func:`can_view_dossier`, applied here against the search's
+      creator). Mirrors list/detail/pdf scope so SUPERVISOR can only
+      generate dossiers for same-team investigators (#163).
     - **409** — a dossier already exists for this search (1:1 per #74)
     - **202** — accepted, worker dispatched, follow ``stream_url``
     """
@@ -107,7 +118,17 @@ def create_dossier_endpoint(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="search_not_found")
 
     user_role = user.role.value if hasattr(user.role, "value") else user.role
-    if search.created_by != user.id and user_role not in _PRIVILEGED_ROLES:
+    creator_team_id: int | None = None
+    if search.created_by is not None:
+        creator = db.get(User, search.created_by)
+        creator_team_id = creator.team_id if creator is not None else None
+    if not can_view_dossier(
+        requester_role=user_role,
+        requester_id=user.id,
+        requester_team_id=user.team_id,
+        owner_id=search.created_by,
+        owner_team_id=creator_team_id,
+    ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
     if db.query(Dossier).filter(Dossier.search_id == payload.search_id).first() is not None:
@@ -183,6 +204,7 @@ def list_dossiers_endpoint(
         db,
         requester_id=user.id,
         requester_role=user_role,
+        requester_team_id=user.team_id,
         page=page,
         page_size=page_size,
         sort_direction=sort_direction,
@@ -209,12 +231,13 @@ def get_dossier_detail_endpoint(
     db: Session = Depends(get_db),
     user: User = Depends(_require_investigator),
 ) -> DossierDetailResponse:
-    """Detail view for one dossier (#65, #155).
+    """Detail view for one dossier (#65, #155, #163).
 
     Status codes:
 
     - **404** — dossier_id does not match any row
-    - **403** — caller is not the generating agent and not SUPERVISOR+
+    - **403** — caller is outside the role's RBAC scope (per
+      :func:`can_view_dossier`)
     - **200** — full detail envelope (see :class:`DossierDetailResponse`)
 
     On 403, writes a ``dossier.access_denied`` audit row (#155) before
@@ -226,9 +249,15 @@ def get_dossier_detail_endpoint(
     if detail is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="dossier_not_found")
 
-    payload, owner_id = detail
+    payload, owner_id, owner_team_id = detail
     user_role = user.role.value if hasattr(user.role, "value") else user.role
-    if owner_id != user.id and user_role not in _PRIVILEGED_ROLES:
+    if not can_view_dossier(
+        requester_role=user_role,
+        requester_id=user.id,
+        requester_team_id=user.team_id,
+        owner_id=owner_id,
+        owner_team_id=owner_team_id,
+    ):
         record_audit(
             db,
             action="dossier.access_denied",
@@ -259,13 +288,14 @@ def get_dossier_pdf_endpoint(
     db: Session = Depends(get_db),
     user: User = Depends(_require_investigator),
 ) -> DossierDownloadResponse:
-    """Issue presigned MinIO URL for the dossier PDF (#154).
+    """Issue presigned MinIO URL for the dossier PDF (#154, #163).
 
     Status codes:
 
     - **404** — dossier_id does not match any row
-    - **403** — caller is not the generating agent and not SUPERVISOR+
-                (writes ``dossier.access_denied`` audit row, see #155)
+    - **403** — caller is outside the role's RBAC scope (per
+      :func:`can_view_dossier`); writes ``dossier.access_denied`` audit
+      row (#155).
     - **410** — dossier metadata exists but the storage object is gone
                 (object lock window may have expired in non-prod, or
                 someone deleted the object out of band)
@@ -279,9 +309,15 @@ def get_dossier_pdf_endpoint(
     if detail is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="dossier_not_found")
 
-    payload, owner_id = detail
+    payload, owner_id, owner_team_id = detail
     user_role = user.role.value if hasattr(user.role, "value") else user.role
-    if owner_id != user.id and user_role not in _PRIVILEGED_ROLES:
+    if not can_view_dossier(
+        requester_role=user_role,
+        requester_id=user.id,
+        requester_team_id=user.team_id,
+        owner_id=owner_id,
+        owner_team_id=owner_team_id,
+    ):
         record_audit(
             db,
             action="dossier.access_denied",
@@ -361,7 +397,17 @@ def get_dossier_status_endpoint(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="search_not_found")
 
     user_role = user.role.value if hasattr(user.role, "value") else user.role
-    if search.created_by != user.id and user_role not in _PRIVILEGED_ROLES:
+    creator_team_id: int | None = None
+    if search.created_by is not None:
+        creator = db.get(User, search.created_by)
+        creator_team_id = creator.team_id if creator is not None else None
+    if not can_view_dossier(
+        requester_role=user_role,
+        requester_id=user.id,
+        requester_team_id=user.team_id,
+        owner_id=search.created_by,
+        owner_team_id=creator_team_id,
+    ):
         record_audit(
             db,
             action="dossier.access_denied",

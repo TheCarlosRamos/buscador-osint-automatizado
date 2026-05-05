@@ -26,6 +26,7 @@ from database.models import (
     Search,
     SearchCriterion,
     Source,
+    Team,
     User,
 )
 from src.auth.dependencies import get_current_user, get_db
@@ -281,6 +282,7 @@ def _seed_dossier(
     inquiry_code: str,
     agent_name: str,
     agent_role: str = "INVESTIGATOR",
+    agent_team_id: int | None = None,
     classification: str = "PUBLIC",
     backend_status: str = "FINAL",
     criteria_values: list[str] | None = None,
@@ -298,6 +300,7 @@ def _seed_dossier(
             password_hash="placeholder",
             role=agent_role,
             status="active",
+            team_id=agent_team_id,
         )
         s.add(agent)
         s.flush()
@@ -376,13 +379,13 @@ class TestListDossiers:
         assert len(body["items"]) == 1
         assert body["items"][0]["inquiry_number"] == "INQ-MINE"
 
-    def test_supervisor_sees_all_dossiers(self, app_client) -> None:
-        # Promote the fixture user to SUPERVISOR mid-test, seed two
+    def test_administrator_sees_all_dossiers(self, app_client) -> None:
+        # Promote the fixture user to ADMINISTRATOR mid-test, seed two
         # dossiers from different agents, expect both in the list.
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
             attached = s.get(User, user.id)
-            attached.role = "SUPERVISOR"
+            attached.role = "ADMINISTRATOR"
             s.commit()
 
         _seed_dossier(SessionLocal, inquiry_code="INQ-A", agent_name="Agent A")
@@ -391,6 +394,82 @@ class TestListDossiers:
         resp = client.get("/api/dossiers")
         assert resp.status_code == 200
         assert resp.json()["total"] == 2
+
+    def test_supervisor_sees_only_same_team_dossiers(self, app_client) -> None:
+        # SUPERVISOR scope is the requester's team (#163). Seed Team A
+        # and Team B; promote the fixture user to SUPERVISOR on Team A;
+        # expect Team A's dossier visible and Team B's hidden.
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            team_a = Team(name="Team A")
+            team_b = Team(name="Team B")
+            s.add_all([team_a, team_b])
+            s.flush()
+            team_a_id, team_b_id = team_a.id, team_b.id
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            attached.team_id = team_a_id
+            s.commit()
+
+        _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-TEAM-A",
+            agent_name="Alice TeamA",
+            agent_team_id=team_a_id,
+        )
+        _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-TEAM-B",
+            agent_name="Bob TeamB",
+            agent_team_id=team_b_id,
+        )
+
+        resp = client.get("/api/dossiers")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total"] == 1
+        assert body["items"][0]["inquiry_number"] == "INQ-TEAM-A"
+
+    def test_supervisor_with_no_team_sees_only_own_dossiers(self, app_client) -> None:
+        # SUPERVISOR + team_id=None defensively falls back to own-only:
+        # they see their own work but never another agent's row (#163
+        # acceptance).
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            attached.team_id = None
+            s.commit()
+
+        # Own dossier (visible).
+        with SessionLocal() as s:
+            inq = Inquiry(code="INQ-OWN-NOTEAM")
+            s.add(inq)
+            s.flush()
+            sr = Search(inquiry_id=inq.id, query="*", status="completed", created_by=user.id)
+            s.add(sr)
+            s.flush()
+            s.add(
+                Dossier(
+                    search_id=sr.id,
+                    generated_by=user.id,
+                    status="FINAL",
+                    classification="PUBLIC",
+                    size_bytes=10,
+                    storage_path="s3://own.pdf",
+                    sha256="o" * 64,
+                )
+            )
+            s.commit()
+
+        # Someone else's dossier (must be hidden).
+        _seed_dossier(SessionLocal, inquiry_code="INQ-OTHER-NOTEAM", agent_name="Stranger")
+
+        resp = client.get("/api/dossiers")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total"] == 1
+        assert body["items"][0]["inquiry_number"] == "INQ-OWN-NOTEAM"
 
     def test_pagination(self, app_client) -> None:
         client, SessionLocal, user, _ = app_client
@@ -419,7 +498,7 @@ class TestListDossiers:
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
             attached = s.get(User, user.id)
-            attached.role = "SUPERVISOR"
+            attached.role = "ADMINISTRATOR"
             s.commit()
 
         _seed_dossier(SessionLocal, inquiry_code="INQ-FIN", agent_name="A1", backend_status="FINAL")
@@ -445,7 +524,7 @@ class TestListDossiers:
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
             attached = s.get(User, user.id)
-            attached.role = "SUPERVISOR"
+            attached.role = "ADMINISTRATOR"
             s.commit()
 
         _seed_dossier(SessionLocal, inquiry_code="INQ-2026-001", agent_name="A1")
@@ -458,7 +537,7 @@ class TestListDossiers:
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
             attached = s.get(User, user.id)
-            attached.role = "SUPERVISOR"
+            attached.role = "ADMINISTRATOR"
             s.commit()
 
         _seed_dossier(
@@ -481,7 +560,7 @@ class TestListDossiers:
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
             attached = s.get(User, user.id)
-            attached.role = "SUPERVISOR"
+            attached.role = "ADMINISTRATOR"
             s.commit()
 
         old = datetime.now(UTC) - timedelta(days=10)
@@ -508,7 +587,7 @@ class TestGetDossierDetail:
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
             attached = s.get(User, user.id)
-            attached.role = "SUPERVISOR"
+            attached.role = "ADMINISTRATOR"
             s.commit()
 
         dossier_id, search_id, _ = _seed_dossier(
@@ -615,11 +694,73 @@ class TestGetDossierDetail:
             assert row.payload["owner_id"] == owner_id
             assert row.payload["endpoint"] == "GET /api/dossiers/{dossier_id}"
 
+    def test_supervisor_sees_same_team_dossier(self, app_client) -> None:
+        # SUPERVISOR on Team A views a Team A investigator's dossier — 200.
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            team_a = Team(name="DET-SAME-TEAM-A")
+            s.add(team_a)
+            s.flush()
+            team_a_id = team_a.id
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            attached.team_id = team_a_id
+            s.commit()
+
+        dossier_id, _, _ = _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-SUP-SAME",
+            agent_name="Same Team Agent",
+            agent_team_id=team_a_id,
+        )
+
+        resp = client.get(f"/api/dossiers/{dossier_id}")
+        assert resp.status_code == 200
+
+    def test_403_when_supervisor_views_other_team_dossier(self, app_client) -> None:
+        # SUPERVISOR on Team A viewing a Team B investigator's dossier — 403
+        # with the existing dossier.access_denied audit trail (#155).
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            team_a = Team(name="DET-CROSS-TEAM-A")
+            team_b = Team(name="DET-CROSS-TEAM-B")
+            s.add_all([team_a, team_b])
+            s.flush()
+            team_a_id, team_b_id = team_a.id, team_b.id
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            attached.team_id = team_a_id
+            s.commit()
+
+        dossier_id, _, owner_id = _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-SUP-CROSS",
+            agent_name="Other Team Agent",
+            agent_team_id=team_b_id,
+        )
+
+        resp = client.get(f"/api/dossiers/{dossier_id}")
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "insufficient_role"
+
+        with SessionLocal() as s:
+            from database.models import AuditLog
+
+            row = (
+                s.query(AuditLog)
+                .filter(AuditLog.action == "dossier.access_denied")
+                .order_by(AuditLog.id.desc())
+                .first()
+            )
+            assert row is not None
+            assert row.payload["requester_role"] == "SUPERVISOR"
+            assert row.payload["owner_id"] == owner_id
+
     def test_evidence_items_filter_to_read_only_true(self, app_client) -> None:
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
             attached = s.get(User, user.id)
-            attached.role = "SUPERVISOR"
+            attached.role = "ADMINISTRATOR"
             s.commit()
 
         dossier_id, search_id, _ = _seed_dossier(SessionLocal, inquiry_code="INQ-EV", agent_name="A")
@@ -657,7 +798,7 @@ class TestGetDossierDetail:
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
             attached = s.get(User, user.id)
-            attached.role = "SUPERVISOR"
+            attached.role = "ADMINISTRATOR"
             s.commit()
 
         dossier_id, _, _ = _seed_dossier(SessionLocal, inquiry_code="INQ-DRAFT", agent_name="A", backend_status="DRAFT")
@@ -669,7 +810,7 @@ class TestGetDossierDetail:
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
             attached = s.get(User, user.id)
-            attached.role = "SUPERVISOR"
+            attached.role = "ADMINISTRATOR"
             s.commit()
 
         dossier_id, _, _ = _seed_dossier(SessionLocal, inquiry_code="INQ-REV", agent_name="A", backend_status="REVOKED")
@@ -686,7 +827,7 @@ class TestGetDossierPdf:
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
             attached = s.get(User, user.id)
-            attached.role = "SUPERVISOR"
+            attached.role = "ADMINISTRATOR"
             s.commit()
 
         dossier_id, _, _ = _seed_dossier(SessionLocal, inquiry_code="INQ-PDF", agent_name="A")
@@ -751,11 +892,52 @@ class TestGetDossierPdf:
             download = s.query(AuditLog).filter(AuditLog.action == "dossier.download").first()
             assert download is None
 
+    def test_403_when_supervisor_downloads_other_team_pdf(self, app_client) -> None:
+        # SUPERVISOR on Team A cannot download a Team B investigator's
+        # dossier PDF (#163). Same audit + no download row as the
+        # INVESTIGATOR cross-owner case above.
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            team_a = Team(name="PDF-CROSS-TEAM-A")
+            team_b = Team(name="PDF-CROSS-TEAM-B")
+            s.add_all([team_a, team_b])
+            s.flush()
+            team_a_id, team_b_id = team_a.id, team_b.id
+            attached = s.get(User, user.id)
+            attached.role = "SUPERVISOR"
+            attached.team_id = team_a_id
+            s.commit()
+
+        dossier_id, _, _ = _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-PDF-CROSS",
+            agent_name="Other Team Owner",
+            agent_team_id=team_b_id,
+        )
+
+        resp = client.get(f"/api/dossiers/{dossier_id}/pdf")
+        assert resp.status_code == 403
+
+        with SessionLocal() as s:
+            from database.models import AuditLog
+
+            denied = (
+                s.query(AuditLog)
+                .filter(AuditLog.action == "dossier.access_denied")
+                .order_by(AuditLog.id.desc())
+                .first()
+            )
+            assert denied is not None
+            assert denied.payload["requester_role"] == "SUPERVISOR"
+            assert denied.payload["endpoint"] == "GET /api/dossiers/{dossier_id}/pdf"
+            download = s.query(AuditLog).filter(AuditLog.action == "dossier.download").first()
+            assert download is None
+
     def test_410_when_storage_object_missing(self, app_client, monkeypatch) -> None:
         client, SessionLocal, user, _ = app_client
         with SessionLocal() as s:
             attached = s.get(User, user.id)
-            attached.role = "SUPERVISOR"
+            attached.role = "ADMINISTRATOR"
             s.commit()
 
         dossier_id, _, _ = _seed_dossier(SessionLocal, inquiry_code="INQ-GONE", agent_name="A")
