@@ -188,6 +188,54 @@ class TestPostSearches:
         response = client.post("/api/searches", json=body)
         assert response.status_code == 422
 
+    def test_returns_202_with_only_criterios_no_cpf(self, app_client):
+        """Issues #14/#63/#64 — the form submits any single search term;
+        a name-only request must succeed when CPF is omitted."""
+        client, _, _, dispatch_calls = app_client
+        body = {
+            "inquiry_number": _VALID_INQUIRY,
+            "criterios": [{"criterion_type": "name", "criterion_value": "Joana da Silva"}],
+        }
+        response = client.post("/api/searches", json=body)
+        assert response.status_code == 202, response.text
+        assert response.json()["search_id"] > 0
+        assert len(dispatch_calls) == 1
+        # Dispatch payload should NOT include a cpf key when CPF wasn't
+        # supplied — workers branch on key presence.
+        assert "cpf" not in dispatch_calls[0]["raw_payload"]
+
+    def test_returns_202_with_explicit_null_cpf(self, app_client):
+        """Frontend may serialise the cleared CPF field as ``null``; that
+        path must still validate as long as a criterion is present."""
+        client, _, _, _ = app_client
+        body = {
+            "cpf": None,
+            "inquiry_number": _VALID_INQUIRY,
+            "criterios": [{"criterion_type": "email", "criterion_value": "j@example.com"}],
+        }
+        response = client.post("/api/searches", json=body)
+        assert response.status_code == 202, response.text
+
+    def test_returns_422_when_no_search_term_provided(self, app_client):
+        """At-least-one rule: empty CPF + empty criterios must 422 with
+        the canonical error code so the frontend can render a friendly
+        inline message."""
+        client, _, _, _ = app_client
+        body = {"inquiry_number": _VALID_INQUIRY, "criterios": []}
+        response = client.post("/api/searches", json=body)
+        assert response.status_code == 422
+        # Pydantic's error envelope wraps the ValueError message.
+        assert "at_least_one_search_term_required" in response.text
+
+    def test_returns_422_when_cpf_blank_and_criterios_empty(self, app_client):
+        """A blank string CPF (e.g. user submits whitespace) is not a
+        valid search term — must 422."""
+        client, _, _, _ = app_client
+        body = {"cpf": "   ", "inquiry_number": _VALID_INQUIRY, "criterios": []}
+        response = client.post("/api/searches", json=body)
+        assert response.status_code == 422
+        assert "at_least_one_search_term_required" in response.text
+
 
 @pytest.mark.unit
 class TestGetSearchStatus:

@@ -305,3 +305,151 @@ export interface ScraperHealthHistoryListResponse {
   pageSize: number;
   source: string;
 }
+
+/**
+ * Issues #14 / #63 / #64 — investigator workflow.
+ *
+ * Backend ``CreateSearchRequest`` (``backend/src/orchestration/schemas.py``)
+ * accepts CPF as optional alongside structured criteria; the at-least-one
+ * rule is enforced server-side and on the form. Criteria types we emit
+ * from the form: ``name | email | phone | alias`` (CPF lives at the top
+ * level when supplied; the orchestrator normalises both into structured
+ * criterion rows downstream).
+ */
+export type SearchCriterionType = 'cpf' | 'name' | 'email' | 'phone' | 'alias';
+
+export interface SearchCriterionInput {
+  criterionType: SearchCriterionType;
+  criterionValue: string;
+}
+
+export interface CreateSearchRequest {
+  inquiryNumber: string;
+  cpf?: string;
+  criterios: SearchCriterionInput[];
+}
+
+export interface SearchAcceptedResponse {
+  searchId: number;
+  statusUrl: string;
+  streamUrl: string;
+  inFlight: number | null;
+}
+
+/**
+ * Per-scraper status keys come from Redis (``task:{search_id}:status:{name}``)
+ * once the worker tier (#21) wires them. Today the dict is usually empty
+ * and the Progress Page hydrates scraper cards from SSE
+ * ``SCRAPER_*`` events instead. Status casing matches the Redis schema.
+ */
+export type ScraperRunStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILURE';
+
+export interface SearchWorkerStatus {
+  status: ScraperRunStatus;
+  resultCount?: number;
+  error?: string;
+  [key: string]: unknown;
+}
+
+export interface SearchAuditTrailItem {
+  action: string;
+  actor: string;
+  createdAt: string;
+  payload: Record<string, unknown>;
+}
+
+export interface SearchStatusResponse {
+  searchId: number;
+  status: SearchStatus;
+  fetchedAt: string;
+  workers: Record<string, SearchWorkerStatus>;
+  auditTrail: SearchAuditTrailItem[];
+}
+
+/**
+ * Search-results aggregated payload (``GET /api/searches/{id}/results``).
+ * Backend returns the dossier-prep dict from
+ * :func:`src.dossier.preparar_dados_para_relatorio` plus a ``status``
+ * field. We surface the per-source counts the page renders as a list;
+ * the deep fields are passed through as ``Record<string, unknown>``
+ * so existing payload shape changes don't break the type.
+ */
+export interface SearchResultsSourceSummary {
+  name: string;
+  resultCount: number;
+  status: SourceConsultStatus;
+}
+
+export interface SearchResultsResponse {
+  searchId: number;
+  status: SearchStatus;
+  sources: SearchResultsSourceSummary[];
+  totalResults: number;
+  raw: Record<string, unknown>;
+}
+
+/** RF05 §3 — dossier classification, mirrored from the backend enum. */
+export type DossierClassification =
+  | 'PUBLIC'
+  | 'RESTRICTED'
+  | 'CONFIDENTIAL'
+  | 'SECRET';
+
+export interface CreateDossierRequest {
+  searchId: number;
+  classification: DossierClassification;
+}
+
+export interface DossierAcceptedResponse {
+  searchId: number;
+  statusUrl: string;
+  streamUrl: string;
+}
+
+/**
+ * Polling fallback for dossier creation —
+ * ``GET /api/dossiers/{search_id}/status``. The state field is the
+ * lifecycle, distinct from :type:`DossierStatus` (which is the list-page
+ * status enum). ``pending`` means the worker hasn't started; ``draft``
+ * means in-progress; ``final`` means the PDF is ready and ``dossierId``
+ * is populated.
+ */
+export type DossierLifecycleState = 'pending' | 'draft' | 'final' | 'revoked';
+
+export interface DossierLifecycleStatusResponse {
+  searchId: number;
+  state: DossierLifecycleState;
+  dossierId: number | null;
+  classification: DossierClassification | null;
+  sha256: string | null;
+  createdAt: string | null;
+}
+
+/**
+ * SSE event types — mirrored from ``backend/src/events/__init__.py``.
+ * The progress page uses these to drive its scraper-status map and to
+ * detect dossier completion without polling.
+ */
+export type SearchEventType =
+  | 'SEARCH_STARTED'
+  | 'SEARCH_COMPLETED'
+  | 'SEARCH_FAILED'
+  | 'SCRAPER_STARTED'
+  | 'SCRAPER_COMPLETED'
+  | 'SCRAPER_FAILED'
+  | 'ETL_STARTED'
+  | 'ETL_COMPLETED'
+  | 'ETL_FAILED'
+  | 'DOSSIER_GENERATION_STARTED'
+  | 'DOSSIER_GENERATION_PROGRESS'
+  | 'DOSSIER_GENERATION_COMPLETED'
+  | 'DOSSIER_GENERATION_FAILED';
+
+export interface SearchEvent {
+  eventType: SearchEventType;
+  searchId: number;
+  dossierId?: number | null;
+  timestamp: string;
+  userId?: number;
+  details: Record<string, unknown>;
+}

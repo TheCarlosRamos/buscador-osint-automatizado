@@ -275,3 +275,31 @@ class TestStartSearch:
         assert "source" in payload
         assert "media" in payload
         assert payload["raw_payload"]["cpf"] == _VALID_CPF
+
+    def test_creates_search_when_cpf_is_none(self, db: Session, limiter: ConcurrencyRateLimiter):
+        """Issues #14/#63/#64 — cpf is optional at the service boundary;
+        the schema's at-least-one rule is the upstream guard."""
+        user = _make_user(db)
+        _make_inquiry(db)
+        dispatcher = _RecordingDispatcher()
+
+        search_id, _ = start_search(
+            db,
+            user=user,
+            cpf=None,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[{"criterion_type": "name", "criterion_value": "Joana"}],
+            rate_limiter=limiter,
+            dispatcher=dispatcher,
+        )
+        assert search_id > 0
+        # Dispatcher payload omits the CPF key entirely (workers branch
+        # on key presence rather than a sentinel value).
+        assert "cpf" not in dispatcher.calls[0]["raw_payload"]
+        # Audit row must NOT carry cpf_last_4 when CPF is absent —
+        # otherwise the trail would log a meaningless or fabricated value.
+        from database.models import AuditLog  # noqa: PLC0415
+
+        audit_rows = db.query(AuditLog).filter(AuditLog.action == "search.orchestrate.dispatch").all()
+        assert len(audit_rows) == 1
+        assert "cpf_last_4" not in (audit_rows[0].payload or {})

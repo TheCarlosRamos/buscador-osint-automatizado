@@ -103,7 +103,7 @@ def start_search(
     db: Session,
     *,
     user: User,
-    cpf: str,
+    cpf: str | None,
     inquiry_number: str,
     criterios: list[dict[str, Any]],
     rate_limiter: ConcurrencyRateLimiter,
@@ -118,6 +118,12 @@ def start_search(
     now has running, including this one. It's surfaced to the caller so
     the API response can include it; supervisors/admins always get ``0``.
 
+    ``cpf`` is optional — see :class:`CreateSearchRequest`. When ``None``
+    or blank, the orchestrator skips CPF validation and does **not**
+    prepend a ``criterion_type='cpf'`` row. The schema-level validator
+    has already guaranteed that at least one of {cpf, criterios[]} is
+    populated, so the resulting Search row is never empty.
+
     ``dispatcher`` is an injection seam: in production it points at
     ``src.queue.etl_tasks.run_pipeline`` (so the orchestrator hands the
     search off to the existing ETL chain). Tests pass a recording
@@ -125,8 +131,10 @@ def start_search(
     wants the orchestration side-effects (audit, rate limit, Search
     row, SEARCH_STARTED event) without firing Celery.
     """
-    # 1. Validate. Typed errors propagate to the router.
-    canonical_cpf = validate_cpf(cpf)
+    # 1. Validate. Typed errors propagate to the router. CPF is only
+    # validated when present; the schema's at-least-one rule guarantees
+    # we still have *something* to dispatch even when CPF is absent.
+    canonical_cpf = validate_cpf(cpf) if cpf and cpf.strip() else None
     canonical_inquiry = validate_inquiry_number(inquiry_number)
 
     role = user.role.value if hasattr(user.role, "value") else str(user.role)
@@ -149,13 +157,13 @@ def start_search(
         if inquiry is None:
             raise UnknownInquiryError(f"inquiry not found for number {canonical_inquiry}")
 
-        # 4. Persist the Search + criteria atomically. CPF is forwarded
-        # as a structured criterion so downstream consumers have a
-        # uniform shape.
-        criteria_with_cpf: list[dict[str, Any]] = [
-            {"criterion_type": "cpf", "criterion_value": canonical_cpf},
-            *criterios,
-        ]
+        # 4. Persist the Search + criteria atomically. CPF, when present,
+        # is forwarded as a structured criterion so downstream consumers
+        # see a uniform shape regardless of whether the caller supplied
+        # CPF as the top-level field or as a criterion.
+        criteria_with_cpf: list[dict[str, Any]] = list(criterios)
+        if canonical_cpf is not None:
+            criteria_with_cpf.insert(0, {"criterion_type": "cpf", "criterion_value": canonical_cpf})
         search = create_busca(
             db,
             id_usuario=user.id,
@@ -167,13 +175,15 @@ def start_search(
         # so the status endpoint surfaces it on read. Includes the IP /
         # UA from the request context so the trail is complete. LGPD:
         # only the last 4 CPF digits land in the trail — never the full
-        # number.
+        # number. When CPF is absent, the field is omitted (rather than
+        # null) so the audit row stays minimal.
         details_audit: dict[str, Any] = {
             "inquiry_number": canonical_inquiry,
-            "cpf_last_4": canonical_cpf[-4:],
             "criteria_count": len(criterios),
             "role": role,
         }
+        if canonical_cpf is not None:
+            details_audit["cpf_last_4"] = canonical_cpf[-4:]
         record_audit(
             db,
             actor=f"user:{user.id}",
@@ -258,7 +268,7 @@ def start_search(
 
 def _build_dispatch_payload(
     search: Search,
-    cpf: str,
+    cpf: str | None,
     criterios: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Stub :class:`ScraperResult` payload for the existing ETL chain.
@@ -267,17 +277,20 @@ def _build_dispatch_payload(
     when it finishes pulling data from a source. Until that contract is
     wired up (separate follow-up), the orchestrator builds a minimal
     payload from the validated inputs so the lifecycle events flow.
+
+    ``cpf`` is included only when present — workers that filter on it
+    can branch on the key's presence rather than a sentinel.
     """
+    raw_payload: dict[str, Any] = {"criterios": criterios}
+    if cpf is not None:
+        raw_payload["cpf"] = cpf
     return {
         "search_id": search.id,
         "inquiry_id": search.inquiry_id,
         "source": "orchestrator",
         "source_url": "internal://orchestrator",
         "scraped_at": datetime.now(UTC).isoformat(),
-        "raw_payload": {
-            "cpf": cpf,
-            "criterios": criterios,
-        },
+        "raw_payload": raw_payload,
         "media": [],
     }
 

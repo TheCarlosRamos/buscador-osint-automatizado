@@ -13,7 +13,12 @@ import {
   readMockEmptyDossiersFlag,
 } from './runtime';
 import type {
+  CreateDossierRequest,
+  DossierAcceptedResponse,
+  DossierClassification,
   DossierDetail,
+  DossierLifecycleState,
+  DossierLifecycleStatusResponse,
   DossierListItem,
   DossierListQuery,
   DossierListResponse,
@@ -457,4 +462,97 @@ export async function getDossierDownloadUrl(
     }
     throw error;
   }
+}
+
+/* -------------------------------------------------------------------------
+ * Issues #14 / #63 / #64 — investigator workflow
+ * -----------------------------------------------------------------------*/
+
+interface BackendCreateDossierRequest {
+  search_id: number;
+  classification: DossierClassification;
+}
+
+interface BackendDossierAcceptedResponse {
+  search_id: number;
+  status_url: string;
+  stream_url: string;
+}
+
+interface BackendDossierLifecycleStatusResponse {
+  search_id: number;
+  state: DossierLifecycleState;
+  dossier_id: number | null;
+  classification: DossierClassification | null;
+  sha256: string | null;
+  created_at: string | null;
+}
+
+/**
+ * ``POST /api/dossiers`` — dispatch dossier generation for a completed
+ * search. Returns 202 + the URLs the page subscribes to. The caller
+ * polls :func:`getDossierStatusBySearchId` (or listens for the
+ * ``DOSSIER_GENERATION_COMPLETED`` SSE event) to detect readiness.
+ *
+ * Mock branch synthesises a search-id-keyed lifecycle entry that the
+ * mock status reader transitions to ``final`` after two ticks so the
+ * page can demo the full happy path under ``VITE_USE_MOCK_API=true``.
+ */
+export async function createDossier(
+  payload: CreateDossierRequest,
+): Promise<DossierAcceptedResponse> {
+  if (apiRuntime.useMockApi) {
+    await mockDelay();
+    const { startMockDossierGeneration } = await import('./mock-search-events');
+    startMockDossierGeneration(payload.searchId, payload.classification);
+    return {
+      searchId: payload.searchId,
+      statusUrl: `/api/dossiers/${payload.searchId}/status`,
+      streamUrl: `/api/events/stream?search_id=${payload.searchId}`,
+    };
+  }
+
+  const body: BackendCreateDossierRequest = {
+    search_id: payload.searchId,
+    classification: payload.classification,
+  };
+  const response = await apiClient.post<BackendDossierAcceptedResponse>(
+    '/dossiers',
+    body,
+  );
+  return {
+    searchId: response.data.search_id,
+    statusUrl: response.data.status_url,
+    streamUrl: response.data.stream_url,
+  };
+}
+
+/**
+ * ``GET /api/dossiers/{search_id}/status`` — keyed on **search_id** (not
+ * dossier_id) so the page can poll before the dossier row exists. Always
+ * returns 200 with a state field; the page advances the UI when state
+ * flips to ``final`` and ``dossier_id`` is populated.
+ */
+export async function getDossierStatusBySearchId(
+  searchId: number,
+): Promise<DossierLifecycleStatusResponse> {
+  if (apiRuntime.useMockApi) {
+    await mockDelay();
+    const { getMockDossierLifecycleStatus } = await import(
+      './mock-search-events'
+    );
+    return getMockDossierLifecycleStatus(searchId);
+  }
+
+  const response = await apiClient.get<BackendDossierLifecycleStatusResponse>(
+    `/dossiers/${searchId}/status`,
+  );
+  return {
+    searchId: response.data.search_id,
+    state: response.data.state,
+    dossierId: response.data.dossier_id,
+    classification: response.data.classification,
+    sha256: response.data.sha256,
+    createdAt: response.data.created_at,
+  };
 }

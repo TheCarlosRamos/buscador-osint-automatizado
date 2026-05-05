@@ -166,9 +166,18 @@ export function MinhasBuscasPage() {
 
   return (
     <main className="dossiers-shell">
-      <header className="dossiers-nav__brand">
-        <p className="dossiers-nav__eyebrow">PCDF · OSINT · RF03</p>
-        <h1 className="dossiers-nav__title">Minhas buscas</h1>
+      <header className="dossiers-nav">
+        <div className="dossiers-nav__brand">
+          <p className="dossiers-nav__eyebrow">PCDF · OSINT · RF03</p>
+          <h1 className="dossiers-nav__title">Minhas buscas</h1>
+        </div>
+        <div className="dossiers-nav__actions">
+          <Link to="/searches/new">
+            <Button type="button" variant="gold">
+              + Nova busca
+            </Button>
+          </Link>
+        </div>
       </header>
 
       <Card>
@@ -327,16 +336,23 @@ export function MinhasBuscasPage() {
                       </td>
                       <td>{row.createdByAgentName}</td>
                       <td>
+                        <Link
+                          className="dossiers-nav__link"
+                          to={`/searches/${row.id}`}
+                        >
+                          Acompanhar
+                        </Link>
                         {row.dossierId !== null ? (
-                          <Link
-                            className="dossiers-nav__link"
-                            to={`/dossiers/${row.dossierId}`}
-                          >
-                            Ver dossiê
-                          </Link>
-                        ) : (
-                          <span aria-hidden="true">—</span>
-                        )}
+                          <>
+                            {' · '}
+                            <Link
+                              className="dossiers-nav__link"
+                              to={`/dossiers/${row.dossierId}`}
+                            >
+                              Ver dossiê
+                            </Link>
+                          </>
+                        ) : null}
                       </td>
                     </tr>
                   ))}
