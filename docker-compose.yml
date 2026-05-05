@@ -127,12 +127,14 @@ services:
       timeout: 5s
       retries: 5
 
-  # NOTE: there is intentionally no in-tree proxy container. The MVP path
-  # is a free-tier external datacenter provider (e.g. Webshare's 10 free
-  # static proxies) — operator signs up, paste credentials into
-  # PROXY_POOL_URLS or secret/osint/proxy_pool, restart workers. See
+  # NOTE: there is intentionally no in-tree proxy container. The current
+  # path is the contracted residential static IP via proxy-cheap (#198) —
+  # operator pastes the single URL into PROXY_POOL_URLS or
+  # secret/osint/proxy_pool, sets RESIDENTIAL_PROXY_ENABLED=true, and
+  # restarts workers. SCRAPE_MIN_DELAY_MS / SCRAPE_MAX_DELAY_MS protect
+  # the single exit IP from ban via per-request jitter. See
   # documentation/secops/proxy-anonymity.md for the full procedure and
-  # the upgrade path to a residential pool via #198.
+  # the prior Webshare datacenter MVP context.
 
   # Workers run on scraper-net only — no route to postgres or seaweedfs
   # (issue #24 RNF01 anonymity-layer enforcement). They reach backend via
@@ -160,6 +162,8 @@ services:
       ANONYMITY_REQUIRED: ${ANONYMITY_REQUIRED:-false}
       PROXY_POOL_URLS: ${PROXY_POOL_URLS:-}
       RESIDENTIAL_PROXY_ENABLED: ${RESIDENTIAL_PROXY_ENABLED:-false}
+      SCRAPE_MIN_DELAY_MS: ${SCRAPE_MIN_DELAY_MS:-1500}
+      SCRAPE_MAX_DELAY_MS: ${SCRAPE_MAX_DELAY_MS:-4500}
     networks: [scraper-net]
 
   # Browser-fallback workers (Playwright + Chromium). Opt in via:
@@ -188,6 +192,8 @@ services:
       ANONYMITY_REQUIRED: ${ANONYMITY_REQUIRED:-false}
       PROXY_POOL_URLS: ${PROXY_POOL_URLS:-}
       RESIDENTIAL_PROXY_ENABLED: ${RESIDENTIAL_PROXY_ENABLED:-false}
+      SCRAPE_MIN_DELAY_MS: ${SCRAPE_MIN_DELAY_MS:-1500}
+      SCRAPE_MAX_DELAY_MS: ${SCRAPE_MAX_DELAY_MS:-4500}
     networks: [scraper-net]
 
   kafka:

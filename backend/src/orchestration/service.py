@@ -225,6 +225,15 @@ def start_search(
         # The plugin registry, role filter, and dispatch task all ship
         # in #23/#24; only the call site is pending the orchestration
         # integration follow-up.
+        #
+        # NOTE: per-request jitter delay already lives in
+        # ``ProxyClient._apply_request_delay`` (SCRAPE_*_DELAY_MS env vars).
+        # Fan-out should additionally **stagger dispatch across plugins**
+        # — e.g. small jitter between successive ``.delay(...)`` calls —
+        # so a single residential exit IP isn't hammered by N parallel
+        # task invocations for the same search. Per-request pacing inside
+        # one scraper does not cover the case of two scrapers firing
+        # concurrently against different domains from the same exit IP.
         if dispatcher is not None:
             payload = _build_dispatch_payload(search, canonical_cpf, criterios)
             try:

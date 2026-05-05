@@ -18,6 +18,8 @@ Per-request behaviour:
 from __future__ import annotations
 
 import os
+import random
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -37,6 +39,25 @@ MAX_PROXY_HOPS = 3
 # ``web_crawlers_/backend/workers/tasks.py``; matching it keeps porting
 # straightforward.
 DEFAULT_TIMEOUT_S = 10.0
+
+# Per-request jitter delay defaults. With a single static residential exit
+# IP (post-Webshare migration) every request shares the same fingerprint,
+# so back-to-back hits at machine speed are the obvious ban signal. The
+# ``SCRAPE_MIN_DELAY_MS`` / ``SCRAPE_MAX_DELAY_MS`` env vars override these
+# bounds; setting both to 0 disables the delay (used by the test suite).
+DEFAULT_MIN_DELAY_MS = 1500
+DEFAULT_MAX_DELAY_MS = 4500
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        logger.warning("invalid_int_env_var", name=name, value=raw, fallback=default)
+        return default
 
 
 @dataclass(frozen=True)
@@ -73,6 +94,8 @@ class ProxyClient:
         *,
         timeout: float = DEFAULT_TIMEOUT_S,
         anonymity_required: bool | None = None,
+        min_delay_ms: int | None = None,
+        max_delay_ms: int | None = None,
     ) -> None:
         self._pool = pool
         self._timeout = timeout
@@ -83,6 +106,16 @@ class ProxyClient:
             if anonymity_required is not None
             else os.environ.get("ANONYMITY_REQUIRED", "").lower() == "true"
         )
+        # Same env-vs-ctor pattern: tests pass explicit bounds (often 0/0 to
+        # skip sleeping), production reads SCRAPE_MIN_DELAY_MS / SCRAPE_MAX_DELAY_MS.
+        self._min_delay_ms = (
+            min_delay_ms if min_delay_ms is not None else _env_int("SCRAPE_MIN_DELAY_MS", DEFAULT_MIN_DELAY_MS)
+        )
+        self._max_delay_ms = (
+            max_delay_ms if max_delay_ms is not None else _env_int("SCRAPE_MAX_DELAY_MS", DEFAULT_MAX_DELAY_MS)
+        )
+        if self._max_delay_ms < self._min_delay_ms:
+            self._max_delay_ms = self._min_delay_ms
 
     # ------------------------------------------------------------------
     # Public methods
@@ -145,10 +178,23 @@ class ProxyClient:
             )
         return lease
 
+    def _apply_request_delay(self) -> None:
+        """Sleep a random duration in ``[min_ms, max_ms]`` before the request.
+
+        Applied on every attempt (including retries) — bans hit hardest after
+        consecutive failures, so ramping up the delay between rotations is
+        what we want. Skipped entirely when both bounds are 0 (test path).
+        """
+        if self._min_delay_ms <= 0 and self._max_delay_ms <= 0:
+            return
+        delay_ms = random.uniform(self._min_delay_ms, self._max_delay_ms)  # noqa: S311
+        time.sleep(delay_ms / 1000.0)
+
     def _request(self, method: str, url: str, **kwargs: Any) -> ProxyResponse:
         last_exc: Exception | None = None
         for attempt in range(MAX_PROXY_HOPS):
             lease = self._lease_or_fail()
+            self._apply_request_delay()
             headers = dict(kwargs.pop("headers", {}) or {})
             headers.setdefault("User-Agent", lease.user_agent)
 

@@ -8,12 +8,25 @@ import httpx
 import pytest
 
 from workers.shared.proxy_client import (
+    DEFAULT_MAX_DELAY_MS,
+    DEFAULT_MIN_DELAY_MS,
     MAX_PROXY_HOPS,
     AnonymityRequiredError,
     ProxyClient,
     ProxyExhaustedError,
 )
 from workers.shared.proxy_pool import ProxyLease, ProxyPool
+
+
+@pytest.fixture(autouse=True)
+def _zero_request_delay(monkeypatch):
+    """Default to no per-request delay so the test suite stays fast.
+
+    Tests that exercise the delay explicitly override these env vars or
+    pass ``min_delay_ms`` / ``max_delay_ms`` ctor kwargs.
+    """
+    monkeypatch.setenv("SCRAPE_MIN_DELAY_MS", "0")
+    monkeypatch.setenv("SCRAPE_MAX_DELAY_MS", "0")
 
 
 def _stub_pool(*, leases: list[ProxyLease] | None = None) -> MagicMock:
@@ -188,3 +201,89 @@ class TestUserAgentRotation:
 
         # setdefault means the lease UA is only applied when caller didn't pass one.
         assert captured["User-Agent"] == "Caller-UA"
+
+
+@pytest.mark.unit
+class TestRequestDelay:
+    """Per-request anti-ban jitter delay (added with the proxy-cheap migration).
+
+    With a single static residential exit IP, back-to-back machine-speed
+    requests are the obvious ban signal. Every attempt — including retries
+    after 403/connection failures — sleeps a random duration in
+    ``[SCRAPE_MIN_DELAY_MS, SCRAPE_MAX_DELAY_MS]`` before issuing the call.
+    """
+
+    def _ok_response(self) -> MagicMock:
+        return MagicMock(
+            status_code=200,
+            text="ok",
+            content=b"ok",
+            url="http://t",
+            headers={},
+            request=MagicMock(),
+        )
+
+    def test_request_applies_delay_within_bounds(self):
+        pool = _stub_pool()
+        client = ProxyClient(pool, anonymity_required=False, min_delay_ms=100, max_delay_ms=200)
+
+        with (
+            patch("workers.shared.proxy_client.time.sleep") as mock_sleep,
+            patch("workers.shared.proxy_client.random.uniform", return_value=150.0) as mock_uniform,
+            patch("httpx.Client") as MockClient,
+        ):
+            MockClient.return_value.__enter__.return_value.request.return_value = self._ok_response()
+            client.get("http://t")
+
+        mock_uniform.assert_called_once_with(100, 200)
+        mock_sleep.assert_called_once_with(0.150)
+
+    def test_request_applies_delay_on_every_retry(self):
+        leases = [
+            ProxyLease(proxy_id=f"p{i}", proxy_url=f"http://p{i}", user_agent="UA") for i in range(MAX_PROXY_HOPS)
+        ]
+        pool = _stub_pool(leases=leases)
+        client = ProxyClient(pool, anonymity_required=False, min_delay_ms=10, max_delay_ms=10)
+
+        with (
+            patch("workers.shared.proxy_client.time.sleep") as mock_sleep,
+            patch("httpx.Client") as MockClient,
+        ):
+            MockClient.return_value.__enter__.return_value.request.side_effect = httpx.ConnectError("boom")
+            with pytest.raises(ProxyExhaustedError):
+                client.get("http://t")
+
+        # One sleep per attempt — bans hit hardest after consecutive failures
+        # so the delay must apply on every rotation, not just the first call.
+        assert mock_sleep.call_count == MAX_PROXY_HOPS
+
+    def test_delay_bounds_from_env_when_ctor_args_omitted(self, monkeypatch):
+        monkeypatch.setenv("SCRAPE_MIN_DELAY_MS", "750")
+        monkeypatch.setenv("SCRAPE_MAX_DELAY_MS", "2250")
+        pool = _stub_pool()
+        client = ProxyClient(pool, anonymity_required=False)
+
+        assert client._min_delay_ms == 750
+        assert client._max_delay_ms == 2250
+
+    def test_delay_zero_bounds_skip_sleep(self):
+        pool = _stub_pool()
+        client = ProxyClient(pool, anonymity_required=False, min_delay_ms=0, max_delay_ms=0)
+
+        with (
+            patch("workers.shared.proxy_client.time.sleep") as mock_sleep,
+            patch("httpx.Client") as MockClient,
+        ):
+            MockClient.return_value.__enter__.return_value.request.return_value = self._ok_response()
+            client.get("http://t")
+
+        mock_sleep.assert_not_called()
+
+    def test_default_bounds_when_env_unset(self, monkeypatch):
+        monkeypatch.delenv("SCRAPE_MIN_DELAY_MS", raising=False)
+        monkeypatch.delenv("SCRAPE_MAX_DELAY_MS", raising=False)
+        pool = _stub_pool()
+        client = ProxyClient(pool, anonymity_required=False)
+
+        assert client._min_delay_ms == DEFAULT_MIN_DELAY_MS
+        assert client._max_delay_ms == DEFAULT_MAX_DELAY_MS
