@@ -6,9 +6,11 @@ import type {
   ScraperHealthListResponse,
   ScraperHealthStatus,
 } from '../api/types';
-import { Alert, Card } from '../design-system/components';
+import { Alert, Button, Card } from '../design-system/components';
 import { formatDateTimePt } from '../dossiers/dossier-present';
 import '../dossiers/dossiers-pages.css';
+
+import { ScrapersHistoryModal } from './ScrapersHistoryModal';
 
 const REFRESH_INTERVAL_MS = 30_000;
 
@@ -72,6 +74,7 @@ export function ScrapersHealthPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
   const refreshTimer = useRef<number | null>(null);
 
   const fetchHealth = useCallback(async () => {
@@ -184,19 +187,31 @@ export function ScrapersHealthPage() {
       ) : (
         <div className="scrapers-grid" role="list">
           {items.map((item) => (
-            <ScraperHealthCard key={item.name} item={item} />
+            <ScraperHealthCard
+              key={item.name}
+              item={item}
+              onShowHistory={() => setHistoryFor(item.name)}
+            />
           ))}
         </div>
       )}
+
+      {historyFor !== null ? (
+        <ScrapersHistoryModal
+          sourceName={historyFor}
+          onClose={() => setHistoryFor(null)}
+        />
+      ) : null}
     </main>
   );
 }
 
 interface ScraperHealthCardProps {
   item: ScraperHealthItem;
+  onShowHistory: () => void;
 }
 
-function ScraperHealthCard({ item }: ScraperHealthCardProps) {
+function ScraperHealthCard({ item, onShowHistory }: ScraperHealthCardProps) {
   return (
     <article className={cardAccentClass(item.status)} role="listitem">
       <header className="scrapers-card__head">
@@ -225,6 +240,16 @@ function ScraperHealthCard({ item }: ScraperHealthCardProps) {
           <dd>{item.lastFailureReason ?? '—'}</dd>
         </div>
       </dl>
+      <footer className="scrapers-card__foot">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={onShowHistory}
+        >
+          Ver histórico
+        </Button>
+      </footer>
     </article>
   );
 }

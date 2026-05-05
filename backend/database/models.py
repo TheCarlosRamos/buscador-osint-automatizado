@@ -470,3 +470,41 @@ class Source(Base):
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class ScraperHealthHistory(Base):
+    """Time-series sample of ``Source`` telemetry for the history dashboard (#189).
+
+    The Beat job :func:`src.queue.tasks.sample_scraper_health` writes one row
+    per active+checked source every 5 minutes; the prune sweep
+    :func:`src.queue.tasks.prune_scraper_health_history` keeps the table to a
+    90-day window. Reads come from ``GET /api/scrapers/health?history=true``
+    (paginated, latest-first per source).
+
+    Columns mirror the live telemetry on ``Source`` rather than referencing
+    them — a sample is a *value* at a moment in time, not a pointer to the
+    current row, so renaming a status code on ``Source`` later must not
+    rewrite history. ``ON DELETE CASCADE`` on the FK is intentional: history
+    has no value once its source is gone (cf. ``collection_results``
+    RESTRICT, where chain-of-custody must outlive a source removal).
+    """
+
+    __tablename__ = "scraper_health_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), nullable=False)
+    sampled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    health_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    success_rate: Mapped[float | None] = mapped_column(Numeric(5, 4), nullable=True)
+    avg_latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    source: Mapped[Source] = relationship("Source")
+
+    __table_args__ = (
+        Index(
+            "ix_scraper_health_history_source_sampled",
+            "source_id",
+            "sampled_at",
+        ),
+    )

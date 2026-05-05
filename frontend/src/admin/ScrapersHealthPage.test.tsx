@@ -2,7 +2,7 @@
  * Issue #179 — ScrapersHealthPage component coverage.
  */
 
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,13 +14,14 @@ import { ScrapersHealthPage } from './ScrapersHealthPage';
 
 vi.mock('../api/scrapers', () => ({
   listScraperHealth: vi.fn(),
+  listScraperHealthHistory: vi.fn(),
 }));
 
 vi.mock('../auth/use-inactivity-timeout', () => ({
   useInactivityTimeout: () => undefined,
 }));
 
-import { listScraperHealth } from '../api/scrapers';
+import { listScraperHealth, listScraperHealthHistory } from '../api/scrapers';
 
 function makeItem(overrides: Partial<ScraperHealthItem> = {}): ScraperHealthItem {
   return {
@@ -63,6 +64,7 @@ describe('ScrapersHealthPage', () => {
     // the two auto-refresh tests opt into fake timers locally.
     vi.useRealTimers();
     vi.mocked(listScraperHealth).mockReset();
+    vi.mocked(listScraperHealthHistory).mockReset();
     setVisibility('visible');
   });
 
@@ -196,6 +198,41 @@ describe('ScrapersHealthPage', () => {
     await waitFor(() => {
       expect(screen.getByText('Erro ao carregar')).toBeInTheDocument();
     });
+  });
+
+  it('opens the history modal for the right source on "Ver histórico" (#189)', async () => {
+    vi.mocked(listScraperHealth).mockResolvedValueOnce(
+      makeResponse([
+        makeItem({ name: 'cnpj-public-registry' }),
+        makeItem({ name: 'social-search-x', status: 'DEGRADED' }),
+      ]),
+    );
+    vi.mocked(listScraperHealthHistory).mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 20,
+      source: 'social-search-x',
+    });
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('social-search-x')).toBeInTheDocument();
+    });
+
+    const socialCard = screen.getByText('social-search-x').closest('article')!;
+    fireEvent.click(within(socialCard).getByRole('button', { name: 'Ver histórico' }));
+
+    await waitFor(() => {
+      expect(listScraperHealthHistory).toHaveBeenCalledWith({
+        source: 'social-search-x',
+        page: 1,
+        pageSize: 20,
+      });
+    });
+    // Modal title surfaces the source name.
+    expect(screen.getByText('Histórico — social-search-x')).toBeInTheDocument();
   });
 
   it('pauses auto-refresh when the tab becomes hidden', async () => {

@@ -568,3 +568,86 @@
   font-size: 14px;
   margin: 0;
 }
+
+.scrapers-card__foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-3);
+}
+
+/* History modal (#189) — wider than the standard admin-modal (520px) so
+   the sparklines have room to breathe; the table below paginates so the
+   modal height stays bounded. */
+.scrapers-history-modal {
+  max-width: 720px;
+}
+
+.scrapers-history-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.scrapers-history-chart__head h3 {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.sparkline {
+  display: block;
+  width: 100%;
+}
+
+.sparkline__line {
+  stroke: var(--color-accent-primary, #4d8cff);
+  stroke-width: 1.5;
+}
+
+.sparkline__empty-label {
+  fill: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.scrapers-history-paginator {
+  align-items: center;
+  border-top: 1px solid var(--color-border-default);
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: 12px;
+  justify-content: space-between;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+}
+
+.scrapers-history-paginator__buttons {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.scrapers-history-table {
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: var(--space-4);
+  width: 100%;
+}
+
+.scrapers-history-table th,
+.scrapers-history-table td {
+  border-bottom: 1px solid var(--color-border-default);
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+}
+
+.scrapers-history-table th {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}

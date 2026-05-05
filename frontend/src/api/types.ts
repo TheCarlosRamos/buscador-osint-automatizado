@@ -274,3 +274,34 @@ export interface ScraperHealthItem {
 export interface ScraperHealthListResponse {
   items: ScraperHealthItem[];
 }
+
+/**
+ * #189 — paginated per-source telemetry samples.
+ *
+ * The Beat job ``src.queue.tasks.sample_scraper_health`` writes one row
+ * every 5 minutes; rows older than 90 days are pruned by
+ * ``prune_scraper_health_history``. The history modal renders a sparkline
+ * over a single page of samples (latest-first), so 1h ≈ 12 points at the
+ * default page_size of 20.
+ */
+export interface ScraperHealthHistoryItem {
+  sampledAt: string;
+  status: ScraperHealthStatus;
+  successRate: number | null;
+  avgLatencyMs: number | null;
+  lastFailureReason: string | null;
+}
+
+export interface ScraperHealthHistoryQuery {
+  source: string;
+  page: number;
+  pageSize: number;
+}
+
+export interface ScraperHealthHistoryListResponse {
+  items: ScraperHealthHistoryItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  source: string;
+}

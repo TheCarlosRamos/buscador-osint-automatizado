@@ -88,6 +88,99 @@ def data_retention_purge() -> dict[str, object]:
     return summary
 
 
+# Retention window for ``scraper_health_history``. 90d is the upper bound the
+# issue suggests; longer ranges aren't worth the row count (~260k at 5-min
+# cadence × 10 sources × 90d) and shorter would defeat the "are we getting
+# worse over time?" question the dashboard exists to answer.
+SCRAPER_HEALTH_HISTORY_RETENTION_DAYS = 90
+
+
+def sample_scraper_health_session(session) -> dict[str, int]:
+    """Pure-function sampler — snapshot ``Source`` telemetry into history (#189).
+
+    Returns ``{"sampled": ..., "skipped": ...}``. Caller is responsible for
+    committing the session; we only ``add()`` rows here so unit tests can
+    inspect the state pre-commit if needed.
+
+    Skips sources whose ``last_check_at`` is NULL — a never-scraped source
+    has no telemetry to record, so a sample would be all-NULLs and add
+    noise to the history chart.
+    """
+    from sqlalchemy import select  # noqa: PLC0415
+
+    from database.models import ScraperHealthHistory, Source  # noqa: PLC0415
+
+    sampled = 0
+    skipped = 0
+    rows = list(session.execute(select(Source)).scalars())
+    for src in rows:
+        if src.last_check_at is None:
+            skipped += 1
+            continue
+        session.add(
+            ScraperHealthHistory(
+                source_id=src.id,
+                health_status=src.health_status,
+                success_rate=src.success_rate,
+                avg_latency_ms=src.avg_latency_ms,
+                last_failure_reason=src.last_failure_reason,
+            )
+        )
+        sampled += 1
+    return {"sampled": sampled, "skipped": skipped}
+
+
+def prune_scraper_health_history_session(session, *, cutoff) -> int:
+    """Pure-function prune — delete history rows older than ``cutoff``.
+
+    Returns the deleted row count. Caller commits.
+    """
+    from sqlalchemy import delete  # noqa: PLC0415
+
+    from database.models import ScraperHealthHistory  # noqa: PLC0415
+
+    result = session.execute(delete(ScraperHealthHistory).where(ScraperHealthHistory.sampled_at < cutoff))
+    return int(result.rowcount or 0)
+
+
+@shared_task(name="src.queue.tasks.sample_scraper_health")
+def sample_scraper_health() -> dict[str, int]:
+    """Snapshot live ``Source`` telemetry into ``scraper_health_history`` (#189).
+
+    Runs every 5 minutes via Beat. Thin Celery wrapper around
+    :func:`sample_scraper_health_session`.
+    """
+    from database.connection import SessionLocal  # noqa: PLC0415
+
+    with SessionLocal() as session:
+        summary = sample_scraper_health_session(session)
+        session.commit()
+
+    logger.info("sample_scraper_health_completed", **summary)
+    return summary
+
+
+@shared_task(name="src.queue.tasks.prune_scraper_health_history")
+def prune_scraper_health_history() -> dict[str, int]:
+    """Drop ``scraper_health_history`` rows older than 90 days (#189).
+
+    Daily at 03:15 UTC — off-peak vs. the 02:00 retention purge and the
+    03:00 TSA expiry monitor. Thin Celery wrapper around
+    :func:`prune_scraper_health_history_session`.
+    """
+    from datetime import UTC, datetime, timedelta  # noqa: PLC0415
+
+    from database.connection import SessionLocal  # noqa: PLC0415
+
+    cutoff = datetime.now(UTC) - timedelta(days=SCRAPER_HEALTH_HISTORY_RETENTION_DAYS)
+    with SessionLocal() as session:
+        deleted = prune_scraper_health_history_session(session, cutoff=cutoff)
+        session.commit()
+
+    logger.info("prune_scraper_health_history_completed", deleted=deleted, cutoff=cutoff.isoformat())
+    return {"deleted": deleted}
+
+
 @shared_task(name="src.queue.tasks.monitor_queue_depth_growth")
 def monitor_queue_depth_growth() -> dict[str, object]:
     """Trip a Wazuh alert when a queue stays above threshold and keeps growing (#148).

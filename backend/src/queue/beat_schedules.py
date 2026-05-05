@@ -36,4 +36,20 @@ BEAT_SCHEDULE = {
         "schedule": crontab(hour=3, minute=0),
         "options": {"queue": "default"},
     },
+    # Per-source telemetry sampling for the history dashboard (#189). 5-min
+    # cadence matches ``health-check-scrapers`` so a viewer correlating the
+    # two sees aligned grids; ~260k rows / 90d at 10 sources is comfortable.
+    "sample-scraper-health": {
+        "task": "src.queue.tasks.sample_scraper_health",
+        "schedule": interval_schedule(run_every=300.0),
+        "options": {"queue": "default"},
+    },
+    # Retention sweep for ``scraper_health_history`` (#189). 03:15 UTC —
+    # off-peak slot that avoids 02:00 (data retention) and 03:00 (TSA cert
+    # expiry monitor).
+    "prune-scraper-health-history": {
+        "task": "src.queue.tasks.prune_scraper_health_history",
+        "schedule": crontab(hour=3, minute=15),
+        "options": {"queue": "default"},
+    },
 }

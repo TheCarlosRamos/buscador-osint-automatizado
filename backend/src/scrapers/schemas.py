@@ -49,3 +49,39 @@ class ScraperHealthListResponse(BaseModel):
     """
 
     items: list[ScraperHealthItemResponse]
+
+
+class ScraperHealthHistoryItemResponse(BaseModel):
+    """One historical telemetry sample for a single source (issue #189).
+
+    Mirrors the snapshot fields ``Source`` carries today, plus a
+    ``sampled_at`` timestamp the Beat job stamps when it copied the row.
+    Distinct schema from the snapshot because the field is ``sampled_at``
+    here vs. ``last_check_at`` on the live row — the former is when *we*
+    sampled, the latter is when the scraper *itself* last ran.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    sampled_at: datetime
+    status: str = Field(description="One of UNKNOWN / ACTIVE / DEGRADED / BROKEN.")
+    success_rate: float | None = None
+    avg_latency_ms: int | None = None
+    last_failure_reason: str | None = None
+
+
+class ScraperHealthHistoryListResponse(BaseModel):
+    """Paginated envelope for ``GET /api/scrapers/health?history=true&source=...`` (#189).
+
+    Mirrors the pagination convention used by ``GET /api/audit-logs`` and
+    ``GET /api/auth/admin/users``: ``items`` + ``total`` + ``page`` +
+    ``page_size``. ``source`` is echoed back so the client doesn't need to
+    track which request a stale response belonged to (the modal can switch
+    sources before the previous fetch returns).
+    """
+
+    items: list[ScraperHealthHistoryItemResponse]
+    total: int
+    page: int
+    page_size: int
+    source: str
