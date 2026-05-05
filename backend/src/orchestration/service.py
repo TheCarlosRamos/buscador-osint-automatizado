@@ -33,10 +33,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from database.models import AuditLog, Search, User
+from database.models import AuditLog, Dossier, Inquiry, Search, SearchCriterion, User
 from src.audit import record_audit
 from src.dossier import preparar_dados_para_relatorio
 from src.events import EventType, publish_event
@@ -67,6 +67,7 @@ __all__ = [
     "get_search_results",
     "get_search_status",
     "handle_partial_completion",
+    "list_searches",
     "start_search",
 ]
 
@@ -454,3 +455,114 @@ def handle_partial_completion(
         },
     )
     return search
+
+
+# Backend ``Search.status`` lifecycle: ``running`` → ``dispatched`` →
+# (``completed`` | ``partial`` | ``failed``). The list endpoint surfaces
+# the raw value; the frontend maps it to user-facing copy. Filter input
+# is validated against this set so a typo yields 422 rather than an
+# empty list that looks like "no matches".
+_VALID_SEARCH_STATUS_FILTERS: frozenset[str] = frozenset({"running", "dispatched", "completed", "partial", "failed"})
+
+
+def list_searches(
+    db: Session,
+    *,
+    requester_id: int,
+    requester_role: str,
+    requester_team_id: int | None = None,
+    page: int = 1,
+    page_size: int = 20,
+    sort_direction: str = "desc",
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    inquiry_number: str | None = None,
+    status_filter: str | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Paginated, RBAC-filtered search list (#176).
+
+    RBAC scope mirrors :func:`src.dossier.service.list_dossiers` (#163):
+
+    - ``INVESTIGATOR`` — only searches where ``Search.created_by == requester_id``.
+    - ``SUPERVISOR`` — own + any search whose creator shares the
+      requester's ``team_id``. SUPERVISOR with ``team_id=None`` falls
+      back to own-only (defensive default — a misconfigured account
+      never accidentally exposes other agents' work).
+    - ``ADMINISTRATOR`` — all searches.
+
+    Returns ``(items, total)`` shaped for :class:`SearchListItemResponse`
+    plus the total row count for pagination metadata. Each item carries
+    the dossier id (when one exists) so the frontend can render a
+    deep-link to ``/dossiers/{id}``.
+    """
+    if page < 1 or page_size < 1 or page_size > 200:
+        raise ValueError(f"invalid_pagination:page={page}, page_size={page_size}")
+
+    where_clauses: list[Any] = []
+
+    # RBAC scope (must mirror the dossier list rules so visibility stays
+    # consistent across resource lists for the same role).
+    if requester_role == "INVESTIGATOR":
+        where_clauses.append(Search.created_by == requester_id)
+    elif requester_role == "SUPERVISOR":
+        if requester_team_id is None:
+            where_clauses.append(Search.created_by == requester_id)
+        else:
+            where_clauses.append(or_(User.team_id == requester_team_id, Search.created_by == requester_id))
+    # ADMINISTRATOR — no scope clause.
+
+    if date_from is not None:
+        where_clauses.append(Search.created_at >= date_from)
+    if date_to is not None:
+        where_clauses.append(Search.created_at <= date_to)
+    if inquiry_number:
+        where_clauses.append(Inquiry.code.ilike(f"%{inquiry_number}%"))
+    if status_filter:
+        # Validation belongs to the router (so the API can return a
+        # typed 422); the service trusts the value but constrains it
+        # with a defensive equality check anyway.
+        where_clauses.append(Search.status == status_filter)
+
+    count_stmt = (
+        select(func.count(Search.id))
+        .select_from(Search)
+        .join(Inquiry, Inquiry.id == Search.inquiry_id, isouter=True)
+        .join(User, User.id == Search.created_by, isouter=True)
+        .where(*where_clauses)
+    )
+    total = int(db.execute(count_stmt).scalar_one())
+
+    order = Search.created_at.asc() if sort_direction == "asc" else Search.created_at.desc()
+    page_stmt = (
+        select(Search, Inquiry, User.name, Dossier.id)
+        .join(Inquiry, Inquiry.id == Search.inquiry_id, isouter=True)
+        .join(User, User.id == Search.created_by, isouter=True)
+        .join(Dossier, Dossier.search_id == Search.id, isouter=True)
+        .where(*where_clauses)
+        .order_by(order, Search.id.desc())
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    )
+
+    rows = db.execute(page_stmt).all()
+
+    # Per-row criteria values. N+1 over a bounded page (≤200) — same
+    # trade-off the dossier list makes; keeps the SQL straightforward.
+    items: list[dict[str, Any]] = []
+    for search, inquiry, agent_name, dossier_id in rows:
+        criteria_values = list(
+            db.execute(select(SearchCriterion.criterion_value).where(SearchCriterion.search_id == search.id)).scalars()
+        )
+        items.append(
+            {
+                "id": search.id,
+                "inquiry_number": inquiry.code if inquiry else "",
+                "search_terms": criteria_values,
+                "status": search.status,
+                "created_at": search.created_at,
+                "created_by_agent_name": agent_name or "",
+                "dossier_id": dossier_id,
+            }
+        )
+
+    return items, total

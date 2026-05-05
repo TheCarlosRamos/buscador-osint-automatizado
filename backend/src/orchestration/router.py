@@ -14,13 +14,16 @@ Exposes the writer + reader sides of the search lifecycle:
 from __future__ import annotations
 
 import os
+from datetime import datetime
+from typing import Annotated
 
 import redis as redis_lib
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from database.models import Search, User
+from src.audit import record_audit
 from src.auth.dependencies import get_db, require_role
 from src.core.config import RedisSettings
 from src.orchestration.rate_limiter import (
@@ -28,8 +31,14 @@ from src.orchestration.rate_limiter import (
     ConcurrencyRateLimiter,
     RateLimitExceeded,
 )
-from src.orchestration.schemas import CreateSearchRequest, SearchAcceptedResponse
+from src.orchestration.schemas import (
+    CreateSearchRequest,
+    SearchAcceptedResponse,
+    SearchListItemResponse,
+    SearchListResponse,
+)
 from src.orchestration.service import (
+    _VALID_SEARCH_STATUS_FILTERS,  # noqa: PLC2701
     InvalidCPFError,
     InvalidInquiryNumberError,
     ResultsNotReadyError,
@@ -37,6 +46,7 @@ from src.orchestration.service import (
     UnknownSearchError,
     get_search_results,
     get_search_status,
+    list_searches,
     start_search,
 )
 from src.orchestration.validators import validate_inquiry_number
@@ -148,6 +158,81 @@ def start_search_endpoint(
         status_url=f"/api/searches/{search_id}/status",
         stream_url=f"/api/events/stream?search_id={search_id}",
         in_flight=in_flight if in_flight else None,
+    )
+
+
+@router.get("/api/searches", response_model=SearchListResponse)
+def list_searches_endpoint(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(_require_investigator),
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 20,
+    sort_direction: Annotated[str, Query(pattern="^(asc|desc)$")] = "desc",
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    inquiry_number: str | None = None,
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+) -> SearchListResponse:
+    """Paginated search list with role-scoped visibility (#176).
+
+    Mirrors :func:`src.dossier.router.list_dossiers_endpoint`. The
+    INVESTIGATOR / SUPERVISOR / ADMINISTRATOR scope rule is implemented
+    by :func:`src.orchestration.service.list_searches` so the WHERE
+    clause is the single source of truth — no per-row check needed.
+    Writes a ``searches.list_viewed`` audit row with the active filter
+    set so a misuse pattern (e.g. someone repeatedly listing other
+    teams) shows up in the audit trail.
+    """
+    if status_filter is not None and status_filter not in _VALID_SEARCH_STATUS_FILTERS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"invalid_status:{status_filter}",
+        )
+
+    user_role = user.role.value if hasattr(user.role, "value") else user.role
+    items, total = list_searches(
+        db,
+        requester_id=user.id,
+        requester_role=user_role,
+        requester_team_id=user.team_id,
+        page=page,
+        page_size=page_size,
+        sort_direction=sort_direction,
+        date_from=date_from,
+        date_to=date_to,
+        inquiry_number=inquiry_number,
+        status_filter=status_filter,
+    )
+
+    record_audit(
+        db,
+        action="searches.list_viewed",
+        target_table="searches",
+        target_id=None,
+        user_id=user.id,
+        ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+        details={
+            "requester_role": user_role,
+            "page": page,
+            "page_size": page_size,
+            "filters": {
+                "date_from": date_from.isoformat() if date_from else None,
+                "date_to": date_to.isoformat() if date_to else None,
+                "inquiry_number": inquiry_number,
+                "status": status_filter,
+            },
+            "total": total,
+        },
+    )
+    db.commit()
+
+    return SearchListResponse(
+        items=[SearchListItemResponse.model_validate(item) for item in items],
+        total=total,
+        page=page,
+        page_size=page_size,
     )
 
 

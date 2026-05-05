@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -61,3 +62,34 @@ class SearchAcceptedResponse(BaseModel):
         ),
     )
     details: dict[str, Any] = Field(default_factory=dict)
+
+
+class SearchListItemResponse(BaseModel):
+    """One row in the paginated ``GET /api/searches`` envelope (#176)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    inquiry_number: str
+    search_terms: list[str]
+    status: str
+    created_at: datetime
+    created_by_agent_name: str
+    dossier_id: int | None = Field(
+        default=None,
+        description=(
+            "If the search has produced a dossier, the dossier's id. "
+            "The frontend uses this to render a deep-link to /dossiers/{id}."
+        ),
+    )
+
+
+class SearchListResponse(BaseModel):
+    """Paginated envelope for ``GET /api/searches``. Mirrors the dossier
+    list envelope so the frontend's ``mapRealListEnvelope`` shape is
+    consistent across resource lists."""
+
+    items: list[SearchListItemResponse]
+    total: int
+    page: int
+    page_size: int

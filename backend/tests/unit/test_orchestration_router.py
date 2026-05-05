@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from database.connection import Base
-from database.models import Inquiry, User
+from database.models import AuditLog, Dossier, Inquiry, Search, Team, User
 from src.auth.dependencies import get_current_user, get_db
 from src.main import create_app
 from src.orchestration.rate_limiter import ConcurrencyRateLimiter
@@ -301,3 +301,271 @@ class TestGetSearchResults:
 
         response = client.get(f"/api/searches/{foreign_id}/results")
         assert response.status_code == 403
+
+
+@pytest.fixture
+def list_app_client() -> Iterator[tuple[TestClient, sessionmaker, dict[str, int]]]:
+    """Multi-user fixture for the GET /api/searches RBAC matrix (#176).
+
+    Seeds two teams and four users (one INVESTIGATOR per team, one
+    SUPERVISOR on team A, one ADMINISTRATOR with no team), plus four
+    searches owned by varied combinations so each role's visibility can
+    be asserted. The "current user" is swappable by patching the
+    ``get_current_user`` override directly.
+    """
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False, future=True)
+
+    def _override_get_db() -> Iterator[Session]:
+        session = SessionLocal()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    seed = SessionLocal()
+    team_a = Team(name="Team A")
+    team_b = Team(name="Team B")
+    seed.add_all([team_a, team_b])
+    seed.flush()
+
+    investigator_a = User(
+        name="Investigator A",
+        email="inv-a@example.com",
+        password_hash="x",
+        role="INVESTIGATOR",
+        status="active",
+        team_id=team_a.id,
+    )
+    investigator_b = User(
+        name="Investigator B",
+        email="inv-b@example.com",
+        password_hash="x",
+        role="INVESTIGATOR",
+        status="active",
+        team_id=team_b.id,
+    )
+    supervisor_a = User(
+        name="Supervisor A",
+        email="sup-a@example.com",
+        password_hash="x",
+        role="SUPERVISOR",
+        status="active",
+        team_id=team_a.id,
+    )
+    administrator = User(
+        name="Administrator",
+        email="admin@example.com",
+        password_hash="x",
+        role="ADMINISTRATOR",
+        status="active",
+        team_id=None,
+    )
+    seed.add_all([investigator_a, investigator_b, supervisor_a, administrator])
+    seed.flush()
+
+    inquiry = Inquiry(code="INQ-LIST-RBAC")
+    seed.add(inquiry)
+    seed.flush()
+
+    # Three searches across two teams + one ownerless ADMIN-created row.
+    search_inv_a = Search(inquiry_id=inquiry.id, query="alpha", created_by=investigator_a.id, status="completed")
+    search_inv_b = Search(inquiry_id=inquiry.id, query="bravo", created_by=investigator_b.id, status="dispatched")
+    search_sup_a = Search(inquiry_id=inquiry.id, query="charlie", created_by=supervisor_a.id, status="failed")
+    search_admin = Search(inquiry_id=inquiry.id, query="delta", created_by=administrator.id, status="running")
+    seed.add_all([search_inv_a, search_inv_b, search_sup_a, search_admin])
+    seed.flush()
+
+    # Attach a dossier to one investigator-A search to verify the
+    # deep-link column comes through.
+    seed.add(
+        Dossier(
+            search_id=search_inv_a.id,
+            generated_by=investigator_a.id,
+            status="FINAL",
+            classification="PUBLIC",
+            size_bytes=10,
+            storage_path="path/x",
+            sha256="0" * 64,
+        )
+    )
+    seed.commit()
+
+    user_ids = {
+        "investigator_a": investigator_a.id,
+        "investigator_b": investigator_b.id,
+        "supervisor_a": supervisor_a.id,
+        "administrator": administrator.id,
+    }
+    search_ids = {
+        "search_inv_a": search_inv_a.id,
+        "search_inv_b": search_inv_b.id,
+        "search_sup_a": search_sup_a.id,
+        "search_admin": search_admin.id,
+    }
+    seed.close()
+
+    current_user_id = {"value": user_ids["investigator_a"]}
+
+    def _override_current_user() -> User:
+        s = SessionLocal()
+        try:
+            user = s.get(User, current_user_id["value"])
+            assert user is not None
+            return user
+        finally:
+            s.close()
+
+    app = create_app()
+    app.dependency_overrides[get_db] = _override_get_db
+    app.dependency_overrides[get_current_user] = _override_current_user
+
+    client = TestClient(app)
+
+    def _set_current(role_key: str) -> None:
+        current_user_id["value"] = user_ids[role_key]
+
+    client.set_current_user = _set_current  # type: ignore[attr-defined]
+
+    try:
+        yield client, SessionLocal, {**user_ids, **search_ids}
+    finally:
+        client.close()
+        engine.dispose()
+
+
+@pytest.mark.unit
+class TestListSearches:
+    """Coverage for ``GET /api/searches`` (#176)."""
+
+    def test_investigator_sees_only_own_searches(self, list_app_client):
+        client, _, ids = list_app_client
+        client.set_current_user("investigator_a")
+
+        response = client.get("/api/searches")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["total"] == 1
+        assert {row["id"] for row in body["items"]} == {ids["search_inv_a"]}
+
+    def test_supervisor_sees_own_plus_same_team(self, list_app_client):
+        client, _, ids = list_app_client
+        client.set_current_user("supervisor_a")
+
+        response = client.get("/api/searches")
+        assert response.status_code == 200
+        body = response.json()
+        # Investigator A is on the same team; investigator B is on team B.
+        visible = {row["id"] for row in body["items"]}
+        assert ids["search_inv_a"] in visible
+        assert ids["search_sup_a"] in visible
+        assert ids["search_inv_b"] not in visible
+        assert ids["search_admin"] not in visible
+
+    def test_administrator_sees_everything(self, list_app_client):
+        client, _, ids = list_app_client
+        client.set_current_user("administrator")
+
+        response = client.get("/api/searches")
+        assert response.status_code == 200
+        assert response.json()["total"] == 4
+
+    def test_pagination_envelope_shape(self, list_app_client):
+        client, _, _ = list_app_client
+        client.set_current_user("administrator")
+
+        response = client.get("/api/searches?page=1&page_size=2")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["page"] == 1
+        assert body["page_size"] == 2
+        assert len(body["items"]) == 2
+        assert body["total"] == 4
+
+    def test_inquiry_number_filter_substring_match(self, list_app_client):
+        client, _, _ = list_app_client
+        client.set_current_user("administrator")
+
+        response = client.get("/api/searches?inquiry_number=LIST-RBAC")
+        assert response.status_code == 200
+        assert response.json()["total"] == 4
+
+        response = client.get("/api/searches?inquiry_number=NOPE")
+        assert response.status_code == 200
+        assert response.json()["total"] == 0
+
+    def test_status_filter_invalid_returns_422(self, list_app_client):
+        client, _, _ = list_app_client
+        client.set_current_user("administrator")
+
+        response = client.get("/api/searches?status=bogus")
+        assert response.status_code == 422
+        assert "invalid_status" in response.json()["detail"]
+
+    def test_status_filter_completed_returns_only_completed(self, list_app_client):
+        client, _, ids = list_app_client
+        client.set_current_user("administrator")
+
+        response = client.get("/api/searches?status=completed")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["total"] == 1
+        assert body["items"][0]["id"] == ids["search_inv_a"]
+
+    def test_dossier_id_present_when_search_has_dossier(self, list_app_client):
+        client, _, ids = list_app_client
+        client.set_current_user("administrator")
+
+        response = client.get("/api/searches")
+        assert response.status_code == 200
+        rows_by_id = {row["id"]: row for row in response.json()["items"]}
+        assert rows_by_id[ids["search_inv_a"]]["dossier_id"] is not None
+        assert rows_by_id[ids["search_inv_b"]]["dossier_id"] is None
+
+    def test_writes_searches_list_viewed_audit_row(self, list_app_client):
+        client, SessionLocal, _ = list_app_client
+        client.set_current_user("supervisor_a")
+
+        response = client.get("/api/searches?status=completed")
+        assert response.status_code == 200
+
+        s = SessionLocal()
+        try:
+            rows = s.query(AuditLog).filter(AuditLog.action == "searches.list_viewed").all()
+            assert len(rows) == 1
+            payload = rows[0].payload
+            assert payload["filters"]["status"] == "completed"
+            assert payload["requester_role"] == "SUPERVISOR"
+            assert payload["page"] == 1
+        finally:
+            s.close()
+
+    def test_supervisor_with_no_team_falls_back_to_own_only(self, list_app_client):
+        client, SessionLocal, ids = list_app_client
+
+        # Strip the supervisor's team_id so the defensive own-only
+        # fallback kicks in.
+        s = SessionLocal()
+        try:
+            sup = s.get(User, ids["supervisor_a"])
+            assert sup is not None
+            sup.team_id = None
+            s.commit()
+        finally:
+            s.close()
+
+        client.set_current_user("supervisor_a")
+        response = client.get("/api/searches")
+        assert response.status_code == 200
+        visible = {row["id"] for row in response.json()["items"]}
+        assert visible == {ids["search_sup_a"]}

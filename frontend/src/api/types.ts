@@ -112,3 +112,46 @@ export interface DossierListResponse {
   page: number;
   pageSize: number;
 }
+
+/**
+ * #176 — investigator's own searches list.
+ *
+ * Backend ``Search.status`` lifecycle: ``running`` → ``dispatched`` →
+ * (``completed`` | ``partial`` | ``failed``). Surfaced verbatim so the
+ * UI can render a status badge per row; the user-facing label is
+ * computed in the page component, not here.
+ */
+export type SearchStatus =
+  | 'running'
+  | 'dispatched'
+  | 'completed'
+  | 'partial'
+  | 'failed';
+
+export interface SearchListItem {
+  id: number;
+  inquiryNumber: string;
+  searchTerms: string[];
+  status: SearchStatus;
+  createdAt: string;
+  createdByAgentName: string;
+  /** Populated when a dossier exists for the search; deep-link target. */
+  dossierId: number | null;
+}
+
+export interface SearchListQuery {
+  page: number;
+  pageSize: number;
+  sortDirection: 'asc' | 'desc';
+  dateFrom?: string;
+  dateTo?: string;
+  inquiryNumber?: string;
+  status?: SearchStatus | '';
+}
+
+export interface SearchListResponse {
+  items: SearchListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
