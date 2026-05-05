@@ -80,6 +80,49 @@ jobs:
           path: bandit-report.json
           retention-days: 30
 
+  secret-scan:
+    name: Secret & PKCS12 Scan
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Block PKCS12 / keystore files in PR diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          matches=$(git diff --name-only --diff-filter=ACMR "${BASE_SHA}..${HEAD_SHA}" \
+            | grep -Ei '\.(pfx|p12|jks|keystore)$' || true)
+          if [ -n "$matches" ]; then
+            echo "::error::Key material files cannot be committed (see issue #94):"
+            echo "$matches" | sed 's/^/::error::  - /'
+            exit 1
+          fi
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          version="8.30.1"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" \
+            | tar -xz -C /tmp gitleaks
+          sudo install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Scan PR diff for secrets
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gitleaks detect \
+            --no-banner \
+            --redact \
+            --verbose \
+            --log-opts="${BASE_SHA}..${HEAD_SHA}"
+
   dependency-audit:
     name: Safety Dependency Check
     runs-on: ubuntu-latest
