@@ -123,13 +123,41 @@ class DossierSourceItemResponse(BaseModel):
     status: str
 
 
+class DossierPersonItemResponse(BaseModel):
+    """One person row carried by ``GET /api/dossiers/{id}`` (#220).
+
+    Wire shape mirrors :func:`src.persons.service.list_persons_for_search_results`
+    so the same backend helper feeds both this surface and the live
+    ``GET /api/searches/{id}/results`` (#56). Frontend reuses
+    ``PersonResult`` after a single snake→camel mapping pass.
+    """
+
+    id: int
+    full_name_normalized: str
+    first_name: str | None = None
+    surname: str | None = None
+    names_aliases: list[str]
+    phones: list[str]
+    emails: list[str]
+    addresses: list[str]
+    confidence_score: float
+    # Defaults to ``[]`` so this schema validates whether or not #221
+    # (which makes ``list_persons_for_search_results`` populate
+    # ``sources``) has landed yet. Once both PRs merge the helper sets
+    # the array unconditionally; before that the field is empty here
+    # but the contract still holds for the consumer.
+    sources: list[str] = []
+    created_at: datetime
+
+
 class DossierDetailResponse(BaseModel):
-    """Detail view for ``GET /api/dossiers/{dossier_id}`` (#65).
+    """Detail view for ``GET /api/dossiers/{dossier_id}`` (#65, #220).
 
     Composed by joining ``Dossier`` with its ``Search``, ``Inquiry``,
     ``SearchCriterion``, ``User`` (the generating agent),
-    ``Evidence`` (filtered to ``read_only=True``), and per-source
-    ``CollectionResult`` rows.
+    ``Evidence`` (filtered to ``read_only=True``), per-source
+    ``CollectionResult`` rows, and (#220) the ETL ``Person`` rows
+    keyed off ``Dossier.search_id``.
     """
 
     id: int
@@ -144,6 +172,10 @@ class DossierDetailResponse(BaseModel):
     created_by_agent_name: str
     evidence_items: list[DossierEvidenceItemResponse]
     sources: list[DossierSourceItemResponse]
+    # Issue #220 — persons resolved by the ETL pipeline for the
+    # dossier's parent search. Always present (empty when the search
+    # never produced a Person row).
+    persons: list[DossierPersonItemResponse]
 
 
 class DossierDownloadResponse(BaseModel):

@@ -3,6 +3,7 @@ import type {
   DossierEvidenceItem,
   DossierSourceItem,
   DossierStatus,
+  PersonResult,
   SourceConsultStatus,
 } from './types';
 
@@ -105,6 +106,63 @@ function buildSources(row: number): DossierSourceItem[] {
   });
 }
 
+/**
+ * Issue #220 — synthesised entities-extracted rows so the dossier-detail
+ * Playwright baselines exercise the same confidence-band rendering the
+ * search-results page does. ``row`` cycles the persons across dossiers
+ * so adjacent rows render visibly different content.
+ */
+function buildPersons(row: number): PersonResult[] {
+  const seedDate = '2026-04-28T14:30:00.000Z';
+  const catalog: PersonResult[] = [
+    {
+      id: 9001,
+      fullName: 'João da Silva',
+      firstName: 'João',
+      surname: 'Silva',
+      aliases: ['João S.'],
+      phones: ['(61) 99999-1234'],
+      emails: ['joao@example.com'],
+      addresses: [],
+      confidenceScore: 0.94,
+      sources: ['dodf', 'receita federal', 'jusbrasil'],
+      createdAt: seedDate,
+    },
+    {
+      id: 9002,
+      fullName: 'Maria Souza',
+      firstName: 'Maria',
+      surname: 'Souza',
+      aliases: [],
+      phones: [],
+      emails: ['maria@example.com'],
+      addresses: [],
+      confidenceScore: 0.62,
+      sources: ['dodf'],
+      createdAt: seedDate,
+    },
+    {
+      id: 9003,
+      fullName: 'Anônimo',
+      firstName: null,
+      surname: null,
+      aliases: [],
+      phones: [],
+      emails: [],
+      addresses: [],
+      confidenceScore: 0.18,
+      sources: [],
+      createdAt: seedDate,
+    },
+  ];
+  // Every fourth dossier has no persons — exercises the empty-state
+  // copy on the same panel so a regression in that branch is caught.
+  if (row % 4 === 3) {
+    return [];
+  }
+  return catalog;
+}
+
 export function buildMockDossierDetails(count: number): MockDossierRecord[] {
   return Array.from({ length: count }, (_, i) => {
     const id = `dos-${String(i + 1).padStart(4, '0')}`;
@@ -132,6 +190,7 @@ export function buildMockDossierDetails(count: number): MockDossierRecord[] {
       generatedById: MOCK_OWNER_CYCLE[i % MOCK_OWNER_CYCLE.length],
       evidenceItems: buildEvidence(id, 2 + (i % 3)),
       sources: buildSources(i),
+      persons: buildPersons(i),
     };
   });
 }

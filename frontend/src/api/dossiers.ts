@@ -23,6 +23,7 @@ import type {
   DossierListQuery,
   DossierListResponse,
   DossierStatus,
+  PersonResult,
 } from './types';
 
 // The mock catalogue is statically imported. Vite 8 / rolldown collapses
@@ -242,6 +243,20 @@ interface BackendDossierSourceItem {
   status: string;
 }
 
+interface BackendDossierPerson {
+  id: number;
+  full_name_normalized: string;
+  first_name: string | null;
+  surname: string | null;
+  names_aliases: string[];
+  phones: string[];
+  emails: string[];
+  addresses: string[];
+  confidence_score: number;
+  sources: string[];
+  created_at: string;
+}
+
 interface BackendDossierDetail {
   id: number;
   search_id: number;
@@ -255,6 +270,23 @@ interface BackendDossierDetail {
   created_by_agent_name: string;
   evidence_items: BackendDossierEvidenceItem[];
   sources: BackendDossierSourceItem[];
+  persons?: BackendDossierPerson[];
+}
+
+function mapBackendPerson(item: BackendDossierPerson): PersonResult {
+  return {
+    id: item.id,
+    fullName: item.full_name_normalized,
+    firstName: item.first_name,
+    surname: item.surname,
+    aliases: item.names_aliases ?? [],
+    phones: item.phones ?? [],
+    emails: item.emails ?? [],
+    addresses: item.addresses ?? [],
+    confidenceScore: item.confidence_score,
+    sources: item.sources ?? [],
+    createdAt: item.created_at,
+  };
 }
 
 function mapRealDetail(data: BackendDossierDetail): DossierDetail {
@@ -280,6 +312,7 @@ function mapRealDetail(data: BackendDossierDetail): DossierDetail {
       status: mapBackendSourceStatus(s.status),
       detail: undefined,
     })),
+    persons: (data.persons ?? []).map(mapBackendPerson),
   };
 }
 

@@ -81,6 +81,13 @@ export interface DossierDetail {
   createdByAgentName: string;
   evidenceItems: DossierEvidenceItem[];
   sources: DossierSourceItem[];
+  /**
+   * Issue #220 — ETL-resolved persons for the dossier's parent search.
+   * Always present (empty when the search produced no Person rows).
+   * Reuses ``PersonResult`` so :func:`PersonResultsList` mounts on this
+   * page identically to ``SearchProgressPage``.
+   */
+  persons: PersonResult[];
 }
 
 export interface DossierListItem {

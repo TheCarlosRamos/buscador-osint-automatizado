@@ -23,6 +23,7 @@ from database.models import (
     Dossier,
     Evidence,
     Inquiry,
+    Person,
     Search,
     SearchCriterion,
     Source,
@@ -645,6 +646,78 @@ class TestGetDossierDetail:
         assert len(body["sources"]) == 1
         assert body["sources"][0]["name"] == "Receita Federal"
         assert body["sources"][0]["status"] == "consolidated"
+        # Issue #220 — persons array always present, empty by default.
+        assert body["persons"] == []
+
+    def test_detail_surfaces_persons_with_confidence(self, app_client) -> None:
+        """Issue #220 — ``GET /api/dossiers/{id}`` mirrors the search-results
+        endpoint's ``persons`` array (#56) so the dossier-detail page can
+        render the same confidence-graded entity list via
+        ``PersonResultsList``. The helper
+        :func:`list_persons_for_search_results` is the single source of
+        truth — this test asserts the wire-level shape and the
+        confidence-desc ordering it enforces."""
+        from decimal import Decimal
+
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "ADMINISTRATOR"
+            s.commit()
+
+        dossier_id, search_id, _ = _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-DET-PERSONS",
+            agent_name="Alice Investigator",
+            classification="RESTRICTED",
+            backend_status="FINAL",
+        )
+
+        with SessionLocal() as s:
+            # Insert in non-monotonic order so the test actually proves
+            # the ORDER BY rather than the insertion order coinciding
+            # with desc.
+            s.add_all(
+                [
+                    Person(
+                        search_id=search_id,
+                        full_name_normalized="Maria Souza",
+                        name_dedup_key="maria-souza",
+                        confidence_score=Decimal("0.620"),
+                        emails=["maria@example.com"],
+                    ),
+                    Person(
+                        search_id=search_id,
+                        full_name_normalized="Joao Silva",
+                        name_dedup_key="joao-silva",
+                        confidence_score=Decimal("0.940"),
+                        emails=["joao@example.com"],
+                    ),
+                    Person(
+                        search_id=search_id,
+                        full_name_normalized="Anonimo",
+                        name_dedup_key="anonimo",
+                        confidence_score=Decimal("0.180"),
+                    ),
+                ]
+            )
+            s.commit()
+
+        resp = client.get(f"/api/dossiers/{dossier_id}")
+        assert resp.status_code == 200
+        persons = resp.json()["persons"]
+        assert len(persons) == 3
+        scores = [p["confidence_score"] for p in persons]
+        assert scores == sorted(scores, reverse=True)
+        assert all(isinstance(s, float) for s in scores)
+        # Top row carries the fields the frontend's ``PersonResult``
+        # consumes — full name, emails, and a ``sources`` list (always
+        # present, populated by the helper once #221 lands).
+        top = persons[0]
+        assert top["full_name_normalized"] == "Joao Silva"
+        assert top["emails"] == ["joao@example.com"]
+        assert "sources" in top
+        assert isinstance(top["sources"], list)
 
     def test_404_for_unknown_dossier(self, app_client) -> None:
         client, *_ = app_client

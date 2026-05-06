@@ -535,6 +535,16 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
         for collection_id, source_id, source_name, collection_status in source_rows
     ]
 
+    # Issue #220 — surface ETL Person rows alongside the existing
+    # evidence + sources arrays so the dossier-detail page renders the
+    # same confidence-graded entity list the live progress page does.
+    # The helper is the single source of truth (also feeds
+    # ``GET /api/searches/{id}/results`` per #56), so the wire shape
+    # stays in sync across both surfaces.
+    from src.persons import list_persons_for_search_results  # noqa: PLC0415
+
+    persons_payload = list_persons_for_search_results(db, search.id)
+
     detail = {
         "id": dossier.id,
         "search_id": dossier.search_id,
@@ -548,5 +558,6 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
         "created_by_agent_name": agent_name or "",
         "evidence_items": [{"id": e.id, "title": e.source, "sha256": e.sha256} for e in evidences],
         "sources": sources_payload,
+        "persons": persons_payload,
     }
     return detail, dossier.generated_by, owner_team_id

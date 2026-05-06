@@ -11,6 +11,7 @@ import { apiRuntime, readMockDownloadErrorFlag } from '../api/runtime';
 import type { DossierDetail, SourceConsultStatus } from '../api/types';
 import { Alert, Button, Card } from '../design-system/components';
 import { useInactivityTimeout } from '../auth/use-inactivity-timeout';
+import { PersonResultsList } from '../searches/components/PersonResultsList';
 import {
   dossierStatusLabel,
   formatDateTimePt,
@@ -317,6 +318,8 @@ export function DossierDetailPage() {
               ))}
             </ol>
           </Card>
+
+          <PersonResultsList persons={resolvedDetail.persons} />
 
           <Card>
             <h2 className="dossiers-empty__title">Fontes consultadas</h2>
