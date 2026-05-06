@@ -18,11 +18,11 @@ from typing import Any
 import structlog
 from celery import chain
 from pydantic import ValidationError
-from sqlalchemy import update
+from sqlalchemy import insert, update
 from storage.services import fazer_upload_evidencia
 
 from database.connection import SessionLocal
-from database.models import Evidence
+from database.models import Evidence, EvidencePerson
 from src.audit.service import record_audit
 from src.coleta.service import persist_evidencia
 from src.core.celery_app import app
@@ -327,10 +327,15 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
         # we read ``confidence_score`` off it (Decimal) for comparison.
         link_target_id: int | None = None
         link_target_confidence = -1.0
+        # Per-person confidence snapshot for the M:N join writes (#232)
+        # — the link weight is the Person's confidence at link time, so
+        # a renderer can rank evidence per person without re-resolving.
+        person_confidences: list[tuple[int, float]] = []
         for person in state.get("persons", []):
             row = process_person(session, search_id, person, source=source)
             person_ids.append(row.id)
             row_confidence = float(row.confidence_score or 0.0)
+            person_confidences.append((row.id, row_confidence))
             if row_confidence > link_target_confidence:
                 link_target_confidence = row_confidence
                 link_target_id = row.id
@@ -352,6 +357,24 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
             EVIDENCE_PERSON_LINK_TOTAL.labels(outcome="linked").inc(linked_count)
         if orphan_count:
             EVIDENCE_PERSON_LINK_TOTAL.labels(outcome="orphan").inc(orphan_count)
+
+        # M:N join rows (#232) — one (evidence, person) per pair from
+        # this scrape, with weight = Person's confidence snapshot. The
+        # denormalised ``Evidence.person_id`` above keeps existing
+        # consumers fast; this table lets a future renderer attribute
+        # one evidence to multiple persons (multi-person scrapes).
+        link_rows_count = 0
+        if evidence_ids and person_confidences:
+            session.execute(
+                insert(EvidencePerson),
+                [
+                    {"evidence_id": ev_id, "person_id": p_id, "weight": weight}
+                    for ev_id in evidence_ids
+                    for p_id, weight in person_confidences
+                ],
+            )
+            link_rows_count = len(evidence_ids) * len(person_confidences)
+
         logger.info(
             "evidence_person_linked",
             search_id=search_id,
@@ -359,6 +382,7 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
             evidence_total=evidence_total,
             evidence_orphan_count=orphan_count,
             link_target_person_id=link_target_id,
+            link_rows_count=link_rows_count,
         )
 
         for entry in state.get("stage_audit", []):

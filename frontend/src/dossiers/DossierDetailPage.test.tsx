@@ -53,7 +53,7 @@ function makeDetailFixture(): import('../api/types').DossierDetail {
     searchTerms: ['12345678901'],
     status: 'completed',
     createdByAgentName: 'Alice',
-    evidenceItems: [{ id: 'e1', title: 'DODF', sha256: 'a'.repeat(64) }],
+    evidenceItems: [{ id: 'e1', title: 'DODF', sha256: 'a'.repeat(64), personIds: [] }],
     sources: [],
     persons: [],
   };

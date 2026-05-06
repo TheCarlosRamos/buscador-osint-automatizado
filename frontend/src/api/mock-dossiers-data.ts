@@ -85,6 +85,10 @@ function buildEvidence(
       id,
       title: `Evidencia ${j + 1} — captura e metadados`,
       sha256: pseudoSha256(`${id}-content-v1`),
+      // Issue #232 — empty by default in the mock catalog; specific
+      // dossiers can override to render the multi-person attribution
+      // case when its renderer ships.
+      personIds: [],
     };
   });
 }

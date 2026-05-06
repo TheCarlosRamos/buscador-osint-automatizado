@@ -39,7 +39,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from database.models import AuditLog, Dossier, Inquiry, Search, SearchCriterion, User
+from database.models import AuditLog, Dossier, Inquiry, Search, SearchCriterion, Source, User
 from src.audit import record_audit
 from src.dossier import preparar_dados_para_relatorio
 from src.events import EventType, publish_event
@@ -405,39 +405,105 @@ def _fan_out_to_scrapers(
     ip: str | None,
     user_agent: str | None,
 ) -> None:
-    """Dispatch ``run_scraper_plugin`` once per matched + role-allowed Source (#197).
+    """Dispatch ``run_scraper_plugin`` per (criterion × matched Source) pair.
 
-    Source-table-driven fan-out: filters ``Source`` rows by intent +
-    role (so CPF-capable plugins are dropped for INVESTIGATOR callers
-    — the LGPD warrant gate), routes browser plugins to the
+    Source-table-driven fan-out (#197): filters ``Source`` rows by
+    intent + role (so CPF-capable plugins are dropped for INVESTIGATOR
+    callers — the LGPD warrant gate), routes browser plugins to the
     ``scrapers-headed`` queue, and writes a per-dispatch
     ``search.scraper_dispatched`` audit row so investigators can see
     which plugins actually ran.
 
-    Empty fan-out (no plugins matched the intent + role): close the
-    search cleanly with status ``completed``, audit
-    ``search.no_plugins_matched``, and publish ``SEARCH_COMPLETED`` so
-    SSE subscribers don't hang waiting for events that will never come.
+    Multi-criterion fan-out (#229): a search with criteria
+    ``[CPF, email, phone]`` runs the source-selection filter per
+    criterion and emits one ``send_task`` per (matched-source, intent)
+    pair. A plugin matching N criterion types receives N tasks (one
+    per intent value) — that's the correct behavior because intent
+    values differ between criteria (CPF=123, email=joe@ex.com).
 
-    TODO(issue-#229): multi-criterion fan-out — today we derive
-    ``intent_type`` from the first criterion only. Most searches today
-    are single-criterion; once multi-criterion shapes land, fan-out
-    per criterion (deduped by plugin name).
+    Stagger via Celery countdown (#230): instead of blocking the
+    request thread with ``time.sleep``, every successive task carries
+    a ``countdown=stagger_s * index`` so the broker holds them in the
+    queue with the right ETA. ``POST /api/searches`` returns in
+    constant time regardless of fan-out width.
+
+    Health-status gate (#231): Sources marked ``BROKEN`` (and
+    ``DEGRADED`` unless ``ORCH_FANOUT_INCLUDE_DEGRADED=true``) are
+    dropped at fan-out and audited per-source as
+    ``search.source_skipped_unhealthy`` so the operator dashboard can
+    spot known-down plugins without running the search.
+
+    Empty fan-out (no plugins matched ANY criterion's intent + role
+    after the health gate): close the search cleanly with status
+    ``completed``, audit ``search.no_plugins_matched``, and publish
+    ``SEARCH_COMPLETED`` so SSE subscribers don't hang waiting for
+    events that will never come.
     """
     from src.core.celery_app import app as celery_app  # noqa: PLC0415 - avoid circular at module load
-    from src.scrapers.service import select_sources_for_query  # noqa: PLC0415
+    from src.scrapers.service import (  # noqa: PLC0415
+        select_sources_for_query_with_health_audit,
+    )
 
-    intent_type = (criteria[0]["criterion_type"] if criteria else "").upper()
-    intent_value = criteria[0].get("criterion_value", "") if criteria else ""
+    # Per-criterion fan-out (#229): build the (Source, intent) pairs.
+    # Skipped-unhealthy sources are tracked across criteria so the
+    # audit doesn't double-count a source that matched multiple
+    # criteria — a plugin marked BROKEN for NAME is also BROKEN for
+    # EMAIL; one audit row per (search, source) is enough.
+    dispatched: list[tuple[Source, dict[str, Any], str]] = []
+    skipped_unhealthy_seen: dict[int, tuple[Source, list[str]]] = {}
+    intent_types_seen: list[str] = []
+    for criterion in criteria:
+        intent_type = (criterion.get("criterion_type") or "").upper()
+        if not intent_type:
+            continue
+        intent_value = criterion.get("criterion_value", "")
+        intent_types_seen.append(intent_type)
+        eligible, skipped_unhealthy = select_sources_for_query_with_health_audit(
+            db,
+            intent_type=intent_type,
+            caller_role=role,
+        )
+        for source in eligible:
+            intent: dict[str, Any] = {
+                "type": intent_type,
+                "value": intent_value,
+                "search_id": search.id,
+            }
+            dispatched.append((source, intent, intent_type))
+        for source in skipped_unhealthy:
+            entry = skipped_unhealthy_seen.get(source.id)
+            if entry is None:
+                skipped_unhealthy_seen[source.id] = (source, [intent_type])
+            elif intent_type not in entry[1]:
+                entry[1].append(intent_type)
 
-    sources = select_sources_for_query(db, intent_type=intent_type, caller_role=role)
+    # Health-skip audits (#231) — one row per (search, unhealthy
+    # source) regardless of how many criteria it matched. Carries the
+    # ``health_status`` so the dashboard can group by reason.
+    for source, intent_types in skipped_unhealthy_seen.values():
+        record_audit(
+            db,
+            actor=f"user:{search.created_by}" if search.created_by else "system:orchestrator",
+            action="search.source_skipped_unhealthy",
+            target_table="searches",
+            target_id=search.id,
+            user_id=search.created_by,
+            ip=ip,
+            user_agent=user_agent,
+            details={
+                "plugin_name": source.name,
+                "health_status": source.health_status,
+                "intent_types": sorted(set(intent_types)),
+            },
+        )
 
-    if not sources:
-        # No plugins matched the intent + role gate. Don't leave the
-        # search hanging in ``dispatched`` — flip to ``completed`` with
-        # zero results and audit the empty fan-out so an operator can
-        # spot a misconfigured registry. Keeps the existing status enum
-        # stable (no new ``completed_empty`` value).
+    if not dispatched:
+        # No plugins matched any criterion's intent + role after the
+        # health gate. Don't leave the search hanging in ``dispatched``
+        # — flip to ``completed`` with zero results and audit the empty
+        # fan-out so an operator can spot a misconfigured registry.
+        # Keeps the existing status enum stable (no new
+        # ``completed_empty`` value).
         search.status = "completed"
         db.flush()
         record_audit(
@@ -449,37 +515,40 @@ def _fan_out_to_scrapers(
             user_id=search.created_by,
             ip=ip,
             user_agent=user_agent,
-            details={"intent_type": intent_type, "role": role},
+            details={"intent_types": sorted(set(intent_types_seen)), "role": role},
         )
         publish_event(
             publisher,
             event_type=EventType.SEARCH_COMPLETED,
             search_id=search.id,
             user_id=search.created_by,
-            details={"reason": "no_plugins_matched", "intent_type": intent_type, "role": role},
+            details={
+                "reason": "no_plugins_matched",
+                "intent_types": sorted(set(intent_types_seen)),
+                "role": role,
+            },
         )
         logger.info(
             "orchestrator_no_plugins_matched",
             search_id=search.id,
-            intent_type=intent_type,
+            intent_types=sorted(set(intent_types_seen)),
             role=role,
         )
         return
 
-    intent: dict[str, Any] = {
-        "type": intent_type,
-        "value": intent_value,
-        "search_id": search.id,
-    }
-
     stagger_s = _fanout_stagger_seconds()
-    for index, source in enumerate(sources):
+    for index, (source, intent, intent_type) in enumerate(dispatched):
         queue_name = "scrapers-headed" if source.needs_browser else "scrapers"
+        # Countdown stagger (#230): the broker holds the task until
+        # its ETA so the orchestrator returns in O(1) regardless of
+        # fan-out width. First task fires immediately (countdown=0).
+        countdown = stagger_s * index
         try:
             celery_app.send_task(
                 "workers.scrapers.run_scraper_plugin",
                 args=[source.name, intent],
                 queue=queue_name,
+                countdown=countdown,
             )
         except Exception as exc:  # noqa: BLE001
             # A broker-level failure should not poison the search row.
@@ -521,13 +590,9 @@ def _fan_out_to_scrapers(
                 "plugin_name": source.name,
                 "intent_type": intent_type,
                 "queue": queue_name,
+                "countdown_s": countdown,
             },
         )
-
-        if stagger_s and index < len(sources) - 1:
-            import time  # noqa: PLC0415
-
-            time.sleep(stagger_s)
 
 
 # Redis key pattern used by the (eventual) scraper workers to publish

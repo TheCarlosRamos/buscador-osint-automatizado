@@ -63,6 +63,15 @@ export interface DossierEvidenceItem {
   id: string;
   title: string;
   sha256: string;
+  /**
+   * Issue #232 — every Person id linked to this Evidence via the
+   * ``evidence_persons`` join table the ETL load stage writes.
+   * Empty array when the run produced no persons or for legacy rows
+   * (pre-#232). The dossier-detail page renders evidence grouped
+   * under the persons in this list; ``Evidence.person_id`` (the
+   * single-valued primary anchor from #222) remains the lead.
+   */
+  personIds: string[];
 }
 
 export interface DossierSourceItem {

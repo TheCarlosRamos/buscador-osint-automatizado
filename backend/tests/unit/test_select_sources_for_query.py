@@ -142,3 +142,84 @@ def test_empty_supports_never_matches(db: Session):
     _seed(db, name="legacy", supports=[])
     rows = select_sources_for_query(db, intent_type="NAME", caller_role="INVESTIGATOR")
     assert rows == []
+
+
+# Issue #231 — health-status gate.
+def test_broken_sources_dropped_unconditionally(db: Session):
+    """``health_status="BROKEN"`` always drops the source from
+    fan-out, regardless of operator config. The companion helper
+    ``select_sources_for_query_with_health_audit`` carries the dropped
+    Source out so the orchestrator can audit the skip."""
+    from src.scrapers.service import select_sources_for_query_with_health_audit
+
+    healthy = _seed(db, name="alive", supports=["NAME"])
+    broken = _seed(db, name="dead", supports=["NAME"])
+    broken.health_status = "BROKEN"
+    db.flush()
+
+    eligible = select_sources_for_query(db, intent_type="NAME", caller_role="INVESTIGATOR")
+    assert [s.name for s in eligible] == ["alive"]
+
+    eligible, skipped = select_sources_for_query_with_health_audit(db, intent_type="NAME", caller_role="INVESTIGATOR")
+    assert [s.name for s in eligible] == ["alive"]
+    assert [s.name for s in skipped] == ["dead"]
+    assert eligible[0].id == healthy.id
+
+
+def test_degraded_sources_dropped_by_default(db: Session, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("ORCH_FANOUT_INCLUDE_DEGRADED", raising=False)
+    _seed(db, name="alive", supports=["NAME"])
+    degraded = _seed(db, name="slow", supports=["NAME"])
+    degraded.health_status = "DEGRADED"
+    db.flush()
+
+    rows = select_sources_for_query(db, intent_type="NAME", caller_role="INVESTIGATOR")
+    assert [s.name for s in rows] == ["alive"]
+
+
+def test_degraded_sources_included_when_env_set(db: Session, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ORCH_FANOUT_INCLUDE_DEGRADED", "true")
+    _seed(db, name="alive", supports=["NAME"])
+    degraded = _seed(db, name="slow", supports=["NAME"])
+    degraded.health_status = "DEGRADED"
+    db.flush()
+
+    rows = select_sources_for_query(db, intent_type="NAME", caller_role="INVESTIGATOR")
+    assert sorted(s.name for s in rows) == ["alive", "slow"]
+
+
+def test_unknown_health_passes_through(db: Session):
+    """Fresh-boot Sources have ``health_status="UNKNOWN"`` until their
+    first scrape. Those participate in fan-out — no telemetry yet
+    doesn't mean broken."""
+    fresh = _seed(db, name="fresh", supports=["NAME"])
+    fresh.health_status = "UNKNOWN"
+    db.flush()
+
+    rows = select_sources_for_query(db, intent_type="NAME", caller_role="INVESTIGATOR")
+    assert [s.name for s in rows] == ["fresh"]
+
+
+def test_health_audit_separates_intent_role_drops_from_health_drops(db: Session):
+    """The audit-helper variant only carries ``skipped_unhealthy`` for
+    sources that PASSED intent + role + residential and were dropped
+    JUST by the health gate. Sources dropped at an earlier stage (wrong
+    intent, wrong role) don't show up in either return — they're not
+    surprising signals worth auditing per-search."""
+    from src.scrapers.service import select_sources_for_query_with_health_audit
+
+    # Wrong intent — never shows up either side.
+    _seed(db, name="email_only", supports=["EMAIL"])
+    # Wrong role — never shows up either side (LGPD warrant gate is
+    # silent in production).
+    _seed(db, name="role_gated", supports=["NAME"], requires_role="SUPERVISOR")
+    # Right intent + role, but BROKEN — lands in skipped_unhealthy.
+    broken = _seed(db, name="broken_match", supports=["NAME"])
+    broken.health_status = "BROKEN"
+    # Eligible passthrough.
+    _seed(db, name="ok_match", supports=["NAME"])
+    db.flush()
+
+    eligible, skipped = select_sources_for_query_with_health_audit(db, intent_type="NAME", caller_role="INVESTIGATOR")
+    assert [s.name for s in eligible] == ["ok_match"]
+    assert [s.name for s in skipped] == ["broken_match"]

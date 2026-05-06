@@ -7,11 +7,11 @@ import hashlib
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from database import connection as db_connection
-from database.models import AuditLog, Evidence, Inquiry, Person, Search
+from database.models import AuditLog, Evidence, EvidencePerson, Inquiry, Person, Search
 from src.core.celery_app import app as celery_app
 from src.etl.schemas import ScrapedMedia, ScraperResult
 
@@ -128,6 +128,15 @@ def test_pipeline_loads_person_evidence_and_audit_rows(sqlite_session, eager_cel
         # the highest-confidence Person produced by the same scrape so
         # the dossier renderer can group evidence per person.
         assert evidences[0].person_id == person.id
+        # Issue #232 — M:N join row written alongside the denormalised
+        # anchor. ``weight`` snapshots the Person's confidence at link
+        # time so a renderer can rank evidence per person without
+        # re-resolving. 1 person × 1 evidence -> 1 join row.
+        join_rows = session.query(EvidencePerson).all()
+        assert len(join_rows) == 1
+        assert join_rows[0].evidence_id == evidences[0].id
+        assert join_rows[0].person_id == person.id
+        assert join_rows[0].weight == pytest.approx(float(person.confidence_score), abs=0.001)
 
         actions = {row.action for row in session.query(AuditLog).all()}
         assert "etl.extract" in actions
@@ -225,6 +234,8 @@ def test_pipeline_leaves_evidence_orphan_when_no_persons_extracted(sqlite_sessio
         ev = session.get(Evidence, summary["evidence_ids"][0])
         assert ev is not None
         assert ev.person_id is None
+        # Issue #232 — orphan evidence writes no M:N join rows either.
+        assert session.query(EvidencePerson).count() == 0
     finally:
         session.close()
 
@@ -271,6 +282,70 @@ def test_pipeline_links_all_evidence_in_run_to_chosen_person(sqlite_session, eag
             assert ev.person_id == person.id, (
                 f"evidence {ev.id} not linked: person_id={ev.person_id} expected={person.id}"
             )
+        # Issue #232 — one M:N join row per (evidence, person) pair.
+        # 3 evidence × 1 person = 3 rows. Weight matches the person's
+        # confidence at link time (same value for every row since they
+        # all link to the same person).
+        join_rows = session.query(EvidencePerson).order_by(EvidencePerson.evidence_id).all()
+        assert len(join_rows) == 3
+        assert {jr.evidence_id for jr in join_rows} == {ev.id for ev in evidences}
+        assert all(jr.person_id == person.id for jr in join_rows)
+        assert all(jr.weight == pytest.approx(float(person.confidence_score), abs=0.001) for jr in join_rows)
+    finally:
+        session.close()
+
+
+@pytest.mark.unit
+def test_evidence_person_join_cascades_on_evidence_delete(sqlite_session):
+    """Issue #232 — ``ON DELETE CASCADE`` on the join table's FK to
+    ``evidences``: deleting an Evidence row drops its links rather
+    than leaving orphan rows that point to a missing PK.
+
+    The pipeline path is bypassed here because deleting an Evidence
+    that already has audit-log rows pointing at it triggers an
+    unrelated FK constraint (``audit_logs.evidence_id`` is RESTRICT).
+    The cascade we own — Evidence→EvidencePerson — is tested directly:
+    one Evidence + one Person + one join row, delete the Evidence,
+    assert the join row is gone. Postgres enforces FKs natively;
+    SQLite needs ``PRAGMA foreign_keys=ON``."""
+    session = sqlite_session()
+    try:
+        session.execute(text("PRAGMA foreign_keys=ON"))
+        # Hand-crafted minimal state: one Person + one Evidence + the
+        # join row. No audit-log writer in the picture, so the delete
+        # can fire without bumping into unrelated RESTRICT constraints.
+        person = Person(
+            search_id=1,
+            full_name_normalized="Cascade Subject",
+            name_dedup_key="name:cascade subject",
+            confidence_score=0.5,
+        )
+        session.add(person)
+        session.flush()
+        evidence = Evidence(
+            search_id=1,
+            source="dodf",
+            source_url="https://example.test",
+            storage_path="x",
+            sha256="a" * 64,
+            content_type="image/png",
+            person_id=person.id,
+        )
+        session.add(evidence)
+        session.flush()
+        session.add(EvidencePerson(evidence_id=evidence.id, person_id=person.id, weight=0.5))
+        session.commit()
+
+        # Sanity: 1 join row pre-delete.
+        assert session.query(EvidencePerson).count() == 1
+
+        session.delete(evidence)
+        session.commit()
+
+        # Cascade dropped the join row; the Person row outlives the
+        # link (chain-of-custody on the Person is preserved).
+        assert session.query(EvidencePerson).count() == 0
+        assert session.query(Person).count() == 1
     finally:
         session.close()
 

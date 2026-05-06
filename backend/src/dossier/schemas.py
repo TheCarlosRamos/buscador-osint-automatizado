@@ -102,11 +102,21 @@ class DossierListResponse(BaseModel):
 
 
 class DossierEvidenceItemResponse(BaseModel):
-    """Evidence anchor referenced by a dossier (#65 detail view)."""
+    """Evidence anchor referenced by a dossier (#65 detail view).
+
+    ``person_ids`` (#232) carries every Person id linked to this
+    Evidence via the ``evidence_persons`` join table — populated by the
+    ETL load stage for runs after #232 lands. Empty list for legacy
+    rows (pre-#232) or scrapes that produced no persons. The frontend
+    renderer uses this to group evidence under the persons it
+    contributes to, beyond the single-valued ``Evidence.person_id``
+    primary anchor (from #222).
+    """
 
     id: int
     title: str = Field(description="Source label (e.g. 'DODF', 'Receita Federal').")
     sha256: str
+    person_ids: list[int] = []
 
 
 class DossierSourceItemResponse(BaseModel):

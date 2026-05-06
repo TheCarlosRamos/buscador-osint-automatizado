@@ -475,8 +475,14 @@ class TestStartSearchFanOut:
         sent: list[tuple[str, list[Any], str | None]] = []
 
         class _FakeCelery:
-            def send_task(self, name: str, args: list[Any], queue: str | None = None) -> None:
-                sent.append((name, args, queue))
+            def send_task(
+                self,
+                name: str,
+                args: list[Any],
+                queue: str | None = None,
+                countdown: float = 0.0,
+            ) -> None:
+                sent.append((name, args, queue, countdown))
 
         from src.orchestration import service as orch_mod  # noqa: PLC0415
 
@@ -496,7 +502,7 @@ class TestStartSearchFanOut:
 
         # Exactly one send_task per matching source — gamma_email is
         # filtered out because intent_type=NAME is not in its supports.
-        plugin_names = sorted(args[0] for _, args, _ in sent)
+        plugin_names = sorted(args[0] for _, args, _, _ in sent)
         assert plugin_names == ["alpha", "beta"]
         # Higher-priority source dispatches first (priority DESC ordering).
         first_plugin = sent[0][1][0]
@@ -523,8 +529,14 @@ class TestStartSearchFanOut:
         sent: list[tuple[str, list[Any], str | None]] = []
 
         class _FakeCelery:
-            def send_task(self, name: str, args: list[Any], queue: str | None = None) -> None:
-                sent.append((name, args, queue))
+            def send_task(
+                self,
+                name: str,
+                args: list[Any],
+                queue: str | None = None,
+                countdown: float = 0.0,
+            ) -> None:
+                sent.append((name, args, queue, countdown))
 
         from src.core import celery_app as celery_mod  # noqa: PLC0415
         from src.orchestration import service as orch_mod  # noqa: PLC0415
@@ -541,7 +553,7 @@ class TestStartSearchFanOut:
             rate_limiter=limiter,
         )
 
-        plugin_names = [args[0] for _, args, _ in sent]
+        plugin_names = [args[0] for _, args, _, _ in sent]
         assert plugin_names == ["public_name_lookup"]
         assert "cpf_warrant_only" not in plugin_names
 
@@ -559,8 +571,14 @@ class TestStartSearchFanOut:
         sent: list[tuple[str, list[Any], str | None]] = []
 
         class _FakeCelery:
-            def send_task(self, name: str, args: list[Any], queue: str | None = None) -> None:
-                sent.append((name, args, queue))
+            def send_task(
+                self,
+                name: str,
+                args: list[Any],
+                queue: str | None = None,
+                countdown: float = 0.0,
+            ) -> None:
+                sent.append((name, args, queue, countdown))
 
         from src.core import celery_app as celery_mod  # noqa: PLC0415
         from src.orchestration import service as orch_mod  # noqa: PLC0415
@@ -578,7 +596,7 @@ class TestStartSearchFanOut:
         )
 
         # CLI plugin → ``scrapers``; browser plugin → ``scrapers-headed``.
-        queues = {args[0]: queue for _, args, queue in sent}
+        queues = {args[0]: queue for _, args, queue, _ in sent}
         assert queues == {"cli_plugin": "scrapers", "browser_plugin": "scrapers-headed"}
 
     def test_empty_fanout_completes_search_cleanly(
@@ -619,4 +637,347 @@ class TestStartSearchFanOut:
         assert search.status == "completed"
         no_match = db.query(_AuditLog).filter(_AuditLog.action == "search.no_plugins_matched").all()
         assert len(no_match) == 1
-        assert no_match[0].payload["intent_type"] == "NAME"
+        # #229 multi-criterion: payload now carries every intent the
+        # search asked for so an operator can see which intent types
+        # had no matching plugin (here just NAME).
+        assert no_match[0].payload["intent_types"] == ["NAME"]
+
+    def test_multi_criterion_dispatches_per_criterion(
+        self,
+        db: Session,
+        limiter: ConcurrencyRateLimiter,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """Issue #229 — a search with multiple criteria fans out per
+        criterion. NAME-only and EMAIL-only plugins each get one task
+        for the criterion they support; a NAME-supporting plugin
+        doesn't see the EMAIL criterion."""
+        from database.models import AuditLog as _AuditLog  # noqa: PLC0415
+
+        user = _make_user(db)
+        _make_inquiry(db)
+        _make_source(db, name="name_alpha", supports=["NAME"])
+        _make_source(db, name="name_beta", supports=["NAME"])
+        _make_source(db, name="email_only", supports=["EMAIL"])
+
+        sent: list[tuple[str, list[Any], str | None, float]] = []
+
+        class _FakeCelery:
+            def send_task(
+                self,
+                name: str,
+                args: list[Any],
+                queue: str | None = None,
+                countdown: float = 0.0,
+            ) -> None:
+                sent.append((name, args, queue, countdown))
+
+        from src.core import celery_app as celery_mod  # noqa: PLC0415
+        from src.orchestration import service as orch_mod  # noqa: PLC0415
+
+        monkeypatch.setattr(orch_mod, "_fanout_stagger_seconds", lambda: 0.0)
+        monkeypatch.setattr(celery_mod, "app", _FakeCelery())
+
+        start_search(
+            db,
+            user=user,
+            cpf=None,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[
+                {"criterion_type": "name", "criterion_value": "Joana"},
+                {"criterion_type": "email", "criterion_value": "j@example.com"},
+            ],
+            rate_limiter=limiter,
+        )
+
+        # 2 NAME plugins + 1 EMAIL plugin = 3 dispatches total.
+        plugin_names = sorted(args[0] for _, args, _, _ in sent)
+        assert plugin_names == ["email_only", "name_alpha", "name_beta"]
+        # Each task carries the right intent value.
+        intents = {args[0]: args[1] for _, args, _, _ in sent}
+        assert intents["name_alpha"]["type"] == "NAME"
+        assert intents["name_alpha"]["value"] == "Joana"
+        assert intents["email_only"]["type"] == "EMAIL"
+        assert intents["email_only"]["value"] == "j@example.com"
+        # Audit row per dispatch with the matching intent_type.
+        dispatched = db.query(_AuditLog).filter(_AuditLog.action == "search.scraper_dispatched").all()
+        intent_by_plugin = {row.payload["plugin_name"]: row.payload["intent_type"] for row in dispatched}
+        assert intent_by_plugin == {
+            "name_alpha": "NAME",
+            "name_beta": "NAME",
+            "email_only": "EMAIL",
+        }
+
+    def test_multi_criterion_plugin_matching_two_intents_gets_two_tasks(
+        self,
+        db: Session,
+        limiter: ConcurrencyRateLimiter,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """A plugin that supports both NAME and EMAIL receives one task
+        per matching criterion (different intent values per task) — the
+        worker handles each as a separate scrape because intent values
+        carry different content."""
+        user = _make_user(db)
+        _make_inquiry(db)
+        _make_source(db, name="multi", supports=["NAME", "EMAIL"])
+
+        sent: list[tuple[str, list[Any], str | None, float]] = []
+
+        class _FakeCelery:
+            def send_task(
+                self,
+                name: str,
+                args: list[Any],
+                queue: str | None = None,
+                countdown: float = 0.0,
+            ) -> None:
+                sent.append((name, args, queue, countdown))
+
+        from src.core import celery_app as celery_mod  # noqa: PLC0415
+        from src.orchestration import service as orch_mod  # noqa: PLC0415
+
+        monkeypatch.setattr(orch_mod, "_fanout_stagger_seconds", lambda: 0.0)
+        monkeypatch.setattr(celery_mod, "app", _FakeCelery())
+
+        start_search(
+            db,
+            user=user,
+            cpf=None,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[
+                {"criterion_type": "name", "criterion_value": "Joana"},
+                {"criterion_type": "email", "criterion_value": "j@example.com"},
+            ],
+            rate_limiter=limiter,
+        )
+
+        # Two send_tasks for the same plugin, one per intent.
+        plugin_intents = sorted((args[0], args[1]["type"]) for _, args, _, _ in sent)
+        assert plugin_intents == [("multi", "EMAIL"), ("multi", "NAME")]
+
+    def test_fanout_uses_celery_countdown_for_stagger(
+        self,
+        db: Session,
+        limiter: ConcurrencyRateLimiter,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """Issue #230 — stagger via Celery ``countdown`` instead of
+        blocking ``time.sleep``. With three matching plugins and a
+        stagger of 0.1s, countdowns should be 0.0, 0.1, 0.2."""
+        user = _make_user(db)
+        _make_inquiry(db)
+        _make_source(db, name="alpha", supports=["NAME"], priority=30)
+        _make_source(db, name="beta", supports=["NAME"], priority=20)
+        _make_source(db, name="gamma", supports=["NAME"], priority=10)
+
+        sent: list[tuple[str, list[Any], str | None, float]] = []
+
+        class _FakeCelery:
+            def send_task(
+                self,
+                name: str,
+                args: list[Any],
+                queue: str | None = None,
+                countdown: float = 0.0,
+            ) -> None:
+                sent.append((name, args, queue, countdown))
+
+        # Sentinel — guarantees the test fails loudly if any production
+        # path falls back to the old time.sleep behaviour.
+        sleep_calls: list[float] = []
+
+        def _no_sleep(secs: float) -> None:
+            sleep_calls.append(secs)
+
+        import time
+
+        from src.core import celery_app as celery_mod  # noqa: PLC0415
+        from src.orchestration import service as orch_mod  # noqa: PLC0415
+
+        monkeypatch.setattr(orch_mod, "_fanout_stagger_seconds", lambda: 0.1)
+        monkeypatch.setattr(celery_mod, "app", _FakeCelery())
+        monkeypatch.setattr(time, "sleep", _no_sleep)
+
+        start_search(
+            db,
+            user=user,
+            cpf=None,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[{"criterion_type": "name", "criterion_value": "Joana"}],
+            rate_limiter=limiter,
+        )
+
+        countdowns = [round(c, 3) for _, _, _, c in sent]
+        # Priority-DESC order means alpha (30) → beta (20) → gamma (10).
+        plugin_order = [args[0] for _, args, _, _ in sent]
+        assert plugin_order == ["alpha", "beta", "gamma"]
+        assert countdowns == [0.0, 0.1, 0.2]
+        # No time.sleep on the orchestrator path — the broker holds the
+        # countdown ETA. Any sleep would be a regression.
+        assert sleep_calls == []
+
+    def test_fanout_drops_broken_sources(
+        self,
+        db: Session,
+        limiter: ConcurrencyRateLimiter,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """Issue #231 — Sources with ``health_status="BROKEN"`` are
+        filtered out; ACTIVE sources for the same intent dispatch
+        normally. The dropped source gets a ``search.source_skipped_unhealthy``
+        audit row."""
+        from database.models import AuditLog as _AuditLog  # noqa: PLC0415
+
+        user = _make_user(db)
+        _make_inquiry(db)
+        _make_source(db, name="up_plugin", supports=["NAME"])
+        broken = _make_source(db, name="down_plugin", supports=["NAME"])
+        broken.health_status = "BROKEN"
+        db.flush()
+
+        sent: list[tuple[str, list[Any], str | None, float]] = []
+
+        class _FakeCelery:
+            def send_task(
+                self,
+                name: str,
+                args: list[Any],
+                queue: str | None = None,
+                countdown: float = 0.0,
+            ) -> None:
+                sent.append((name, args, queue, countdown))
+
+        from src.core import celery_app as celery_mod  # noqa: PLC0415
+        from src.orchestration import service as orch_mod  # noqa: PLC0415
+
+        monkeypatch.setattr(orch_mod, "_fanout_stagger_seconds", lambda: 0.0)
+        monkeypatch.setattr(celery_mod, "app", _FakeCelery())
+
+        start_search(
+            db,
+            user=user,
+            cpf=None,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[{"criterion_type": "name", "criterion_value": "Joana"}],
+            rate_limiter=limiter,
+        )
+
+        # BROKEN plugin never dispatched; ACTIVE plugin did.
+        plugin_names = [args[0] for _, args, _, _ in sent]
+        assert plugin_names == ["up_plugin"]
+        # Audit row recorded the skip with health_status for dashboard
+        # grouping.
+        skipped = db.query(_AuditLog).filter(_AuditLog.action == "search.source_skipped_unhealthy").all()
+        assert len(skipped) == 1
+        assert skipped[0].payload["plugin_name"] == "down_plugin"
+        assert skipped[0].payload["health_status"] == "BROKEN"
+        assert skipped[0].payload["intent_types"] == ["NAME"]
+
+    def test_fanout_drops_degraded_sources_by_default(
+        self,
+        db: Session,
+        limiter: ConcurrencyRateLimiter,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """``DEGRADED`` is dropped by default; setting
+        ``ORCH_FANOUT_INCLUDE_DEGRADED=true`` opts the source back in."""
+        user = _make_user(db)
+        _make_inquiry(db)
+        _make_source(db, name="active_plugin", supports=["NAME"])
+        degraded = _make_source(db, name="degraded_plugin", supports=["NAME"])
+        degraded.health_status = "DEGRADED"
+        db.flush()
+
+        sent: list[tuple[str, list[Any], str | None, float]] = []
+
+        class _FakeCelery:
+            def send_task(
+                self,
+                name: str,
+                args: list[Any],
+                queue: str | None = None,
+                countdown: float = 0.0,
+            ) -> None:
+                sent.append((name, args, queue, countdown))
+
+        from src.core import celery_app as celery_mod  # noqa: PLC0415
+        from src.orchestration import service as orch_mod  # noqa: PLC0415
+
+        monkeypatch.setattr(orch_mod, "_fanout_stagger_seconds", lambda: 0.0)
+        monkeypatch.setattr(celery_mod, "app", _FakeCelery())
+        monkeypatch.delenv("ORCH_FANOUT_INCLUDE_DEGRADED", raising=False)
+
+        start_search(
+            db,
+            user=user,
+            cpf=None,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[{"criterion_type": "name", "criterion_value": "Joana"}],
+            rate_limiter=limiter,
+        )
+
+        # Degraded plugin dropped by default.
+        plugin_names = [args[0] for _, args, _, _ in sent]
+        assert plugin_names == ["active_plugin"]
+
+        # Opt back in via the env var.
+        sent.clear()
+        monkeypatch.setenv("ORCH_FANOUT_INCLUDE_DEGRADED", "true")
+
+        start_search(
+            db,
+            user=_make_user(db, email="other@example.com"),
+            cpf=None,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[{"criterion_type": "name", "criterion_value": "Joana"}],
+            rate_limiter=limiter,
+        )
+
+        plugin_names = sorted(args[0] for _, args, _, _ in sent)
+        assert plugin_names == ["active_plugin", "degraded_plugin"]
+
+    def test_fanout_skipped_unhealthy_dedupes_per_source(
+        self,
+        db: Session,
+        limiter: ConcurrencyRateLimiter,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """A BROKEN source matching multiple criteria writes ONE audit
+        row per (search, source), not one per (search, source,
+        criterion). The audit row's ``intent_types`` field records
+        every criterion that triggered the skip."""
+        from database.models import AuditLog as _AuditLog  # noqa: PLC0415
+
+        user = _make_user(db)
+        _make_inquiry(db)
+        broken = _make_source(db, name="multi_broken", supports=["NAME", "EMAIL"])
+        broken.health_status = "BROKEN"
+        db.flush()
+
+        from src.core import celery_app as celery_mod  # noqa: PLC0415
+        from src.orchestration import service as orch_mod  # noqa: PLC0415
+
+        monkeypatch.setattr(orch_mod, "_fanout_stagger_seconds", lambda: 0.0)
+
+        class _FakeCelery:
+            def send_task(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+        monkeypatch.setattr(celery_mod, "app", _FakeCelery())
+
+        start_search(
+            db,
+            user=user,
+            cpf=None,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[
+                {"criterion_type": "name", "criterion_value": "Joana"},
+                {"criterion_type": "email", "criterion_value": "j@example.com"},
+            ],
+            rate_limiter=limiter,
+        )
+
+        skipped = db.query(_AuditLog).filter(_AuditLog.action == "search.source_skipped_unhealthy").all()
+        assert len(skipped) == 1
+        assert sorted(skipped[0].payload["intent_types"]) == ["EMAIL", "NAME"]

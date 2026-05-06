@@ -545,6 +545,27 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
 
     persons_payload = list_persons_for_search_results(db, search.id)
 
+    # Issue #232 — per-evidence person attribution. ``Evidence.person_id``
+    # is the denormalised single-valued anchor (from #222); the M:N
+    # join table ``evidence_persons`` carries the full set so a renderer
+    # can attribute one evidence row to multiple persons (multi-person
+    # scrapes, like a corporate registry naming a company + directors).
+    # Group by ``evidence_id`` here so the API hands the consumer a
+    # ready-shaped dict; ordering by ``person_id`` keeps the wire shape
+    # deterministic for response caching.
+    from database.models import EvidencePerson  # noqa: PLC0415
+
+    evidence_ids = [e.id for e in evidences]
+    person_ids_by_evidence: dict[int, list[int]] = {ev_id: [] for ev_id in evidence_ids}
+    if evidence_ids:
+        join_rows = db.execute(
+            select(EvidencePerson.evidence_id, EvidencePerson.person_id)
+            .where(EvidencePerson.evidence_id.in_(evidence_ids))
+            .order_by(EvidencePerson.evidence_id.asc(), EvidencePerson.person_id.asc())
+        ).all()
+        for ev_id, p_id in join_rows:
+            person_ids_by_evidence.setdefault(ev_id, []).append(p_id)
+
     detail = {
         "id": dossier.id,
         "search_id": dossier.search_id,
@@ -556,7 +577,15 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
         "size_bytes": dossier.size_bytes,
         "created_at": dossier.created_at,
         "created_by_agent_name": agent_name or "",
-        "evidence_items": [{"id": e.id, "title": e.source, "sha256": e.sha256} for e in evidences],
+        "evidence_items": [
+            {
+                "id": e.id,
+                "title": e.source,
+                "sha256": e.sha256,
+                "person_ids": person_ids_by_evidence.get(e.id, []),
+            }
+            for e in evidences
+        ],
         "sources": sources_payload,
         "persons": persons_payload,
     }
