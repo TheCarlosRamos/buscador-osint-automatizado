@@ -76,6 +76,7 @@ beforeEach(() => {
         emails: [],
         addresses: [],
         confidenceScore: 0.94,
+        sources: [],
         createdAt: '2026-04-28T14:30:00Z',
       },
     ],

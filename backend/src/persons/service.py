@@ -305,7 +305,8 @@ def list_persons_for_search_results(db: Session, search_id: int) -> list[dict[st
     - LGPD: the JSON list columns (``phones``, ``emails``, ``addresses``)
       are surfaced as-is — they're already RBAC-gated by the parent
       search (the search endpoint enforces this; we don't need a
-      second gate here).
+      second gate here). ``sources`` carries scraper *names* only —
+      never raw URLs or scraped content (#221).
     """
     from database.models import Person  # noqa: PLC0415
 
@@ -318,6 +319,15 @@ def list_persons_for_search_results(db: Session, search_id: int) -> list[dict[st
 
     items: list[dict[str, Any]] = []
     for person in rows:
+        # ``extras["_sources"]`` is written by ``process_person`` /
+        # ``merge_existing_person`` (see this module's confidence-evolution
+        # rule). The leading underscore is the *key* convention for
+        # internal-tracking extras; the *values* are user-facing scraper
+        # names (``dodf``, ``jusbrasil``, …) and are safe to surface.
+        # Defensive ``str()`` + drop falsy entries so a malformed extras
+        # row never leaks ``None`` / ``""`` into the API.
+        raw_sources = (person.extras or {}).get("_sources") or []
+        sources = [str(s) for s in raw_sources if s]
         items.append(
             {
                 "id": person.id,
@@ -331,6 +341,7 @@ def list_persons_for_search_results(db: Session, search_id: int) -> list[dict[st
                 # Numeric → float at the API boundary so the wire format
                 # is plain JSON numbers rather than Decimal-as-string.
                 "confidence_score": float(person.confidence_score),
+                "sources": sources,
                 "created_at": person.created_at,
             }
         )

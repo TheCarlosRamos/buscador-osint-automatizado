@@ -368,6 +368,7 @@ class TestGetSearchResults:
                         name_dedup_key="maria-souza",
                         confidence_score=Decimal("0.620"),
                         emails=["maria@example.com"],
+                        extras={"_sources": ["dodf"]},
                     ),
                     Person(
                         search_id=search_id,
@@ -375,6 +376,7 @@ class TestGetSearchResults:
                         name_dedup_key="joao-silva",
                         confidence_score=Decimal("0.940"),
                         emails=["joao@example.com"],
+                        extras={"_sources": ["dodf", "jusbrasil"]},
                     ),
                     Person(
                         search_id=search_id,
@@ -402,6 +404,12 @@ class TestGetSearchResults:
         assert top["full_name_normalized"] == "Joao Silva"
         assert top["emails"] == ["joao@example.com"]
         assert top["names_aliases"] == []
+        # Issue #221 — ``sources`` exposes the scrapers that contributed
+        # to this person's confidence score. Always a list (empty when
+        # the row never accumulated source attribution).
+        assert top["sources"] == ["dodf", "jusbrasil"]
+        anon = next(p for p in persons if p["full_name_normalized"] == "Anonimo")
+        assert anon["sources"] == []
 
     def test_returns_404_for_unknown_search(self, app_client):
         client, _, _, _ = app_client

@@ -415,6 +415,13 @@ export interface PersonResult {
   addresses: string[];
   /** [0.0, 1.0]; UI bands at 0.40 and 0.70 — see ``PersonConfidenceBadge``. */
   confidenceScore: number;
+  /**
+   * Issue #221 — names of the scrapers that contributed to this
+   * person's confidence score (e.g. ``['dodf', 'jusbrasil']``). Empty
+   * array when the row never accumulated source attribution. LGPD:
+   * scraper *names* only — never raw URLs or scraped content.
+   */
+  sources: string[];
   createdAt: string;
 }
 

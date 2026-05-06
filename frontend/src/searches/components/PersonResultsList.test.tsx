@@ -16,6 +16,7 @@ function makePerson(overrides: Partial<PersonResult> = {}): PersonResult {
     emails: [],
     addresses: [],
     confidenceScore: 0.5,
+    sources: [],
     createdAt: '2026-04-28T14:30:00Z',
     ...overrides,
   };
@@ -172,6 +173,40 @@ describe('PersonResultsList', () => {
     expect(anon).not.toBeNull();
     expect(
       within(anon as HTMLElement).queryByText(/aliases:/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it('renders the "Fontes" line when sources are present and skips it otherwise (#221)', () => {
+    render(
+      <PersonResultsList
+        persons={[
+          makePerson({
+            id: 1,
+            fullName: 'Comprovado',
+            sources: ['dodf', 'jusbrasil'],
+            confidenceScore: 0.94,
+          }),
+          makePerson({
+            id: 2,
+            fullName: 'SemFontes',
+            sources: [],
+            confidenceScore: 0.5,
+          }),
+        ]}
+      />,
+    );
+    const proven = screen.getByText('Comprovado').closest('.persons-list__card');
+    expect(proven).not.toBeNull();
+    const fontesLine = within(proven as HTMLElement).getByText(/Fontes:/i);
+    expect(fontesLine).toBeInTheDocument();
+    // ``join(', ')`` keeps the names readable in the same card line.
+    expect(fontesLine.parentElement).toHaveTextContent('dodf, jusbrasil');
+
+    // Empty source list must NOT render a malformed "Fontes:" line.
+    const empty = screen.getByText('SemFontes').closest('.persons-list__card');
+    expect(empty).not.toBeNull();
+    expect(
+      within(empty as HTMLElement).queryByText(/Fontes:/i),
     ).not.toBeInTheDocument();
   });
 });

@@ -154,6 +154,12 @@ export function PersonResultsList({
                   <span aria-hidden="true">⌂</span> {person.addresses.join(' · ')}
                 </p>
               ) : null}
+              {person.sources.length > 0 ? (
+                <p className="persons-list__line">
+                  <span className="persons-list__line-label">Fontes:</span>{' '}
+                  {person.sources.join(', ')}
+                </p>
+              ) : null}
             </Card>
           ))}
         </div>

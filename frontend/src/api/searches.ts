@@ -348,6 +348,7 @@ interface BackendPersonResult {
   emails: string[];
   addresses: string[];
   confidence_score: number;
+  sources?: string[];
   created_at: string;
 }
 
@@ -362,6 +363,7 @@ function mapBackendPersonResult(item: BackendPersonResult): PersonResult {
     emails: item.emails ?? [],
     addresses: item.addresses ?? [],
     confidenceScore: item.confidence_score,
+    sources: item.sources ?? [],
     createdAt: item.created_at,
   };
 }

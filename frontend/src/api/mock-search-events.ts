@@ -231,6 +231,7 @@ const MOCK_PERSONS_FIXTURE = [
     emails: ['joao@example.com'],
     addresses: ['SQN 308 Bloco B Apt. 401, Brasília — DF'],
     confidenceScore: 0.94,
+    sources: ['dodf', 'receita federal', 'jusbrasil'],
     createdAt: '2026-04-28T14:30:00.000Z',
   },
   {
@@ -243,6 +244,7 @@ const MOCK_PERSONS_FIXTURE = [
     emails: [],
     addresses: [],
     confidenceScore: 0.82,
+    sources: ['dodf', 'jusbrasil'],
     createdAt: '2026-04-28T14:30:00.000Z',
   },
   {
@@ -255,6 +257,7 @@ const MOCK_PERSONS_FIXTURE = [
     emails: ['lucas@example.com'],
     addresses: [],
     confidenceScore: 0.62,
+    sources: ['dodf'],
     createdAt: '2026-04-28T14:30:00.000Z',
   },
   {
@@ -267,6 +270,7 @@ const MOCK_PERSONS_FIXTURE = [
     emails: [],
     addresses: [],
     confidenceScore: 0.38,
+    sources: ['jusbrasil'],
     createdAt: '2026-04-28T14:30:00.000Z',
   },
   {
@@ -279,6 +283,7 @@ const MOCK_PERSONS_FIXTURE = [
     emails: ['anon@temp.com'],
     addresses: [],
     confidenceScore: 0.18,
+    sources: [],
     createdAt: '2026-04-28T14:30:00.000Z',
   },
 ] as const;
@@ -313,6 +318,7 @@ export function getMockSearchResults(
       phones: [...p.phones],
       emails: [...p.emails],
       addresses: [...p.addresses],
+      sources: [...p.sources],
     })),
     raw: { mock: true },
   };

@@ -20,6 +20,7 @@ from database.models import Inquiry, Person, Search
 from src.persons.service import (
     compute_dedup_key,
     get_persons_by_search,
+    list_persons_for_search_results,
     merge_existing_person,
     process_person,
 )
@@ -314,3 +315,57 @@ class TestGetPersonsBySearch:
         rows = get_persons_by_search(db, search.id)
         assert len(rows) == 2
         assert {r.full_name_normalized for r in rows} == {"A", "B"}
+
+
+class TestListPersonsForSearchResults:
+    """Issue #221 — ``sources`` is surfaced from ``extras['_sources']``.
+
+    The list-API helper feeds both ``GET /api/searches/{id}/results`` (#56)
+    and ``GET /api/dossiers/{id}`` (#220), so the wire shape needs to stay
+    in sync across both surfaces. The contract: ``sources`` is always a
+    list (never missing / null), values are scraper *names*, and the
+    list is empty when the row never accumulated any source attribution.
+    """
+
+    def test_sources_populated_when_extras_has_sources(self, db: Session, search: Search):
+        process_person(db, search.id, {"full_name": "Alice", "cpf": "11111111111"}, source="dodf")
+        process_person(db, search.id, {"full_name": "Alice", "cpf": "11111111111"}, source="jusbrasil")
+
+        items = list_persons_for_search_results(db, search.id)
+        assert len(items) == 1
+        assert items[0]["sources"] == ["dodf", "jusbrasil"]
+
+    def test_sources_empty_list_when_no_sources_attribute(self, db: Session, search: Search):
+        # Hand-crafted row without an ``extras`` payload — represents a row
+        # written by older paths or a hypothetical migration. The API
+        # contract is "always a list", so default to ``[]`` rather than
+        # ``None`` / missing key.
+        person = Person(
+            search_id=search.id,
+            full_name_normalized="Bob",
+            name_dedup_key="name:bob",
+            confidence_score=0.5,
+        )
+        db.add(person)
+        db.flush()
+
+        items = list_persons_for_search_results(db, search.id)
+        assert len(items) == 1
+        assert items[0]["sources"] == []
+
+    def test_sources_filter_drops_falsy_entries(self, db: Session, search: Search):
+        # Defensive: a malformed extras row with an empty / None entry
+        # must not leak into the API. Names get coerced to ``str`` in case
+        # a non-string value sneaks in via legacy data.
+        person = Person(
+            search_id=search.id,
+            full_name_normalized="Carol",
+            name_dedup_key="name:carol",
+            confidence_score=0.5,
+            extras={"_sources": ["dodf", "", None, "receita"]},
+        )
+        db.add(person)
+        db.flush()
+
+        items = list_persons_for_search_results(db, search.id)
+        assert items[0]["sources"] == ["dodf", "receita"]
