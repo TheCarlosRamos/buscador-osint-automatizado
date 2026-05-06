@@ -104,3 +104,17 @@ class VaultClient:
             "proxy_username": os.environ.get("PROXY_USERNAME", ""),
             "proxy_password": os.environ.get("PROXY_PASSWORD", ""),
         }
+
+    def get_rag_secrets(self) -> dict[str, Any]:
+        """Resolve RAG secrets from Vault.
+
+        RAG settings already have environment-variable defaults through Pydantic,
+        so the fallback here is simply an empty mapping.
+        """
+        secrets = self.read_secret(self._settings.rag_path)
+        if secrets:
+            logger.info("rag_secrets_from_vault")
+            return secrets
+
+        logger.info("rag_secrets_from_env")
+        return {}

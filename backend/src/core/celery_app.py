@@ -35,8 +35,10 @@ app.conf.update(
         "src.queue.*scraper*": {"queue": "scrapers"},
         "src.queue.*evidence*": {"queue": "evidence"},
         "src.queue.etl.*": {"queue": "etl"},
+        "src.rag.workers.*": {"queue": "rag"},
+        "ingestion.process_scraps": {"queue": "rag"},
     },
     **beat_conf,
 )
 
-app.autodiscover_tasks(["src.queue"])
+app.autodiscover_tasks(["src.queue", "src.rag.workers"])

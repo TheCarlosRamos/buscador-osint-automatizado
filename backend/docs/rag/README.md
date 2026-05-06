@@ -1,0 +1,406 @@
+# RAG Module
+
+Este é o módulo RAG (Retrieval-Augmented Generation) do Buscador OSINT Automatizado.
+
+## Pré-requisitos
+
+- Python 3.12+
+- Poetry
+- Docker e Docker Compose
+
+## Instalação
+
+1.  **Baixar as dependências do backend unificado:**
+
+    **Nota para usuários Linux (Ubuntu):** 
+    Caso deseje ativar o ambiente virtual manualmente:
+    ```bash
+    source .venv/bin/activate
+    ```
+    
+    Certifique-se de estar no diretório `backend`:
+    ```bash
+    cd backend
+    poetry install
+    ```
+
+2.  **Configurar o ambiente:**
+
+    Crie um arquivo `.env` baseado no exemplo de serviços RAG:
+    ```bash
+    cp rag_services/.env.example .env
+    ```
+
+## Execução
+
+1.  **Executar o Docker Compose:**
+
+    Inicie os serviços dependentes (Qdrant, Redis, Ollama, SeaweedFS):
+    ```bash
+    docker compose -f rag_services/docker-compose.yml up -d
+    ```
+
+2.  **Executar a API unificada do backend:**
+
+    Inicie a API FastAPI:
+    ```bash
+    poetry run uvicorn src.main:app --reload
+    ```
+
+    A API estará disponível em `http://localhost:8000`.
+    O endpoint de health check pode ser acessado em `http://localhost:8000/api/v1/health`.
+
+    qdrant disponível em http://localhost:6333/dashboard
+    redis disponível em http://localhost:6379
+    ollama disponível em http://localhost:11434
+    seaweedfs S3 API disponível em http://localhost:8333
+
+## Testes
+
+1.  **Executar todos os testes (Unitários e Integração):**
+    ```bash
+    poetry run pytest tests/rag/ -v
+    ```
+
+2.  **Executar apenas testes de integração:**
+    ```bash
+    poetry run pytest tests/rag/integration/ -v
+    ```
+
+3.  **Verificar qualidade e segurança (Lint/Security):**
+    ```bash
+    # Lint e Formatação (Ruff)
+    poetry run ruff check .
+    poetry run ruff format --check .
+
+    # Segurança (Bandit)
+    poetry run bandit -r src/ -ll
+    ```
+
+## Vantagens desta Abordagem de Testes
+
+| Aspecto | Benefício |
+|---------|-----------|
+| **Isolamento** | Não depende de SeaweedFS real ou Redis para testes de pipeline. |
+| **Velocidade** | Qdrant em memória (`:memory:`), mocks síncronos. |
+| **Resiliência (RNF05)** | Testes validam comportamento com scraps parciais ou inválidos. |
+| **CI/CD friendly** | Roda em container sem infraestrutura externa complexa. |
+
+## Testes
+
+1.  **Executar todos os testes (Unitários e Integração):**
+    ```bash
+    poetry run pytest tests/rag/ -v
+    ```
+
+2.  **Executar apenas testes de integração:**
+    ```bash
+    poetry run pytest tests/rag/integration/ -v
+    ```
+
+3.  **Verificar qualidade e segurança (Lint/Security):**
+    ```bash
+    # Lint e Formatação (Ruff)
+    poetry run ruff check .
+    poetry run ruff format --check .
+
+    # Segurança (Bandit)
+    poetry run bandit -r src/ -ll
+    ```
+
+## Vantagens desta Abordagem de Testes
+
+| Aspecto | Benefício |
+|---------|-----------|
+| **Isolamento** | Não depende de SeaweedFS real, Qdrant externo ou Redis para testes de pipeline. |
+| **Velocidade** | Qdrant em memória (`:memory:`), mocks síncronos. |
+| **Resiliência (RNF05)** | Testes validam comportamento com scraps parciais ou inválidos. |
+| **CI/CD friendly** | Roda em container sem infraestrutura externa complexa. |
+
+## Stack
+
+| Categoria | Tecnologia | Justificativa |
+|-----------|-----------|---------------|
+| **API** | FastAPI + Pydantic v2 | Contrato limpo com outros módulos |
+| **Vector DB** | Qdrant | Busca semântica simples |
+| **Object Storage** | SeaweedFS (S3 API) | Armazenamento de scraps, leve e S3-compatível |
+| **Embeddings** | `paraphrase-multilingual-MiniLM-L12-v2` via sentence-transformers | Leve, PT-BR, CPU-friendly |
+| **NER** | spaCy `pt_core_news_lg` | Entidades padrão + custom rules |
+| **LLM** | Ollama (local) | **Apenas** para explicar vínculos |
+| **Framework** | LangChain | Mais simples que LlamaIndex |
+
+---
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    subgraph DS["DATA STORAGE"]
+        direction TB
+        JSON["JSON Scrapes<br/>(metadados)"]
+        SFS["SeaweedFS<br/>(prints, PDFs)"]
+    end
+
+    subgraph RAG["MÓDULO RAG (Slim)"]
+        direction TB
+        
+        subgraph Input["Entrada"]
+            ING["Ingestão<br/>(sem OCR)"]
+        end
+        
+        subgraph Storage["Armazenamento"]
+            direction LR
+            QDR["Qdrant<br/>(vector store)"]
+        end
+        
+        subgraph Processing["Processamento"]
+            direction TB
+            INF["Inferência<br/>Regras + Vetores"]
+            LLM["LLM<br/>Ollama<br/>(só explicação)"]
+        end
+        
+        subgraph Output["Saída"]
+            API["API Output<br/>(FastAPI)"]
+        end
+        
+        ING --> QDR
+        QDR --> INF
+        INF --> LLM
+        LLM --> API
+    end
+
+    subgraph EXT["OUTROS MÓDULOS"]
+        direction TB
+        PDF["PDF Generator"]
+    end
+
+    %% Conexões externas
+    JSON -- "carrega" --> ING
+    SFS -- "referencia" --> ING
+    API -- "DossieData JSON" --> PDF
+    API -- "GraphData JSON" --> DASH
+    API -- "consulta" --> EXT
+
+    %% Estilização
+    classDef storage fill:#1a1a2e,stroke:#16213e,color:#eee
+    classDef rag fill:#0f3460,stroke:#e94560,color:#eee
+    classDef external fill:#2d2d44,stroke:#6c63ff,color:#eee
+    
+    class JSON,SFS storage
+    class ING,QDR,INF,LLM,API rag
+    class PDF,DASH,ALERT external
+```
+
+### Diagrama de Sequência
+
+```mermaid
+sequenceDiagram
+    participant Cliente as Módulo PDF
+    participant API as FastAPI (RAG Module)
+    participant Ingestion as Ingestão
+    participant NER as spaCy NER
+    participant Qdrant as Qdrant
+    participant Ollama as Ollama (llama3.1:8b)
+    
+    %% Ingestão prévia (assíncrona)
+    Cliente->>API: POST /process {alvo_id, scrape_ids}
+    activate API
+    API->>Ingestion: carregar dados do Data Storage
+    activate Ingestion
+    
+    par Processamento Paralelo
+        Ingestion->>NER: extrair entidades (spaCy)
+        Ingestion->>Qdrant: indexar chunks (MiniLM)
+    end
+    
+    Ingestion-->>API: confirmação
+    deactivate Ingestion
+    API-->>Cliente: job_id (processamento em background)
+    deactivate API
+    
+    %% Consulta de resultados
+    Cliente->>API: GET /dossie/{alvo_id}
+    activate API
+    
+    API->>Qdrant: buscar contexto do alvo
+    Qdrant-->>API: chunks relevantes
+    
+    %% LLM apenas para explicação
+    loop Para cada vínculo relevante
+        API->>Qdrant: buscar evidências (top-k)
+        Qdrant-->>API: chunks relevantes
+        
+        API->>Ollama: explicar_vinculo()<br/>(único uso do LLM)
+        Ollama-->>API: resumo em linguagem natural
+    end
+    
+    API->>API: compilar DossieData<br/>(entidades + timeline + alertas)
+    API-->>Cliente: JSON estruturado (Pydantic)
+    deactivate API
+```
+
+---
+
+## Fluxo do Módulo RAG - Versão Simplificada
+
+### 1. Ingestão de Dados (Assíncrona)
+
+| Etapa | Ferramenta | Descrição |
+|-------|-----------|-----------|
+| Recepção de requisição | FastAPI + Pydantic | Validação do payload com IDs dos scrapes |
+| Carregamento de dados | Python + boto3 | Leitura de JSON e metadados do SeaweedFS (S3 API) |
+| Divisão de texto | LangChain TextSplitter | Chunking semântico simples (sem overlap complexo) |
+| Geração de embeddings | sentence-transformers | Modelo `paraphrase-multilingual-MiniLM-L12-v2` |
+| Indexação vetorial | Qdrant | Armazenamento de chunks com metadados (fonte, data, alvo_id) |
+
+**Execução:** Background task via Celery/Redis, retorna `job_id` para polling.
+
+---
+
+### 2. Extração de Entidades
+
+| Etapa | Ferramenta | Descrição |
+|-------|-----------|-----------|
+| NER básico | spaCy `pt_core_news_lg` | Entidades PER, ORG, LOC |
+| Padrões customizados | spaCy Matcher | Vulgos, apelidos, facções (regex rules) |
+| Deduplicação simples | Python (set/dict) | Normalização de texto lowercase, remoção de duplicatas exatas |
+
+**Sem:** GLiNER (zero-shot), Splink (entity resolution), OCR (fora de escopo).
+
+---
+
+### 3. Inferência de Vínculos (RF06)
+
+**Endpoint:** `GET /vinculos/{alvo_id}` (chamado internamente pelo `/dossie`)
+
+| Etapa | Ferramenta | Descrição |
+|-------|-----------|-----------|
+| Regra 1: Co-ocorrência | Qdrant query | Busca por entidades que co-ocorrem nos mesmos chunks |
+| Regra 2: Contexto comum | Python + Qdrant | Mesmas organizações, locais, datas |
+| Consolidação | Python (dict) | Agrupamento por pessoa_id, soma de scores |
+| Scoring | Python (float) | `score_total = min(soma_regras, 1.0)` |
+| Filtragem | Python (list comprehension) | Threshold >= 0.5 |
+
+**Sem:** Machine learning, embeddings de grafo (Node2Vec), predição de links.
+
+---
+
+### 4. Geração de Explicações (Único uso do LLM)
+
+| Etapa | Ferramenta | Descrição |
+|-------|-----------|-----------|
+| Recuperação de contexto | Qdrant (segunda consulta) | Busca semântica por evidências do vínculo específico |
+| Montagem de prompt | Python (f-string) | Template com dados estruturados (não deixa LLM inferir) |
+| Geração de texto | Ollama (local) | Modelo `llama3.1:8b`, max_tokens=200, temperature=0.3 |
+| Parsing | Python (strip) | Limpeza da resposta |
+
+**Prompt template:**
+```
+Você é um assistente de análise policial. Descreva o vínculo com base 
+ESTRITAMENTE nos fatos fornecidos. Não invente informações.
+
+ALVO: {alvo_nome}
+PESSOA VINCULADA: {candidato_nome}
+REGRAS INDICADORAS: {lista_regras}
+SCORE: {score}
+EVIDÊNCIAS: {top_5_evidencias}
+
+Escreva 2-3 frases objetivas em português.
+```
+
+**Sem:** RAG complexo, agentes, cadeias multi-step, LLM para decisão.
+
+---
+
+### 5. Compilação do Dossiê
+
+**Endpoint:** `GET /dossie/{alvo_id}`
+
+| Etapa | Ferramenta | Descrição |
+|-------|-----------|-----------|
+| Agregação de dados | Python + Pydantic | Montagem do schema `DossieData` |
+| Timeline | Python (sort) | Ordenação cronológica de eventos |
+| Cache | Redis (opcional) | TTL de 1 hora para consultas repetidas |
+| Resposta | FastAPI + Pydantic | JSON validado, pronto para consumo |
+
+**Exemplo de Estrutura de saída:**
+```json
+{
+  "alvo_id": "uuid",
+  "alvo_nome": "string",
+  "data_geracao": "ISO8601",
+  "consultado_por": "matricula_pcdf",
+  "entidades_relacionadas": [
+    {
+      "pessoa_id": "uuid",
+      "nome": "string",
+      "score_vinculo": 0.0-1.0,
+      "tipo_vinculo": "familiar|social|profissional|criminoso",
+      "fontes_distintas": ["instagram", "jusbrasil"],
+      "explicacao": "string (gerada por Ollama)",
+      "evidencias": [...]
+    }
+  ],
+  "timeline": [...],
+  "alertas": [...],
+  "total_fontes_consultadas": int,
+  "total_evidencias_processadas": int
+}
+```
+
+---
+
+## Resumo das Ferramentas por Camada
+
+| Camada | Ferramentas | O que foi removido |
+|--------|-------------|-------------------|
+| API | FastAPI, Pydantic, Uvicorn | - |
+| Processamento assíncrono | Celery, Redis | - |
+| Object Storage | SeaweedFS (S3 API) | MinIO |
+| Banco vetorial | Qdrant | - |
+| Embeddings | sentence-transformers (MiniLM) | intfloat/e5-large |
+| NLP/NER | spaCy `pt_core_news_lg` + Matcher | GLiNER, Splink |
+| LLM | Ollama (`llama3.1:8b`) | APIs pagas, modelos grandes |
+| Framework RAG | LangChain (básico) | LlamaIndex, agentes complexos |
+| OCR | **Nenhum** | Tesseract, PaddleOCR |
+| Entity Resolution | **Nenhum** (deduplicação simples) | Splink, Record Linkage |
+| Graph DB | **Removido** | Neo4j |
+
+---
+
+## Estrutura de Código
+
+```
+backend/
+├── src/
+│   ├── main.py                    # FastAPI unificado
+│   ├── rag/
+│       ├── router.py              # Agrega endpoints RAG em /api/v1
+│       ├── main.py                # FastAPI standalone opcional
+│       ├── config.py              # Settings RAG
+│       ├── api/v1/                # health, ingestion, vinculos
+│       ├── db/                    # cliente Qdrant
+│       ├── services/              # ingestion, extraction, inference, retrieval
+│       └── workers/               # tasks Celery RAG
+├── tests/
+│   └── rag/
+├── docs/
+│   └── rag/
+├── rag_services/
+│   ├── docker-compose.yml
+│   └── .env.example
+└── pyproject.toml
+```
+
+---
+
+## Roadmap
+
+| Sprint | Entregável | Complexidade |
+|--------|-----------|--------------|
+| **S1** | Setup + Ingestão JSON → Qdrant | Baixa |
+| **S2** | spaCy NER + Qdrant busca semântica | Média |
+| **S3 (Inferência)** | **Regras de inferência** (co-ocorrência, contexto) | Média |
+| **S4** | API `/vinculos` + `/dossie` | Baixa |
+| **S5** | LLM explicação (Ollama) + timeline | Baixa |
+| **S6** | Integração + testes | Baixa |
