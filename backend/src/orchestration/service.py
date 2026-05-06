@@ -494,7 +494,15 @@ def get_search_results(db: Session, search_id: int) -> dict[str, Any]:
     (router maps to 409). Composes
     :func:`src.dossier.preparar_dados_para_relatorio` so the response
     shape matches what the PDF engine consumes.
+
+    Issue #56 — adds the ``persons`` array (with confidence scores)
+    on the API response only. The dossier renderer reads from
+    :func:`preparar_dados_para_relatorio` directly so its shape is
+    untouched; the API wrapper is the right place to surface UI-only
+    data the PDF doesn't need.
     """
+    from src.persons import list_persons_for_search_results  # noqa: PLC0415
+
     search = db.get(Search, search_id)
     if search is None:
         raise UnknownSearchError(f"searches id={search_id} not found")
@@ -504,6 +512,7 @@ def get_search_results(db: Session, search_id: int) -> dict[str, Any]:
 
     payload = preparar_dados_para_relatorio(db, search_id)
     payload["status"] = search.status  # caller knows whether this is full or partial
+    payload["persons"] = list_persons_for_search_results(db, search_id)
     return payload
 
 

@@ -290,6 +290,53 @@ def get_persons_by_search(db: Session, search_id: int) -> list[Person]:
     return list(db.query(Person).filter(Person.search_id == search_id).order_by(Person.id).all())
 
 
+def list_persons_for_search_results(db: Session, search_id: int) -> list[dict[str, Any]]:
+    """API-shaped person list for ``GET /api/searches/{id}/results`` (#56).
+
+    Distinct from :func:`get_persons_by_search` because the API needs:
+
+    - dicts (not ORM rows) so the router can serialize without an extra
+      mapping pass;
+    - ``confidence_score`` as a Python ``float`` (the column is
+      ``Numeric(4, 3)`` and arrives as ``Decimal``, which Pydantic /
+      JSON serialises with stringly-typed precision noise);
+    - ordering by ``confidence_score DESC, id DESC`` so the default
+      API order matches the default UI sort (``Confiança ↓``);
+    - LGPD: the JSON list columns (``phones``, ``emails``, ``addresses``)
+      are surfaced as-is — they're already RBAC-gated by the parent
+      search (the search endpoint enforces this; we don't need a
+      second gate here).
+    """
+    from database.models import Person  # noqa: PLC0415
+
+    rows = (
+        db.query(Person)
+        .filter(Person.search_id == search_id)
+        .order_by(Person.confidence_score.desc(), Person.id.desc())
+        .all()
+    )
+
+    items: list[dict[str, Any]] = []
+    for person in rows:
+        items.append(
+            {
+                "id": person.id,
+                "full_name_normalized": person.full_name_normalized,
+                "first_name": person.first_name,
+                "surname": person.surname,
+                "names_aliases": list(person.names_aliases or []),
+                "phones": list(person.phones or []),
+                "emails": list(person.emails or []),
+                "addresses": list(person.addresses or []),
+                # Numeric → float at the API boundary so the wire format
+                # is plain JSON numbers rather than Decimal-as-string.
+                "confidence_score": float(person.confidence_score),
+                "created_at": person.created_at,
+            }
+        )
+    return items
+
+
 def _dedupe_list(items: list[Any]) -> list[Any]:
     """Order-preserving dedup. Same idiom used by :func:`src.etl.dedupe._union`."""
     seen: dict[Any, None] = {}

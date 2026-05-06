@@ -65,6 +65,20 @@ beforeEach(() => {
       { name: 'TJDFT', resultCount: 0, status: 'failed' },
     ],
     totalResults: 15,
+    persons: [
+      {
+        id: 7001,
+        fullName: 'João da Silva',
+        firstName: 'João',
+        surname: 'Silva',
+        aliases: [],
+        phones: [],
+        emails: [],
+        addresses: [],
+        confidenceScore: 0.94,
+        createdAt: '2026-04-28T14:30:00Z',
+      },
+    ],
     raw: {},
   });
   vi.mocked(getDossierStatusBySearchId).mockResolvedValue({
@@ -193,6 +207,12 @@ describe('SearchProgressPage', () => {
       screen.getByRole('button', { name: /Gerar dossiê/i }),
     ).toBeInTheDocument();
     expect(screen.getByText('15')).toBeInTheDocument();
+    // Issue #56 — Entidades extraídas section renders the persons array.
+    expect(
+      screen.getByRole('heading', { name: /Entidades extraídas/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('João da Silva')).toBeInTheDocument();
+    expect(screen.getByText('0.94')).toBeInTheDocument();
   });
 
   it('renders an error alert when searchId is invalid', () => {

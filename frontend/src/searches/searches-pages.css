@@ -226,3 +226,76 @@
   margin: 0;
   word-break: break-all;
 }
+
+/* Issue #56 — entities-extracted panel (PersonResultsList) */
+
+.persons-list__filter {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.persons-list__filter label {
+  align-items: center;
+  display: inline-flex;
+  font-size: 13px;
+  gap: var(--space-2);
+}
+
+.persons-list__slider-label input[type='range'] {
+  accent-color: var(--color-brand-gold, #b58105);
+  min-width: 200px;
+}
+
+.persons-list__slider-readout {
+  color: var(--color-text-primary);
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  min-width: 3.5em;
+  text-align: right;
+}
+
+.persons-list {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: 1fr;
+}
+
+.persons-list__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.persons-list__card-header {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.persons-list__name {
+  color: var(--color-text-primary);
+  font-weight: 600;
+  margin: 0;
+}
+
+.persons-list__line {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  margin: 0;
+}
+
+.persons-list__line-label {
+  color: var(--color-text-secondary);
+  font-style: italic;
+}
+
+.confidence-badge {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}

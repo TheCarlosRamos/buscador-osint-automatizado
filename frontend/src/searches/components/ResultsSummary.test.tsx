@@ -16,6 +16,7 @@ describe('ResultsSummary', () => {
             { name: 'TJDFT', resultCount: 0, status: 'failed' },
           ],
           totalResults: 15,
+          persons: [],
           raw: {},
         }}
       />,
@@ -33,6 +34,7 @@ describe('ResultsSummary', () => {
           status: 'failed',
           sources: [],
           totalResults: 0,
+          persons: [],
           raw: {},
         }}
       />,

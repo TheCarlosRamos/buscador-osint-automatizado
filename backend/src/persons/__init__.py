@@ -11,6 +11,7 @@ from src.persons.graph import build_links_for_search, get_canonical_person
 from src.persons.service import (
     compute_dedup_key,
     get_persons_by_search,
+    list_persons_for_search_results,
     merge_existing_person,
     process_person,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "compute_dedup_key",
     "get_canonical_person",
     "get_persons_by_search",
+    "list_persons_for_search_results",
     "merge_existing_person",
     "process_person",
 ]

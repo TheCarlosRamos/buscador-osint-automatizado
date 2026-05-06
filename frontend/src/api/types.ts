@@ -385,7 +385,37 @@ export interface SearchResultsResponse {
   status: SearchStatus;
   sources: SearchResultsSourceSummary[];
   totalResults: number;
+  /**
+   * Issue #56 — entities extracted by the ETL pipeline + their
+   * confidence scores (0.0–1.0). Always present (empty array when no
+   * persons have been resolved yet). The default order is by
+   * confidence_score DESC so the UI's default sort matches the API
+   * order with no client-side resort.
+   */
+  persons: PersonResult[];
   raw: Record<string, unknown>;
+}
+
+/**
+ * Issue #56 — one row in the entities-extracted list rendered by
+ * :func:`PersonResultsList` on :func:`SearchProgressPage`.
+ *
+ * Backend wire shape uses snake_case + numeric confidence; we map at
+ * the API boundary in :mod:`api/searches.ts` so the UI consumes only
+ * camelCase. ``confidenceScore`` is a plain JS number in [0.0, 1.0].
+ */
+export interface PersonResult {
+  id: number;
+  fullName: string;
+  firstName: string | null;
+  surname: string | null;
+  aliases: string[];
+  phones: string[];
+  emails: string[];
+  addresses: string[];
+  /** [0.0, 1.0]; UI bands at 0.40 and 0.70 — see ``PersonConfidenceBadge``. */
+  confidenceScore: number;
+  createdAt: string;
 }
 
 /** RF05 §3 — dossier classification, mirrored from the backend enum. */

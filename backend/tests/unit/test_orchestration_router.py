@@ -335,6 +335,73 @@ class TestGetSearchResults:
         body = response.json()
         assert body["status"] == "completed"
         assert body["search"]["id"] == search_id
+        # Issue #56 — persons key is always present (empty list when
+        # no entities have been extracted yet).
+        assert "persons" in body
+        assert body["persons"] == []
+
+    def test_results_persons_ordered_by_confidence_desc(self, app_client):
+        """Issue #56 — when a search has Person rows, the results endpoint
+        returns them ordered by confidence_score DESC so the default
+        UI sort matches the API order without a client-side resort."""
+        from decimal import Decimal
+
+        from database.models import Person, Search
+
+        client, SessionLocal, _, _ = app_client
+        post = client.post("/api/searches", json=_VALID_BODY)
+        search_id = post.json()["search_id"]
+
+        s = SessionLocal()
+        try:
+            search = s.get(Search, search_id)
+            assert search is not None
+            search.status = "completed"
+            # Insert with intentionally unsorted scores so the test
+            # actually proves the ORDER BY rather than the insertion
+            # order coinciding with desc.
+            s.add_all(
+                [
+                    Person(
+                        search_id=search_id,
+                        full_name_normalized="Maria Souza",
+                        name_dedup_key="maria-souza",
+                        confidence_score=Decimal("0.620"),
+                        emails=["maria@example.com"],
+                    ),
+                    Person(
+                        search_id=search_id,
+                        full_name_normalized="Joao Silva",
+                        name_dedup_key="joao-silva",
+                        confidence_score=Decimal("0.940"),
+                        emails=["joao@example.com"],
+                    ),
+                    Person(
+                        search_id=search_id,
+                        full_name_normalized="Anonimo",
+                        name_dedup_key="anonimo",
+                        confidence_score=Decimal("0.180"),
+                    ),
+                ]
+            )
+            s.commit()
+        finally:
+            s.close()
+
+        response = client.get(f"/api/searches/{search_id}/results")
+        assert response.status_code == 200
+        persons = response.json()["persons"]
+        assert len(persons) == 3
+        # Ordering is desc by confidence_score; ties broken by id desc.
+        scores = [p["confidence_score"] for p in persons]
+        assert scores == sorted(scores, reverse=True)
+        # confidence_score is plain float on the wire (not Decimal-as-string).
+        assert all(isinstance(s, float) for s in scores)
+        # The shape carries the fields the frontend consumes.
+        top = persons[0]
+        assert top["full_name_normalized"] == "Joao Silva"
+        assert top["emails"] == ["joao@example.com"]
+        assert top["names_aliases"] == []
 
     def test_returns_404_for_unknown_search(self, app_client):
         client, _, _, _ = app_client

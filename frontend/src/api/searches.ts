@@ -4,6 +4,7 @@ import { MOCK_SEARCH_RECORDS, type MockSearchRecord } from './mock-searches-data
 import { apiRuntime } from './runtime';
 import type {
   CreateSearchRequest,
+  PersonResult,
   ScraperRunStatus,
   SearchAcceptedResponse,
   SearchAuditTrailItem,
@@ -331,7 +332,38 @@ interface BackendSearchResultsEnvelope {
     total?: number;
     resultados?: unknown[];
   }>;
+  // Issue #56 — entities-extracted array surfaced by the orchestration
+  // wrapper (not by ``preparar_dados_para_relatorio``). Always present.
+  persons?: BackendPersonResult[];
   [key: string]: unknown;
+}
+
+interface BackendPersonResult {
+  id: number;
+  full_name_normalized: string;
+  first_name: string | null;
+  surname: string | null;
+  names_aliases: string[];
+  phones: string[];
+  emails: string[];
+  addresses: string[];
+  confidence_score: number;
+  created_at: string;
+}
+
+function mapBackendPersonResult(item: BackendPersonResult): PersonResult {
+  return {
+    id: item.id,
+    fullName: item.full_name_normalized,
+    firstName: item.first_name,
+    surname: item.surname,
+    aliases: item.names_aliases ?? [],
+    phones: item.phones ?? [],
+    emails: item.emails ?? [],
+    addresses: item.addresses ?? [],
+    confidenceScore: item.confidence_score,
+    createdAt: item.created_at,
+  };
 }
 
 function mapBackendSourceStatusToConsultStatus(
@@ -385,11 +417,13 @@ export async function getSearchResults(
     };
   });
   const totalResults = sources.reduce((sum, s) => sum + s.resultCount, 0);
+  const persons = (response.data.persons ?? []).map(mapBackendPersonResult);
   return {
     searchId,
     status: (response.data.status || 'completed') as SearchStatus,
     sources,
     totalResults,
+    persons,
     raw: response.data as Record<string, unknown>,
   };
 }

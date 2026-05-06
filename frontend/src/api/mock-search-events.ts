@@ -215,6 +215,74 @@ export function getMockSearchStatus(
   };
 }
 
+/**
+ * Issue #56 — synthesised person rows covering each confidence band so
+ * the mock-mode build (and the Playwright baselines) renders the high
+ * (≥0.70 green), medium (0.40–0.69 amber), and low (<0.40 red) badges.
+ */
+const MOCK_PERSONS_FIXTURE = [
+  {
+    id: 7001,
+    fullName: 'João da Silva',
+    firstName: 'João',
+    surname: 'Silva',
+    aliases: ['João S.', 'J. Silva'],
+    phones: ['(61) 99999-1234'],
+    emails: ['joao@example.com'],
+    addresses: ['SQN 308 Bloco B Apt. 401, Brasília — DF'],
+    confidenceScore: 0.94,
+    createdAt: '2026-04-28T14:30:00.000Z',
+  },
+  {
+    id: 7002,
+    fullName: 'Maria Souza',
+    firstName: 'Maria',
+    surname: 'Souza',
+    aliases: [],
+    phones: ['(61) 98888-2222'],
+    emails: [],
+    addresses: [],
+    confidenceScore: 0.82,
+    createdAt: '2026-04-28T14:30:00.000Z',
+  },
+  {
+    id: 7003,
+    fullName: 'Lucas Pereira',
+    firstName: 'Lucas',
+    surname: 'Pereira',
+    aliases: [],
+    phones: [],
+    emails: ['lucas@example.com'],
+    addresses: [],
+    confidenceScore: 0.62,
+    createdAt: '2026-04-28T14:30:00.000Z',
+  },
+  {
+    id: 7004,
+    fullName: 'Ana Carolina',
+    firstName: 'Ana',
+    surname: 'Carolina',
+    aliases: ['Ana C.'],
+    phones: [],
+    emails: [],
+    addresses: [],
+    confidenceScore: 0.38,
+    createdAt: '2026-04-28T14:30:00.000Z',
+  },
+  {
+    id: 7005,
+    fullName: 'Anônimo',
+    firstName: null,
+    surname: null,
+    aliases: [],
+    phones: [],
+    emails: ['anon@temp.com'],
+    addresses: [],
+    confidenceScore: 0.18,
+    createdAt: '2026-04-28T14:30:00.000Z',
+  },
+] as const;
+
 export function getMockSearchResults(
   searchId: number,
 ): SearchResultsResponse {
@@ -239,6 +307,13 @@ export function getMockSearchResults(
     status: cycle.status,
     sources,
     totalResults,
+    persons: MOCK_PERSONS_FIXTURE.map((p) => ({
+      ...p,
+      aliases: [...p.aliases],
+      phones: [...p.phones],
+      emails: [...p.emails],
+      addresses: [...p.addresses],
+    })),
     raw: { mock: true },
   };
 }

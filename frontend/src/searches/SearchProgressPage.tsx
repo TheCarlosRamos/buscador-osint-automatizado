@@ -21,6 +21,7 @@ import { useEventStream } from '../lib/useEventStream';
 
 import './searches-pages.css';
 import { DossierGenerationPanel } from './components/DossierGenerationPanel';
+import { PersonResultsList } from './components/PersonResultsList';
 import { ResultsSummary } from './components/ResultsSummary';
 import { ScraperStatusCard } from './components/ScraperStatusCard';
 
@@ -381,6 +382,10 @@ export function SearchProgressPage() {
 
       {TERMINAL_STATUSES.has(state.searchStatus) && state.results ? (
         <ResultsSummary data={state.results} />
+      ) : null}
+
+      {TERMINAL_STATUSES.has(state.searchStatus) && state.results ? (
+        <PersonResultsList persons={state.results.persons} />
       ) : null}
 
       {TERMINAL_STATUSES.has(state.searchStatus) ? (
