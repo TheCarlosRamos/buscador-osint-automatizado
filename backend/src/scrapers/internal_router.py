@@ -1,0 +1,209 @@
+"""Internal endpoints for the workers tier (issues #23, #24).
+
+The workers run on ``scraper-net`` (no postgres route). To update the
+``Source`` telemetry counters after each scrape attempt, they POST here.
+Authentication is the shared ``X-Worker-Key`` header — a constant-time
+compare against ``WORKER_API_KEY`` from Vault, falling back to the
+``WORKER_API_KEY`` env var in dev.
+
+Two endpoints:
+
+- ``POST /api/internal/sources/{name}`` — idempotent upsert. Workers call
+  this once per plugin on boot so a fresh deploy materialises ``Source``
+  rows for every plugin without an Alembic seed.
+- ``POST /api/internal/sources/{name}/telemetry`` — increments the
+  source's running stats via :func:`src.fonte.service.update_telemetria_fonte`.
+"""
+
+from __future__ import annotations
+
+import hmac
+import os
+from typing import Annotated
+
+import structlog
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from database.models import Source
+from src.audit import record_audit
+from src.auth.dependencies import get_db
+from src.fonte.service import (
+    SourceNotFoundError,
+    update_telemetria_fonte,
+)
+
+logger = structlog.get_logger(__name__)
+
+router = APIRouter(tags=["internal"])
+
+_DEFAULT_TYPE = "engine"
+_VALID_TYPES = {"engine", "social", "registry", "api"}
+
+
+class TelemetryRequest(BaseModel):
+    """Payload posted by ``BaseScraperTask.after_return`` after each scrape."""
+
+    success: bool
+    latency_ms: int = Field(ge=0)
+    failure_reason: str | None = None
+
+
+class SourceUpsertRequest(BaseModel):
+    """Payload posted at worker boot to register a plugin name."""
+
+    type: str = _DEFAULT_TYPE
+    priority: int = 0
+
+
+def _resolve_worker_api_key() -> str:
+    """Resolve ``WORKER_API_KEY`` from Vault, falling back to the env var.
+
+    Returns ``""`` when neither is configured — the auth check then refuses
+    every request, which is the right fail-closed behaviour.
+    """
+    try:
+        from shared.vault.client import VaultClient  # noqa: PLC0415
+
+        vault = VaultClient()
+        secrets = vault.read_secret("osint/worker_api_key")
+        if secrets.get("key"):
+            return str(secrets["key"])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("worker_api_key_vault_read_failed", error=str(exc))
+    return os.environ.get("WORKER_API_KEY", "")
+
+
+def _require_worker_key(
+    request: Request,
+    x_worker_key: Annotated[str | None, Header(alias="X-Worker-Key")] = None,
+) -> None:
+    """Auth dependency — constant-time compare against the configured key.
+
+    Logs a denial-audit row before raising so brute-force probes get
+    captured. ``request.client.host`` is recorded for the source IP.
+    """
+    expected = _resolve_worker_api_key()
+    presented = x_worker_key or ""
+
+    if not expected or not hmac.compare_digest(expected, presented):
+        ip = request.client.host if request.client else None
+        ua = request.headers.get("user-agent")
+        logger.warning("worker_internal_auth_failed", ip=ip, user_agent=ua)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_worker_key")
+
+
+@router.post(
+    "/api/internal/sources/{name}",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(_require_worker_key)],
+)
+def upsert_source(
+    name: str,
+    payload: SourceUpsertRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, int | str]:
+    """Idempotent registration: 201 on create, 200 on no-op."""
+    if payload.type not in _VALID_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"invalid_type:{payload.type}",
+        )
+
+    existing = db.query(Source).filter(Source.name == name).one_or_none()
+    if existing is not None:
+        return {"id": existing.id, "name": existing.name, "status": "exists"}
+
+    row = Source(
+        name=name,
+        type=payload.type,
+        priority=payload.priority,
+        is_active=True,
+        health_status="UNKNOWN",
+    )
+    db.add(row)
+    try:
+        db.flush()
+    except IntegrityError:
+        # Race: another worker won the upsert between the check and the
+        # insert. Re-resolve and return the existing row.
+        db.rollback()
+        existing = db.query(Source).filter(Source.name == name).one_or_none()
+        if existing is None:
+            raise
+        return {"id": existing.id, "name": existing.name, "status": "exists"}
+
+    record_audit(
+        db,
+        actor=f"system:worker:{name}",
+        action="source.registered",
+        target_table="sources",
+        target_id=row.id,
+        ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+        details={"type": payload.type, "priority": payload.priority},
+    )
+    db.commit()
+    return {"id": row.id, "name": row.name, "status": "created"}
+
+
+@router.post(
+    "/api/internal/sources/{name}/telemetry",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(_require_worker_key)],
+)
+def report_telemetry(
+    name: str,
+    payload: TelemetryRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, int | str | float | None]:
+    """Update the source's running stats via the existing telemetry writer."""
+    source = db.query(Source).filter(Source.name == name).one_or_none()
+    if source is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"source_not_found:{name}",
+        )
+
+    try:
+        updated = update_telemetria_fonte(
+            db,
+            id_fonte=source.id,
+            sucesso=payload.success,
+            tempo_ms=payload.latency_ms,
+            motivo_falha=payload.failure_reason,
+        )
+    except SourceNotFoundError as exc:
+        # Concurrent delete is unusual but handle it cleanly.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    record_audit(
+        db,
+        actor=f"system:worker:{name}",
+        action="source.telemetry_reported",
+        target_table="sources",
+        target_id=source.id,
+        ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+        details={
+            "success": payload.success,
+            "latency_ms": payload.latency_ms,
+            "failure_reason": payload.failure_reason,
+        },
+    )
+    db.commit()
+
+    return {
+        "id": updated.id,
+        "name": updated.name,
+        "health_status": updated.health_status,
+        "success_rate": float(updated.success_rate) if updated.success_rate is not None else None,
+        "total_attempts": updated.total_attempts,
+    }

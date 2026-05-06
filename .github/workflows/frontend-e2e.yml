@@ -6,12 +6,11 @@ on:
     paths:
       - 'frontend/**'
       - '.github/workflows/frontend-e2e.yml'
-  pull_request:
-    # Any PR target — stacked PRs get CI before auto-retargeting to main.
-    branches: ['**']
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/frontend-e2e.yml'
+  # NOTE: ``pull_request`` trigger temporarily removed to stay under the
+  # GitHub Actions spending cap. Run Playwright locally via
+  # ``cd frontend && npm run test:e2e`` before pushing. See
+  # ``documentation/secops/ci-actions-cap.md`` for the revert recipe.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

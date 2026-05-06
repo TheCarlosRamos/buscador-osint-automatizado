@@ -7,6 +7,7 @@ authors = [
 ]
 requires-python = ">=3.12,<3.15"
 dependencies = [
+    "buscador-osint-shared",
     "celery[redis]>=5.4.0",
     "redis>=5.0.0",
     "sqlalchemy-celery-beat>=0.8.4,<0.9",
@@ -23,14 +24,16 @@ dependencies = [
     "phonenumbers>=8.13",
     "rapidfuzz>=3.0",
     "unidecode>=1.3",
+    "nameparser>=1.1",
     "boto3>=1.34",
     "confluent-kafka>=2.6.0",
+    "sse-starlette>=2.1.0",
     "bcrypt>=4.0,<6.0",
     "pyjwt>=2.9.0",
     "pydantic[email]>=2.0.0",
     "qdrant-client>=1.17.1,<2.0.0",
     "sentence-transformers>=5.4.1,<6.0.0",
-    "spacy>=3.8.14,<4.0.0",
+    "spacy>=3.8.14,<4",
     "ollama>=0.6.1,<0.7.0",
     "langchain>=1.2.15,<2.0.0",
     "langchain-text-splitters>=1.1.2,<2.0.0",
@@ -102,3 +105,9 @@ select = ["E", "F", "W", "I", "N", "S", "B", "A", "C4", "UP"]
 dev = [
     "ruff (>=0.15.11,<0.16.0)"
 ]
+
+# Path source for the cross-package shared/ tree (issues #23, #24). Resolved
+# by uv during ``uv pip install``. Plain-pip users must run
+# ``pip install -e ../shared`` before ``pip install -e .``.
+[tool.uv.sources]
+buscador-osint-shared = { path = "../shared", editable = true }

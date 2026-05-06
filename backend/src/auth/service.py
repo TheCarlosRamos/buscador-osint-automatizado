@@ -13,7 +13,8 @@ from datetime import UTC, datetime, timedelta
 import structlog
 from sqlalchemy.orm import Session
 
-from database.models import User
+from database.models import Role, User, UserStatus
+from src.audit.service import record_audit
 from src.auth import repository as repo
 from src.auth import security
 from src.auth.schemas import TokenPair
@@ -21,6 +22,52 @@ from src.core.config import AuthSettings
 from src.observability.wazuh import WazuhEmitter
 
 logger = structlog.get_logger(__name__)
+
+
+class InvalidRoleError(ValueError):
+    """Raised by :func:`create_user` when ``role`` is not a valid :class:`Role`.
+
+    Subclasses ``ValueError`` so existing callers that catch ``ValueError``
+    keep working. The router maps this to HTTP 400.
+    """
+
+
+class InvalidStatusError(ValueError):
+    """Raised by :func:`create_user` / :func:`update_user_status` when ``status``
+    is not a valid :class:`UserStatus`.
+
+    Subclasses ``ValueError`` so the existing exception contract
+    (``ValueError("invalid_status")``) is preserved for callers that catch
+    ``ValueError`` (#125).
+    """
+
+
+def _coerce_role(value: Role | str) -> Role:
+    """Accept both raw strings and :class:`Role` members; reject anything else.
+
+    Centralised so :func:`create_user`, :func:`has_role`, and
+    :func:`src.auth.dependencies.require_role` share the same coercion rule.
+    """
+    if isinstance(value, Role):
+        return value
+    try:
+        return Role(value)
+    except ValueError as exc:
+        raise InvalidRoleError(f"invalid_role: {value!r}") from exc
+
+
+def _coerce_status(value: UserStatus | str) -> UserStatus:
+    """Accept both raw strings and :class:`UserStatus` members; reject the rest.
+
+    Mirrors :func:`_coerce_role` so that :func:`create_user` and
+    :func:`update_user_status` share one coercion rule (#125).
+    """
+    if isinstance(value, UserStatus):
+        return value
+    try:
+        return UserStatus(value)
+    except ValueError as exc:
+        raise InvalidStatusError(f"invalid_status: {value!r}") from exc
 
 
 class AuthError(Exception):
@@ -104,51 +151,57 @@ def authenticate_user(
     user = repo.get_user_by_email(db, email)
 
     if user is None:
-        repo.write_audit(
+        record_audit(
             db,
-            actor="anonymous",
             action="login_failed",
-            payload={"email": email, "reason": "unknown_email", "ip": ctx.ip, "user_agent": ctx.user_agent},
+            target_table="users",
+            ip=ctx.ip,
+            user_agent=ctx.user_agent,
+            details={"email": email, "reason": "unknown_email"},
         )
         raise AuthError("invalid_credentials", status_code=401)
 
     if user.status != "active":
-        repo.write_audit(
+        record_audit(
             db,
-            actor=f"user:{user.id}",
+            user_id=user.id,
             action="login_failed",
-            payload={"reason": "account_disabled", "ip": ctx.ip, "user_agent": ctx.user_agent},
-            entity_type="User",
-            entity_id=str(user.id),
+            target_table="users",
+            target_id=user.id,
+            ip=ctx.ip,
+            user_agent=ctx.user_agent,
+            details={"reason": "account_disabled"},
         )
         raise AuthError("account_disabled", status_code=403)
 
     if _is_locked(user):
-        repo.write_audit(
+        record_audit(
             db,
-            actor=f"user:{user.id}",
+            user_id=user.id,
             action="login_failed",
-            payload={"reason": "account_locked", "ip": ctx.ip, "user_agent": ctx.user_agent},
-            entity_type="User",
-            entity_id=str(user.id),
+            target_table="users",
+            target_id=user.id,
+            ip=ctx.ip,
+            user_agent=ctx.user_agent,
+            details={"reason": "account_locked"},
         )
         raise AuthError("account_locked", status_code=423)
 
     if not security.verify_password(password, user.password_hash):
         locked = repo.record_failed_login(db, user, settings.failed_login_threshold, settings.lockout_minutes)
-        repo.write_audit(
+        record_audit(
             db,
-            actor=f"user:{user.id}",
+            user_id=user.id,
             action="login_failed",
-            payload={
+            target_table="users",
+            target_id=user.id,
+            ip=ctx.ip,
+            user_agent=ctx.user_agent,
+            details={
                 "reason": "wrong_password",
                 "failed_count": user.failed_login_count,
                 "locked": locked,
-                "ip": ctx.ip,
-                "user_agent": ctx.user_agent,
             },
-            entity_type="User",
-            entity_id=str(user.id),
         )
         # Persist the failed-attempt bookkeeping before raising so the lockout
         # counter and audit row survive the router's HTTPException rollback.
@@ -180,13 +233,14 @@ def login(
 ) -> TokenPair:
     user = authenticate_user(db, email, password, settings, ctx, emitter)
     pair = _issue_token_pair(db, user, settings, secret, ctx)
-    repo.write_audit(
+    record_audit(
         db,
-        actor=f"user:{user.id}",
+        user_id=user.id,
         action="login",
-        payload={"ip": ctx.ip, "user_agent": ctx.user_agent},
-        entity_type="User",
-        entity_id=str(user.id),
+        target_table="users",
+        target_id=user.id,
+        ip=ctx.ip,
+        user_agent=ctx.user_agent,
     )
     logger.info("login_success", user_id=user.id, role=user.role)
     return pair
@@ -210,13 +264,14 @@ def refresh(
         raise AuthError("invalid_refresh_token", status_code=401)
 
     pair = _issue_token_pair(db, user, settings, secret, ctx)
-    repo.write_audit(
+    record_audit(
         db,
-        actor=f"user:{user.id}",
+        user_id=user.id,
         action="refresh",
-        payload={"ip": ctx.ip, "user_agent": ctx.user_agent},
-        entity_type="User",
-        entity_id=str(user.id),
+        target_table="users",
+        target_id=user.id,
+        ip=ctx.ip,
+        user_agent=ctx.user_agent,
     )
     return pair
 
@@ -225,13 +280,15 @@ def logout(db: Session, refresh_token: str, actor_user_id: int, ctx: RequestCont
     """Idempotent: missing or already-revoked tokens still return 204."""
     token_hash = security.hash_refresh_token(refresh_token)
     revoked = repo.revoke_session_by_token_hash(db, token_hash)
-    repo.write_audit(
+    record_audit(
         db,
-        actor=f"user:{actor_user_id}",
+        user_id=actor_user_id,
         action="logout",
-        payload={"revoked": revoked, "ip": ctx.ip, "user_agent": ctx.user_agent},
-        entity_type="User",
-        entity_id=str(actor_user_id),
+        target_table="users",
+        target_id=actor_user_id,
+        ip=ctx.ip,
+        user_agent=ctx.user_agent,
+        details={"revoked": revoked},
     )
 
 
@@ -244,13 +301,15 @@ def admin_reset_password(
     ctx: RequestContext,
 ) -> None:
     if not security.verify_password(admin_password_confirmation, admin.password_hash):
-        repo.write_audit(
+        record_audit(
             db,
-            actor=f"user:{admin.id}",
+            user_id=admin.id,
             action="admin_password_reset_denied",
-            payload={"target_user_id": target_user_id, "reason": "admin_password_invalid", "ip": ctx.ip},
-            entity_type="User",
-            entity_id=str(target_user_id),
+            target_table="users",
+            target_id=target_user_id,
+            ip=ctx.ip,
+            user_agent=ctx.user_agent,
+            details={"target_user_id": target_user_id, "reason": "admin_password_invalid"},
         )
         raise AuthError("admin_password_invalid", status_code=401)
 
@@ -260,13 +319,15 @@ def admin_reset_password(
 
     repo.update_user_password(db, target.id, security.hash_password(new_password))
     repo.revoke_active_sessions(db, target.id)
-    repo.write_audit(
+    record_audit(
         db,
-        actor=f"user:{admin.id}",
+        user_id=admin.id,
         action="admin_password_reset",
-        payload={"target_user_id": target.id, "ip": ctx.ip, "user_agent": ctx.user_agent},
-        entity_type="User",
-        entity_id=str(target.id),
+        target_table="users",
+        target_id=target.id,
+        ip=ctx.ip,
+        user_agent=ctx.user_agent,
+        details={"target_user_id": target.id},
     )
     logger.info("admin_password_reset", admin_id=admin.id, target_user_id=target.id)
 
@@ -277,9 +338,9 @@ def create_user(
     name: str,
     email: str,
     plain_password: str,
-    role: str,
+    role: Role | str,
     actor: str,
-    status: str = "active",
+    status: UserStatus | str = UserStatus.ACTIVE,
 ) -> User:
     """Hash password, create active user, audit. Maps to ``create_usuario`` in #71.
 
@@ -287,69 +348,91 @@ def create_user(
     the router maps that to HTTP 409. The audit payload deliberately omits the
     email and password (LGPD minimization) — ``entity_id`` carries the user id
     once it's created.
+
+    Raises :class:`InvalidRoleError` when ``role`` is neither a :class:`Role`
+    member nor one of its string values (#101), and :class:`InvalidStatusError`
+    when ``status`` is not a valid :class:`UserStatus` (#125). Both guard
+    non-HTTP callers (CLI, Celery, REPL) from inserting a typo'd value that
+    would silently lock the user out of every protected route.
     """
+    role_enum = _coerce_role(role)
+    status_enum = _coerce_status(status)
     password_hash = security.hash_password(plain_password)
     user = repo.create_user(
         db,
         name=name,
         email=email,
         password_hash=password_hash,
-        role=role,
-        status=status,
+        role=role_enum.value,
+        status=status_enum.value,
     )
-    repo.write_audit(
+    record_audit(
         db,
         actor=actor,
         action="user_created",
-        payload={"role": role, "status": status},
-        entity_type="User",
-        entity_id=str(user.id),
+        target_table="users",
+        target_id=user.id,
+        ip=None,
+        user_agent=None,
+        details={"role": role_enum.value, "status": status_enum.value},
     )
-    logger.info("user_created", user_id=user.id, role=role)
+    logger.info("user_created", user_id=user.id, role=role_enum.value)
     return user
 
 
 def update_user_status(
     db: Session,
     user_id: int,
-    new_status: str,
+    new_status: UserStatus | str,
     *,
     actor: str,
 ) -> User:
     """Soft-delete primitive: flip ``status`` (e.g. ``"active"`` → ``"inactive"``).
 
-    Maps to ``update_status_usuario`` in #71. Validates ``new_status`` against
-    :data:`repo.ALLOWED_USER_STATUSES` first (raises ``ValueError("invalid_status")``)
-    so that the audit row never reflects a rejected change; then raises
-    ``ValueError("user_not_found")`` when ``user_id`` does not exist. The
-    router maps these to HTTP 400 and 404 respectively (Pydantic catches the
-    invalid status at the API boundary as 422 — this guard is for non-HTTP
-    callers).
+    Maps to ``update_status_usuario`` in #71. Validates ``new_status`` via
+    :func:`_coerce_status` (raises :class:`InvalidStatusError`, a
+    ``ValueError`` subclass — preserves the historical
+    ``ValueError("invalid_status")`` contract for callers that catch
+    ``ValueError``). Raises ``ValueError("user_not_found")`` when ``user_id``
+    does not exist. The router maps these to HTTP 400 and 404 respectively
+    (Pydantic catches the invalid status at the API boundary as 422 — this
+    guard is for non-HTTP callers).
     """
-    if new_status not in repo.ALLOWED_USER_STATUSES:
-        raise ValueError("invalid_status")
+    status_enum = _coerce_status(new_status)
+    new_status = status_enum.value
 
     user = repo.update_user_status(db, user_id, new_status)
     if user is None:
         raise ValueError("user_not_found")
 
-    repo.write_audit(
+    record_audit(
         db,
         actor=actor,
         action="user_status_changed",
-        payload={"new_status": new_status},
-        entity_type="User",
-        entity_id=str(user.id),
+        target_table="users",
+        target_id=user.id,
+        ip=None,
+        user_agent=None,
+        details={"new_status": new_status},
     )
     logger.info("user_status_changed", user_id=user.id, new_status=new_status)
     return user
 
 
-def has_role(user: User, allowed_roles: Iterable[str]) -> bool:
+def has_role(user: User, allowed_roles: Iterable[Role | str]) -> bool:
     """Plain-Python RBAC check. Maps to ``has_permission`` in #71.
 
     Mirrors :func:`src.auth.dependencies.require_role`'s membership check, but
     is callable from anywhere — CLI tools, Celery tasks, tests — without a
-    FastAPI request context.
+    FastAPI request context. Accepts both :class:`Role` members and raw strings
+    in ``allowed_roles`` (#101); unknown / typo'd entries are silently dropped
+    so a misspelled allow-list never grants access.
     """
-    return user.role in frozenset(allowed_roles)
+    allowed: set[str] = set()
+    for entry in allowed_roles:
+        try:
+            allowed.add(_coerce_role(entry).value)
+        except InvalidRoleError:
+            continue
+    user_role = user.role.value if isinstance(user.role, Role) else user.role
+    return user_role in allowed

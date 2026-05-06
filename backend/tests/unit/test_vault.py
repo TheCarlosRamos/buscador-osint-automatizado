@@ -179,7 +179,12 @@ class TestVaultClientEnabled:
 @pytest.mark.unit
 class TestBaseScraperTaskVaultIntegration:
     def test_before_start_resolves_proxy_credentials(self, celery_app):
-        from src.queue import base_task
+        # The VaultClient singleton lives in ``shared.celery.base_task`` after
+        # the extraction in #23/#24; the backend ``src.queue.base_task`` shim
+        # only re-exports public names.
+        from shared.celery import base_task as shared_base_task
+
+        from src.queue.base_task import BaseScraperTask
 
         mock_vault = MagicMock()
         mock_vault.get_proxy_credentials.return_value = {
@@ -188,11 +193,11 @@ class TestBaseScraperTaskVaultIntegration:
             "proxy_password": "p",
         }
 
-        original = base_task._vault_client
-        base_task._vault_client = mock_vault
+        original = shared_base_task._vault_client
+        shared_base_task._vault_client = mock_vault
         try:
 
-            @celery_app.task(base=base_task.BaseScraperTask, bind=True, name="test.vault_task")
+            @celery_app.task(base=BaseScraperTask, bind=True, name="test.vault_task")
             def vault_task(self):
                 return self.proxy_credentials
 
@@ -200,7 +205,7 @@ class TestBaseScraperTaskVaultIntegration:
             creds = result.get()
             assert creds["proxy_url"] == "http://proxy:8080"
         finally:
-            base_task._vault_client = original
+            shared_base_task._vault_client = original
 
     def test_proxy_credentials_empty_before_start(self):
         from src.queue.base_task import BaseScraperTask

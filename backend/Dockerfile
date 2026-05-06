@@ -15,12 +15,19 @@ RUN apt-get update \
         libpq-dev \
  && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml ./
-COPY src ./src
+# Build context is the repo root (see docker-compose.yml backend.build.context: .)
+# so ``shared/`` is reachable for the ``pip install`` step. The cross-package
+# shared/ tree (issues #23, #24) hosts BaseScraperTask + VaultClient consumed
+# by both backend and workers and must be installed before backend itself.
+COPY shared /shared
+COPY backend/pyproject.toml ./
+COPY backend/src ./src
 
 RUN python -m pip install --upgrade pip \
+ && python -m pip install /shared \
  && python -m pip install . \
- && python -m pip install "uvicorn[standard]>=0.30.0" "alembic>=1.13.0"
+ && python -m pip install "uvicorn[standard]>=0.30.0" "alembic>=1.13.0" \
+ && python -m spacy download pt_core_news_sm
 
 
 FROM python:3.12-slim AS runtime
@@ -55,11 +62,11 @@ RUN apt-get update \
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
-COPY --chown=osint:osint src ./src
-COPY --chown=osint:osint database ./database
-COPY --chown=osint:osint migrations ./migrations
-COPY --chown=osint:osint alembic.ini ./alembic.ini
-COPY --chown=osint:osint entrypoint.sh ./entrypoint.sh
+COPY --chown=osint:osint backend/src ./src
+COPY --chown=osint:osint backend/database ./database
+COPY --chown=osint:osint backend/migrations ./migrations
+COPY --chown=osint:osint backend/alembic.ini ./alembic.ini
+COPY --chown=osint:osint backend/entrypoint.sh ./entrypoint.sh
 RUN chmod +x ./entrypoint.sh
 
 # The Wazuh agent must run as root to bind 1514/udp etc.; entrypoint drops

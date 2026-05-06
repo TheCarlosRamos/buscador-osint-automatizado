@@ -1,16 +1,10 @@
-"""Exponential backoff retry policy for Celery tasks.
+"""Compat shim — moved to ``shared.celery.retry`` (issues #23, #24).
 
-Delays: 60s -> 300s -> 900s (max 3 retries as specified in Issue #25).
+Existing imports ``from src.queue.retry import MAX_RETRIES, ...`` continue
+to resolve via this re-export. New code should import from
+``shared.celery.retry`` directly.
 """
 
-RETRY_DELAYS: list[int] = [60, 300, 900]
-MAX_RETRIES: int = 3
+from shared.celery.retry import MAX_RETRIES, RETRY_DELAYS, get_retry_delay
 
-
-def get_retry_delay(retries: int) -> int:
-    """Return the delay in seconds for the given retry attempt.
-
-    Clamps to the last delay value if retries exceeds the list length.
-    """
-    index = min(retries, len(RETRY_DELAYS) - 1)
-    return RETRY_DELAYS[index]
+__all__ = ["MAX_RETRIES", "RETRY_DELAYS", "get_retry_delay"]

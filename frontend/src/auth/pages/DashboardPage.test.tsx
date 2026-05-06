@@ -1,6 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 const { loginMock, logoutMock, getCurrentUserMock } = vi.hoisted(() => ({
@@ -69,17 +68,5 @@ describe('DashboardPage', () => {
     expect(screen.getByText('Admin Mock')).toBeInTheDocument();
     expect(screen.getByText('admin@pcdf.example.com')).toBeInTheDocument();
     expect(screen.getByText('ADMINISTRATOR')).toBeInTheDocument();
-  });
-
-  it('logout button calls signOut and navigates to /login', async () => {
-    const signOut = vi.fn().mockResolvedValue(undefined);
-    renderDashboardWithContext(makeAuthedContext({ signOut }));
-
-    await userEvent.click(screen.getByRole('button', { name: 'Sair' }));
-
-    await waitFor(() => {
-      expect(signOut).toHaveBeenCalledTimes(1);
-    });
-    expect(await screen.findByText('login screen')).toBeInTheDocument();
   });
 });

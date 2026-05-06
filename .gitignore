@@ -6,6 +6,9 @@ EPICS_AND_ISSUES.md
 # Claude Code local settings (personal, not shared)
 .claude/settings.local.json
 
+# Cursor MCP with local PAT (copy from .cursor/mcp.json.example)
+.cursor/mcp.json
+
 # =========================
 # Python
 # =========================
@@ -105,8 +108,16 @@ logs/
 # =========================
 *.pem
 *.key
+*.pfx
+*.p12
+*.jks
+*.keystore
 credentials.json
 secrets.json
+# ``.local.md`` is the dev-only convention for ad-hoc docs that contain
+# real credentials (proxy pool, test accounts, etc.). They sit next to the
+# committed docs so they're discoverable but never end up in git.
+*.local.md
 
 # =========================
 # Wazuh — local-only generated assets (issue #30)

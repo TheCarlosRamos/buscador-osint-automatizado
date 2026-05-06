@@ -1,0 +1,301 @@
+/* Investigator workflow — issues #14 / #63 / #64.
+   Reuses the dossier-shell tokens for spacing/typography. New layout
+   helpers cover the search form (inputs in a 2-column grid) and the
+   progress page (scraper status grid + dossier panel). */
+
+.search-form {
+  display: block;
+  margin: 0 auto;
+  max-width: 800px;
+  width: 100%;
+}
+
+.search-form__header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+
+.search-form__eyebrow {
+  color: var(--color-brand-gold);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.15em;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.search-form__title {
+  color: var(--color-text-primary);
+  font-family: var(--font-display);
+  font-size: 26px;
+  margin: 0;
+}
+
+.search-form__lede {
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  margin: 0;
+}
+
+.search-form__fieldset {
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-5);
+  padding: 0;
+}
+
+.search-form__legend {
+  color: var(--color-text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  margin-bottom: var(--space-2);
+  text-transform: uppercase;
+}
+
+.search-form__legend-hint {
+  color: var(--color-text-secondary);
+  font-weight: 400;
+  letter-spacing: 0;
+  margin-left: var(--space-2);
+  text-transform: none;
+}
+
+.search-form__row {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 1fr 1fr;
+}
+
+@media (max-width: 640px) {
+  .search-form__row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.search-form__actions {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: flex-end;
+  margin-top: var(--space-4);
+}
+
+/* Progress page */
+.search-progress__connection {
+  align-items: center;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  gap: var(--space-2);
+}
+
+.search-progress__connection-dot {
+  border-radius: 50%;
+  display: inline-block;
+  height: 8px;
+  width: 8px;
+}
+
+.search-progress__connection-dot--open {
+  background: #1f9d55;
+}
+
+.search-progress__connection-dot--polling {
+  background: #b58105;
+}
+
+.search-progress__connection-dot--error {
+  background: #c81d1d;
+}
+
+.search-progress__cards {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  margin-top: var(--space-3);
+}
+
+.scraper-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.scraper-status-card__name {
+  color: var(--color-text-primary);
+  font-weight: 600;
+  margin: 0;
+}
+
+.scraper-status-card__status {
+  align-items: center;
+  display: inline-flex;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  gap: var(--space-2);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.scraper-status-card__dot {
+  border-radius: 50%;
+  display: inline-block;
+  height: 8px;
+  width: 8px;
+}
+
+.scraper-status-card__dot--PENDING {
+  background: #888;
+}
+
+.scraper-status-card__dot--RUNNING {
+  background: #1d6fb8;
+}
+
+.scraper-status-card__dot--SUCCESS {
+  background: #1f9d55;
+}
+
+.scraper-status-card__dot--FAILURE {
+  background: #c81d1d;
+}
+
+.scraper-status-card__count {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  margin: 0;
+}
+
+.scraper-status-card__error {
+  color: #c81d1d;
+  font-size: 12px;
+  margin: 0;
+}
+
+.results-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.results-summary__row {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.results-summary__total {
+  border-top: 1px solid var(--color-border);
+  font-weight: 600;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+.dossier-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.dossier-panel__row {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.dossier-panel__select {
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-border, #ccc);
+  border-radius: 6px;
+  font-size: 14px;
+  height: 40px;
+  min-width: 200px;
+  padding: 0 var(--space-3);
+}
+
+.dossier-panel__sha {
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  margin: 0;
+  word-break: break-all;
+}
+
+/* Issue #56 — entities-extracted panel (PersonResultsList) */
+
+.persons-list__filter {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.persons-list__filter label {
+  align-items: center;
+  display: inline-flex;
+  font-size: 13px;
+  gap: var(--space-2);
+}
+
+.persons-list__slider-label input[type='range'] {
+  accent-color: var(--color-brand-gold, #b58105);
+  min-width: 200px;
+}
+
+.persons-list__slider-readout {
+  color: var(--color-text-primary);
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  min-width: 3.5em;
+  text-align: right;
+}
+
+.persons-list {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: 1fr;
+}
+
+.persons-list__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.persons-list__card-header {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.persons-list__name {
+  color: var(--color-text-primary);
+  font-weight: 600;
+  margin: 0;
+}
+
+.persons-list__line {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  margin: 0;
+}
+
+.persons-list__line-label {
+  color: var(--color-text-secondary);
+  font-style: italic;
+}
+
+.confidence-badge {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}

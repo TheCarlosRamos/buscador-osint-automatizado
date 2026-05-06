@@ -2,9 +2,12 @@ name: CI Quality & Security
 
 on:
   push:
-    branches: [main, web_crawlers]
-  pull_request:
-    branches: [main, 'base/**']
+    branches: [main]
+  # NOTE: ``pull_request`` trigger temporarily removed to stay under the
+  # GitHub Actions spending cap. PR-time CI is delegated to local pre-push
+  # (ruff, pytest, vitest, playwright) until the cap resets. See
+  # ``documentation/secops/ci-actions-cap.md`` for the revert recipe.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -15,68 +18,48 @@ defaults:
     shell: bash
 
 jobs:
-  lint-format:
-    name: Ruff Lint & Format Check
+  secret-scan:
+    name: Secret & PKCS12 Scan
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          fetch-depth: 0
 
-      - name: Install Ruff
-        run: uv pip install --system "ruff>=0.8.0"
-
-      - name: Ruff lint check
-        run: ruff check web_crawlers_/ --config documentation/secops/pyproject.toml
-
-      - name: Ruff format check
-        run: ruff format --check web_crawlers_/ --config documentation/secops/pyproject.toml
-
-  static-security:
-    name: Bandit Security Scan
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Bandit
-        run: uv pip install --system "bandit>=1.8.0"
-
-      - name: Run Bandit security scan
+      - name: Block PKCS12 / keystore files in PR diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          TARGETS=""
-          for dir in web_crawlers_/backend web_crawlers_/backend/scrapers documentation/secops/src; do
-            if [ -d "$dir" ]; then
-              TARGETS="$TARGETS $dir"
-            fi
-          done
-          if [ -z "$TARGETS" ]; then
-            echo "No source directories found, scanning documentation/secops/src"
-            TARGETS="documentation/secops/src"
+          set -euo pipefail
+          matches=$(git diff --name-only --diff-filter=ACMR "${BASE_SHA}..${HEAD_SHA}" \
+            | grep -Ei '\.(pfx|p12|jks|keystore)$' || true)
+          if [ -n "$matches" ]; then
+            echo "::error::Key material files cannot be committed (see issue #94):"
+            echo "$matches" | sed 's/^/::error::  - /'
+            exit 1
           fi
-          bandit -r $TARGETS --severity-level medium --confidence-level medium -f json -o bandit-report.json || true
-          bandit -r $TARGETS --severity-level medium --confidence-level medium
 
-      - name: Upload Bandit report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: bandit-report
-          path: bandit-report.json
-          retention-days: 30
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          version="8.30.1"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" \
+            | tar -xz -C /tmp gitleaks
+          sudo install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Scan PR diff for secrets
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gitleaks detect \
+            --no-banner \
+            --redact \
+            --verbose \
+            --log-opts="${BASE_SHA}..${HEAD_SHA}"
 
   dependency-audit:
     name: Safety Dependency Check
@@ -101,74 +84,6 @@ jobs:
           safety scan || echo "Safety scan completed with findings (non-blocking for initial setup)"
         continue-on-error: true
 
-  test-coverage:
-    name: Tests & Coverage
-    runs-on: ubuntu-latest
-    services:
-      redis:
-        image: redis:7-alpine
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 6379:6379
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Poetry
-        run: pipx install poetry
-
-      - name: Install web crawler dependencies
-        run: |
-          cd web_crawlers_/backend
-          uv pip install --system -r requirements.txt "pytest>=8.0.0" "pytest-cov>=5.0.0"
-
-      - name: Run web crawler backend tests
-        env:
-          REDIS_HOST: localhost
-          REDIS_URL: redis://localhost:6379/0
-          VAULT_ENABLED: "false"
-          VAULT_ADDR: http://localhost:8200
-          VAULT_TOKEN: test-ci-token
-          CI: "true"
-        run: |
-          cd web_crawlers_/backend
-          python -m pytest tests/ --cov=. --cov-report=xml --cov-report=html --cov-report=term-missing -v
-
-      - name: Run RAG module tests
-        env:
-          REDIS_URL: redis://localhost:6379/0
-          SEAWEEDFS_ENDPOINT_URL: http://localhost:8333
-          QDRANT_HOST: localhost
-          QDRANT_PORT: 6333
-          CI: "true" # Use mocked services in CI
-        run: |
-          cd rag_module
-          poetry install --with dev
-          poetry run pytest --cov=src --cov-report=xml --cov-report=html --cov-report=term-missing -v
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-report
-          path: |
-            web_crawlers_/backend/coverage.xml
-            web_crawlers_/backend/htmlcov/
-            rag_module/coverage.xml
-            rag_module/htmlcov/
-          retention-days: 30
-
   # ============================================================
   # backend/ — auth + queue + ETL (PR #84 onwards)
   # ============================================================
@@ -189,18 +104,18 @@ jobs:
       - name: Install Ruff + Bandit
         run: uv pip install --system "ruff>=0.8.0" "bandit>=1.8.0"
 
-      - name: Ruff lint check (backend)
-        run: ruff check backend/ --config documentation/secops/pyproject.toml
+      - name: Ruff lint check (backend + shared)
+        run: ruff check backend/ shared/ --config documentation/secops/pyproject.toml
 
-      - name: Ruff format check (backend)
-        run: ruff format --check backend/ --config documentation/secops/pyproject.toml
+      - name: Ruff format check (backend + shared)
+        run: ruff format --check backend/ shared/ --config documentation/secops/pyproject.toml
 
-      - name: Bandit security scan (backend)
+      - name: Bandit security scan (backend + shared)
         run: |
-          bandit -r backend/src backend/database \
+          bandit -r backend/src backend/database shared/src \
             --severity-level medium --confidence-level medium \
             -f json -o bandit-backend-report.json || true
-          bandit -r backend/src backend/database \
+          bandit -r backend/src backend/database shared/src \
             --severity-level medium --confidence-level medium
 
       - name: Upload Bandit (backend) report
@@ -235,6 +150,10 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
+      - name: Install shared package (cross-package, issues #23/#24)
+        run: |
+          uv pip install --system -e ./shared
+
       - name: Install backend dependencies
         run: |
           cd backend
@@ -244,12 +163,12 @@ jobs:
         env:
           REDIS_URL: redis://localhost:6379/0
           AUTH_JWT_SECRET_KEY: ci-test-secret-not-for-production
+          ENVIRONMENT: test
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           cd backend
           python -m pytest \
             --ignore=tests/integration/test_icp_integration.py \
-            --ignore=tests/unit/test_icp.py \
             --cov=src --cov-report=xml --cov-report=term-missing -v
 
       - name: Upload backend coverage
@@ -258,6 +177,71 @@ jobs:
         with:
           name: backend-coverage
           path: backend/coverage.xml
+          retention-days: 30
+
+  # ============================================================
+  # workers/ — lint + tests (issues #23, #24)
+  # ============================================================
+  workers-lint:
+    name: Workers — Ruff + Bandit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install Ruff + Bandit
+        run: uv pip install --system "ruff>=0.8.0" "bandit>=1.8.0"
+
+      - name: Ruff lint check (workers)
+        run: ruff check workers/ --config documentation/secops/pyproject.toml
+
+      - name: Ruff format check (workers)
+        run: ruff format --check workers/ --config documentation/secops/pyproject.toml
+
+      - name: Bandit security scan (workers)
+        run: |
+          bandit -r workers/ --severity-level medium --confidence-level medium
+
+  workers-tests:
+    name: Workers — Tests & Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install shared package (cross-package, issues #23/#24)
+        run: uv pip install --system -e ./shared
+
+      - name: Install workers dependencies
+        run: |
+          cd workers
+          uv pip install --system ".[dev]"
+
+      - name: Run workers unit tests
+        run: |
+          cd workers
+          python -m pytest tests/unit/ -m unit --cov=. --cov-report=xml --cov-report=term-missing -v
+
+      - name: Upload workers coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workers-coverage
+          path: workers/coverage.xml
           retention-days: 30
 
   # ============================================================

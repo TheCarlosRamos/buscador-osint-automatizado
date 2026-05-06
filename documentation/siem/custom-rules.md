@@ -16,6 +16,7 @@
    - [100003 — Unauthorized Network Access by Worker](#rule-100003--unauthorized-network-access-by-worker)
    - [100004 — Evidence Tampering in MinIO](#rule-100004--evidence-tampering-in-minio)
    - [100005 — Account-Lockout Transition](#rule-100005--account-lockout-transition)
+   - [100006 — Sustained Queue-Depth Growth](#rule-100006--sustained-queue-depth-growth)
 3. [Recommended Additional Rules](#3-recommended-additional-rules)
 4. [Full Rules File](#4-full-rules-file)
 5. [Adding New Rules](#5-adding-new-rules)
@@ -270,13 +271,50 @@ The emitter writes this event via `structlog` on every lockout transition, picke
 
 ---
 
+### Rule 100006 — Sustained Queue-Depth Growth
+
+| Field | Value |
+|-------|-------|
+| **Rule ID** | `100006` |
+| **Wazuh level** | `10` (High) |
+| **Compliance groups** | `osint`, `queue_saturation`, `sla` |
+
+**Trigger condition:**
+The Beat task `src.queue.tasks.monitor_queue_depth_growth` runs every 60s. For each known Celery queue (`default`, `scrapers`, `evidence`, `dead_letter`) it appends the current depth to a Redis sliding window of `SIEM_QUEUE_GROWTH_TICKS` entries (default `3`). When the full window is at-or-above `SIEM_QUEUE_DEPTH_THRESHOLD` (default `1000`) **and** the readings are monotonically non-decreasing, the emitter fires `queue_depth_growth` via [`backend/src/observability/wazuh.py::emit_queue_depth_growth`](../../backend/src/observability/wazuh.py).
+
+Sustained growth means workers are saturating — possible causes: scraper-target outage, worker crash loop, traffic flood. The worker health check (`health_check_scrapers`, every 5min) will not catch this on its own because depth alone says nothing about *direction*.
+
+**Expected log format:**
+
+```json
+{
+  "event": "queue_depth_growth",
+  "queue_name": "scrapers",
+  "depth": 1842,
+  "ticks_above_threshold": 3,
+  "growth_rate": 280.6
+}
+```
+
+`growth_rate` is `(newest_depth − oldest_depth) / window_size`, so positive numbers mean ingress is outpacing the workers.
+
+**Tuning:**
+
+| Env var | Default | Effect |
+|---------|---------|--------|
+| `SIEM_QUEUE_GROWTH_TICKS` | `3` | How many consecutive 60s ticks must show growth before firing. Higher = fewer false positives, slower to detect. |
+| `SIEM_QUEUE_DEPTH_THRESHOLD` | `1000` | Floor below which the alert is suppressed regardless of growth. Lower = more sensitive. |
+
+**Closes:** issue #148. Independent of #97 (worker-side variant) — this fires from the FastAPI container, where the Wazuh agent already runs (#30).
+
+---
+
 ## 3. Recommended Additional Rules
 
 These rules are not yet implemented but are recommended for the next development phase:
 
 | Rule ID | Category | Trigger | Level |
 |---------|----------|---------|-------|
-| 100006 | Abnormal queue depth | Celery queue length > 1000 tasks sustained for 5 minutes | 7 (Medium) |
 | 100007 | Scraper anomaly | Worker making > 500 outbound requests/min to non-whitelisted domains | 10 (High) |
 | 100008 | PostgreSQL unauthorized access | `pgaudit` SELECT on PII tables by non-service accounts | 10 (High) |
 | 100009 | Vault secret access anomaly | Repeated secret reads outside normal application startup sequence | 10 (High) |
@@ -346,6 +384,14 @@ This is the complete content of `infra/wazuh/rules/osint_rules.xml`:
       <id>T1110</id>  <!-- Brute Force -->
     </mitre>
     <group>authentication_failures,osint_compliance,lgpd_audit,</group>
+  </rule>
+
+  <!-- Rule 100006: Sustained Celery queue-depth growth (#148) -->
+  <rule id="100006" level="10">
+    <decoded_as>json</decoded_as>
+    <field name="event">queue_depth_growth</field>
+    <description>OSINT: Celery queue depth growing past threshold for $(ticks_above_threshold) ticks (queue=$(queue_name), depth=$(depth))</description>
+    <group>osint,queue_saturation,sla,</group>
   </rule>
 
 </group>

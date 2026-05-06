@@ -6,10 +6,14 @@ from the Pydantic schemas in :mod:`src.auth.schemas`.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from database.models import User
+from src.audit import record_audit
+from src.auth import repository as repo
 from src.auth import service
 from src.auth.dependencies import (
     get_auth_settings,
@@ -30,6 +34,8 @@ from src.auth.schemas import (
     RefreshRequest,
     TokenPair,
     UpdateUserStatusRequest,
+    UserListItemResponse,
+    UserListResponse,
 )
 from src.auth.service import AuthError, RequestContext
 from src.core.config import AuthSettings
@@ -87,6 +93,96 @@ def logout_endpoint(
 @router.get("/me", response_model=AuthenticatedUser)
 def me_endpoint(user: User = Depends(get_current_user)) -> AuthenticatedUser:
     return AuthenticatedUser(id=user.id, email=user.email, name=user.name, role=user.role)
+
+
+@router.get("/admin/users", response_model=UserListResponse)
+def list_admin_users_endpoint(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=200)] = 20,
+    email: str | None = None,
+    name: str | None = None,
+    role: str | None = None,
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+    team_id: int | None = None,
+) -> UserListResponse:
+    """Paginated users list for the ADMIN viewer (#178).
+
+    Status codes:
+
+    - **403** — caller is not ``ADMINISTRATOR``. Writes
+      ``users.access_denied`` with the request context before raising
+      so the probe is captured (mirrors the dossier-detail pattern).
+      The commit is load-bearing — the HTTPException would otherwise
+      roll the audit row back.
+    - **200** — paginated envelope with ``UserListItemResponse`` rows.
+      Excludes ``password_hash``. Writes ``users.list_viewed`` with
+      the filter set in ``details``.
+    """
+    user_role = user.role.value if hasattr(user.role, "value") else user.role
+    ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent")
+
+    if user_role != "ADMINISTRATOR":
+        record_audit(
+            db,
+            action="users.access_denied",
+            target_table="users",
+            target_id=None,
+            user_id=user.id,
+            ip=ip,
+            user_agent=user_agent,
+            details={
+                "requester_role": user_role,
+                "endpoint": "GET /api/auth/admin/users",
+            },
+        )
+        # Commit BEFORE raising — see audit/router.py for the full rationale.
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
+
+    items, total = repo.list_users(
+        db,
+        email_substring=email,
+        name_substring=name,
+        role=role,
+        status=status_filter,
+        team_id=team_id,
+        page=page,
+        page_size=page_size,
+    )
+
+    record_audit(
+        db,
+        action="users.list_viewed",
+        target_table="users",
+        target_id=None,
+        user_id=user.id,
+        ip=ip,
+        user_agent=user_agent,
+        details={
+            "page": page,
+            "page_size": page_size,
+            "filters": {
+                "email": email,
+                "name": name,
+                "role": role,
+                "status": status_filter,
+                "team_id": team_id,
+            },
+            "total": total,
+        },
+    )
+    db.commit()
+
+    return UserListResponse(
+        items=[UserListItemResponse.model_validate(item) for item in items],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.post("/admin/reset-password", status_code=status.HTTP_204_NO_CONTENT)

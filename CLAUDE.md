@@ -28,7 +28,8 @@ Automated OSINT (Open Source Intelligence) search tool for the PCDF (Policia Civ
 ├── .cursor/                    # Cursor — skills and agent mirrored for the IDE
 │   ├── rules/                  # Always-on rules (project context)
 │   ├── agents/                 # Symlinks → .claude/agents/
-│   └── skills/                 # Symlinks → .claude/skills/ (single source of truth)
+│   ├── skills/                 # Symlinks → .claude/skills/ (single source of truth)
+│   └── mcp.json.example        # Template GitHub MCP — copy to ~/.cursor/mcp.json (see seção Cursor)
 ├── .github/workflows/
 │   └── ci-quality.yml          # Ruff + Bandit + Safety + Tests & Coverage pipeline
 ├── backend/                    # Backend application (Celery + Redis queue system)
@@ -122,6 +123,15 @@ Types: `feat/`, `fix/`, `chore/`, `docs/`, `ci/`, `refactor/`
 - Parameterized SQL only (SQLAlchemy bind parameters)
 - LGPD data minimization and retention policies
 - Audit logging on all search operations
+
+## Cursor — GitHub MCP (issues e PRs no IDE)
+
+Para o assistente ler **issues e PRs** do GitHub dentro do Cursor (somente na sua máquina):
+
+1. Crie um [Personal Access Token](https://github.com/settings/personal-access-tokens/new) (fine-grained recomendado) com permissão de leitura em **Issues** (e **Metadata**) para o repositório `FCTE-UNB-EPS5/buscador-osint-automatizado-eps_2026_1_grupo_1` (ou escopo adequado se for classic PAT em repo privado).
+2. Copie `.cursor/mcp.json.example` para `~/.cursor/mcp.json` **ou** para `.cursor/mcp.json` na raiz do projeto, e substitua `YOUR_GITHUB_PAT` pelo token. O arquivo `.cursor/mcp.json` com token real está no `.gitignore` e não deve ser commitado.
+3. Use a configuração **remota** oficial (Streamable HTTP), conforme o exemplo — requer Cursor recente (v0.48+). Alternativa com Docker: [install-cursor.md](https://github.com/github/github-mcp-server/blob/main/docs/installation-guides/install-cursor.md).
+4. Reinicie o Cursor; em **Settings → Tools & Integrations → MCP**, confira o servidor **github** com indicador ativo.
 
 ## Skills
 

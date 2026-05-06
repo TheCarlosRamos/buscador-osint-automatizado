@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 from datetime import UTC, datetime
 from typing import Any
 
@@ -22,13 +21,42 @@ from pydantic import ValidationError
 from storage.services import fazer_upload_evidencia
 
 from database.connection import SessionLocal
-from database.models import AuditLog, Evidence, Person
+from src.audit.service import record_audit
+from src.coleta.service import persist_evidencia
 from src.core.celery_app import app
 from src.etl import confidence, dedupe, entities, minimize, normalize
 from src.etl.schemas import ScraperResult
+from src.events import EventType, publish_event
+from src.events.kafka import KafkaEventPublisher
+from src.persons.service import process_person
 from src.queue.etl_base import BaseETLTask
 
 logger = structlog.get_logger(__name__)
+
+
+# Lazy module-level publisher. Celery workers run in their own process,
+# so they can't share the FastAPI ``app.state.kafka_publisher``. We
+# build one on first use and reuse it for the worker's lifetime;
+# ``Producer`` instances are thread-safe per librdkafka.
+_publisher: KafkaEventPublisher | None = None
+
+
+def _get_publisher() -> KafkaEventPublisher | None:
+    """Build (and cache) a publisher on first use.
+
+    Returns ``None`` if the broker is unreachable so the ETL pipeline
+    keeps working in degraded mode (audit logs are still the source of
+    truth; the SSE stream is opportunistic).
+    """
+    global _publisher
+    if _publisher is not None:
+        return _publisher
+    try:
+        _publisher = KafkaEventPublisher()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("etl_publisher_init_failed", error=str(exc))
+        return None
+    return _publisher
 
 
 def _audit(state: dict[str, Any], action: str, payload: dict[str, Any]) -> None:
@@ -52,7 +80,24 @@ def extract(self, scraper_result_dict: dict[str, Any]) -> dict[str, Any]:
         result = ScraperResult.model_validate(scraper_result_dict)
     except ValidationError as exc:
         logger.error("etl_extract_invalid_scraper_result", error=str(exc))
+        # Best-effort: tell any SSE subscriber the pipeline failed.
+        # The search_id may be missing on malformed input, so we only
+        # publish when it parses successfully enough to surface one.
+        if isinstance(scraper_result_dict, dict) and scraper_result_dict.get("search_id"):
+            publish_event(
+                _get_publisher(),
+                event_type=EventType.ETL_FAILED,
+                search_id=scraper_result_dict["search_id"],
+                details={"stage": "extract", "error": str(exc)[:512]},
+            )
         raise
+
+    publish_event(
+        _get_publisher(),
+        event_type=EventType.ETL_STARTED,
+        search_id=result.search_id,
+        details={"stage": "extract", "media_count": len(result.media)},
+    )
 
     evidence_refs: list[dict[str, Any]] = []
     for media in result.media:
@@ -67,9 +112,8 @@ def extract(self, scraper_result_dict: dict[str, Any]) -> dict[str, Any]:
             )
             continue
 
-        sha256 = hashlib.sha256(raw).hexdigest()
         try:
-            storage_path = fazer_upload_evidencia(result.search_id, media.filename, raw)
+            upload = fazer_upload_evidencia(result.search_id, media.filename, raw)
         except Exception as exc:
             logger.warning(
                 "etl_extract_media_upload_failed",
@@ -81,10 +125,16 @@ def extract(self, scraper_result_dict: dict[str, Any]) -> dict[str, Any]:
 
         evidence_refs.append(
             {
-                "storage_path": storage_path,
-                "sha256": sha256,
+                "storage_path": upload["caminho_storage"],
+                "sha256": upload["hash"],
+                "tsa_token": upload["tsa_token"],
+                "tsa_cert_serial": upload.get("tsa_cert_serial"),
+                "tsa_cert_issuer": upload.get("tsa_cert_issuer"),
+                "tsa_cert_not_after": upload.get("tsa_cert_not_after"),
+                "tsa_url_used": upload.get("tsa_url_used"),
                 "content_type": media.content_type,
                 "filename": media.filename,
+                "size_bytes": len(raw),
             }
         )
 
@@ -145,7 +195,19 @@ def transform_entities(self, state: dict[str, Any]) -> dict[str, Any]:
         found = entities.extract_entities(state.get("raw_payload", {}))
     except Exception as exc:
         logger.warning("etl_entities_scan_failed", error=str(exc))
-        found = {"emails": [], "phones": [], "cpfs": [], "cnpjs": [], "urls": [], "dates": []}
+        # Default empty result includes both regex + NER keys so
+        # downstream code can rely on the shape unconditionally.
+        found = {
+            "emails": [],
+            "phones": [],
+            "cpfs": [],
+            "cnpjs": [],
+            "urls": [],
+            "dates": [],
+            "persons": [],
+            "organizations": [],
+            "locations": [],
+        }
 
     persons = state.get("persons") or []
     if not persons and (found["phones"] or found["emails"]):
@@ -174,6 +236,15 @@ def transform_entities(self, state: dict[str, Any]) -> dict[str, Any]:
             extras["urls"] = sorted(set(extras.get("urls", []) + found["urls"]))
         if found["dates"]:
             extras["dates"] = sorted(set(extras.get("dates", []) + found["dates"]))
+        # spaCy NER enrichment (#53). Stored under ``persons_mentioned``
+        # so the key doesn't collide with the top-level ``persons`` list
+        # that holds the rows we're about to load.
+        if found.get("persons"):
+            extras["persons_mentioned"] = sorted(set(extras.get("persons_mentioned", []) + found["persons"]))
+        if found.get("organizations"):
+            extras["organizations"] = sorted(set(extras.get("organizations", []) + found["organizations"]))
+        if found.get("locations"):
+            extras["locations"] = sorted(set(extras.get("locations", []) + found["locations"]))
 
     state["persons"] = persons
     _audit(state, "etl.transform_entities", {"found": {k: len(v) for k, v in found.items()}})
@@ -218,46 +289,70 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
     session = SessionLocal()
     try:
         search_id = state["search_id"]
+        publisher = _get_publisher()
         evidence_ids: list[int] = []
         for ref in state.get("evidence_refs", []):
-            ev = Evidence(
+            # ``extract`` already uploaded the bytes via fazer_upload_evidencia
+            # (#69 / #68) — call the pre-uploaded persist helper instead of
+            # constructing Evidence directly so a per-evidence ``evidence.create``
+            # audit row + DOSSIER_GENERATION_PROGRESS event land alongside the
+            # row. Closes #152.
+            ev = persist_evidencia(
+                session,
                 search_id=search_id,
                 source=state.get("source", ""),
                 source_url=state.get("source_url", ""),
+                content_type=ref["content_type"],
                 storage_path=ref["storage_path"],
                 sha256=ref["sha256"],
-                content_type=ref["content_type"],
+                size_bytes=ref.get("size_bytes", 0),
+                tsa_token=ref.get("tsa_token"),
+                tsa_cert_serial=ref.get("tsa_cert_serial"),
+                tsa_cert_issuer=ref.get("tsa_cert_issuer"),
+                tsa_cert_not_after=ref.get("tsa_cert_not_after"),
+                tsa_url_used=ref.get("tsa_url_used"),
+                actor="system:etl",
+                publisher=publisher,
             )
-            session.add(ev)
-            session.flush()
             evidence_ids.append(ev.id)
 
         person_ids: list[int] = []
+        source = state.get("source") or "default"
         for person in state.get("persons", []):
-            person_ids.append(_upsert_person(session, search_id, person))
+            row = process_person(session, search_id, person, source=source)
+            person_ids.append(row.id)
 
         for entry in state.get("stage_audit", []):
-            session.add(
-                AuditLog(
-                    search_id=search_id,
-                    actor="system:etl",
-                    action=entry["action"],
-                    entity_type="Search",
-                    entity_id=str(search_id),
-                    payload={**entry["payload"], "at": entry["at"]},
-                )
-            )
-        session.add(
-            AuditLog(
-                search_id=search_id,
+            record_audit(
+                session,
                 actor="system:etl",
-                action="etl.load",
-                entity_type="Search",
-                entity_id=str(search_id),
-                payload={"evidence_ids": evidence_ids, "person_ids": person_ids},
+                action=entry["action"],
+                target_table="searches",
+                target_id=search_id,
+                ip=None,
+                user_agent=None,
+                details={**entry["payload"], "at": entry["at"]},
             )
+        record_audit(
+            session,
+            actor="system:etl",
+            action="etl.load",
+            target_table="searches",
+            target_id=search_id,
+            ip=None,
+            user_agent=None,
+            details={"evidence_ids": evidence_ids, "person_ids": person_ids},
         )
         session.commit()
+        publish_event(
+            _get_publisher(),
+            event_type=EventType.ETL_COMPLETED,
+            search_id=search_id,
+            details={
+                "evidence_count": len(evidence_ids),
+                "person_count": len(person_ids),
+            },
+        )
         return {
             "search_id": search_id,
             "evidence_ids": evidence_ids,
@@ -266,54 +361,53 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         session.rollback()
         logger.error("etl_load_failed", error=str(exc), search_id=state.get("search_id"))
+        publish_event(
+            _get_publisher(),
+            event_type=EventType.ETL_FAILED,
+            search_id=state.get("search_id", 0),
+            details={"stage": "load", "error": str(exc)[:512]},
+        )
         self.retry_with_backoff(exc)
         raise
     finally:
         session.close()
 
 
-def _upsert_person(session, search_id: int, person: dict[str, Any]) -> int:
-    dedup_key = person.get("name_dedup_key") or normalize.name_dedup_key(person.get("full_name", ""))
-    existing: Person | None = None
-    if dedup_key:
-        existing = (
-            session.query(Person).filter(Person.search_id == search_id, Person.name_dedup_key == dedup_key).first()
-        )
+@app.task(base=BaseETLTask, name="src.queue.etl.build_person_graph", bind=True)
+def build_person_graph(self, load_result: dict[str, Any]) -> dict[str, Any]:
+    """Cross-search person-graph linkage (#54).
 
-    if existing is None:
-        row = Person(
-            search_id=search_id,
-            full_name_normalized=person.get("full_name", ""),
-            name_dedup_key=dedup_key,
-            names_aliases=person.get("aliases", []),
-            phones=person.get("phones", []),
-            emails=person.get("emails", []),
-            addresses=person.get("addresses", []),
-            extras=person.get("extras", {}),
-            confidence_score=float(person.get("confidence_score", 0.0)),
-        )
-        session.add(row)
-        session.flush()
-        return row.id
+    Chained after :func:`load`; receives the load result dict and runs
+    :func:`src.persons.graph.build_links_for_search` against the freshly-
+    persisted persons. Idempotent — re-running on the same search
+    yields no new links because of the UNIQUE constraint on the
+    ordered pair.
+    """
+    search_id = load_result.get("search_id")
+    if not search_id:
+        return {"links_created": 0, "search_id": None}
 
-    existing.names_aliases = _union(existing.names_aliases, person.get("aliases", []))
-    existing.phones = _union(existing.phones, person.get("phones", []))
-    existing.emails = _union(existing.emails, person.get("emails", []))
-    existing.addresses = _union(existing.addresses, person.get("addresses", []))
-    existing.extras = {**(existing.extras or {}), **person.get("extras", {})}
-    new_score = float(person.get("confidence_score", 0.0))
-    if new_score > float(existing.confidence_score):
-        existing.confidence_score = new_score
-    session.flush()
-    return existing.id
+    from src.persons.graph import build_links_for_search  # noqa: PLC0415
 
+    session = SessionLocal()
+    try:
+        new_link_ids = build_links_for_search(session, int(search_id))
+        session.commit()
+    except Exception as exc:
+        session.rollback()
+        logger.error("etl_build_person_graph_failed", error=str(exc), search_id=search_id)
+        # Don't retry — the link-builder is idempotent and the next ETL
+        # run will catch up. We don't want to wedge the chain on a
+        # transient DB blip.
+        return {"links_created": 0, "search_id": search_id, "error": str(exc)[:256]}
+    finally:
+        session.close()
 
-def _union(a: list | None, b: list | None) -> list:
-    seen: dict[Any, None] = {}
-    for item in (*(a or []), *(b or [])):
-        if item not in seen:
-            seen[item] = None
-    return list(seen.keys())
+    return {
+        **load_result,
+        "links_created": len(new_link_ids),
+        "link_ids": new_link_ids,
+    }
 
 
 def run_pipeline(scraper_result_dict: dict[str, Any]) -> Any:
@@ -330,4 +424,5 @@ def run_pipeline(scraper_result_dict: dict[str, Any]) -> Any:
         transform_minimize.s(),
         transform_confidence.s(),
         load.s(),
+        build_person_graph.s(),
     ).apply_async()

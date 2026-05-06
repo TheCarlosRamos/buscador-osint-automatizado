@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from datetime import UTC, datetime
 
 import pytest
@@ -59,9 +60,15 @@ def eager_celery(monkeypatch):
 def mock_minio(monkeypatch):
     uploaded: list[tuple[int, str, bytes]] = []
 
-    def fake_upload(id_busca: int, filename: str, raw: bytes) -> str:
+    def fake_upload(id_busca: int, filename: str, raw: bytes) -> dict:
+        # Mirrors the post-#69 storage contract: returns
+        # {caminho_storage, hash, tsa_token}.
         uploaded.append((id_busca, filename, raw))
-        return f"buscas/{id_busca}/evidencias/{filename}"
+        return {
+            "caminho_storage": f"buscas/{id_busca}/evidencias/{filename}",
+            "hash": hashlib.sha256(raw).hexdigest(),
+            "tsa_token": "BASE64TSR=",
+        }
 
     import src.queue.etl_tasks as etl_tasks_mod
 
@@ -126,10 +133,146 @@ def test_pipeline_loads_person_evidence_and_audit_rows(sqlite_session, eager_cel
         assert "etl.transform_minimize" in actions
         assert "etl.transform_confidence" in actions
         assert "etl.load" in actions
+        # Issue #152: each ETL-captured evidence must get its own
+        # ``evidence.create`` audit row with the indexed ``evidence_id`` FK
+        # so chain-of-custody lookups work.
+        assert "evidence.create" in actions
     finally:
         session.close()
 
     assert len(mock_minio) == 1
+
+
+@pytest.mark.unit
+def test_pipeline_writes_per_evidence_audit_row_findable_by_get_history(sqlite_session, eager_celery, mock_minio):
+    """#152: the ETL ``load`` must call ``persist_evidencia`` per evidence so
+    ``audit.service.get_history_by_evidence`` returns the captured row.
+
+    Before the fix, the bulk ``etl.load`` row carried only ``target_table='searches'``
+    and a ``details["evidence_ids"]`` blob — never the indexed ``evidence_id`` FK.
+    """
+    from src.audit.service import get_history_by_evidence
+    from src.queue.etl_tasks import run_pipeline
+
+    result = ScraperResult(
+        search_id=1,
+        inquiry_id=1,
+        source="dodf",
+        source_url="https://example.test/dodf/1",
+        scraped_at=datetime.now(UTC),
+        raw_payload={"persons": []},
+        media=[
+            ScrapedMedia(filename="a.png", content_type="image/png", content_b64=_b64(b"a")),
+            ScrapedMedia(filename="b.png", content_type="image/png", content_b64=_b64(b"b")),
+        ],
+    )
+    summary = run_pipeline(result.model_dump(mode="json")).get()
+
+    assert len(summary["evidence_ids"]) == 2
+
+    session = sqlite_session()
+    try:
+        # Per-evidence audit row, one per id, with the FK populated.
+        for ev_id in summary["evidence_ids"]:
+            history = get_history_by_evidence(session, ev_id)
+            actions = [row.action for row in history]
+            assert "evidence.create" in actions, f"evidence {ev_id} missing audit row"
+            create_row = next(row for row in history if row.action == "evidence.create")
+            assert create_row.evidence_id == ev_id
+            assert create_row.actor == "system:etl"
+
+        # Bulk summary row still exists for per-pipeline-run telemetry.
+        bulk = session.query(AuditLog).filter(AuditLog.action == "etl.load").all()
+        assert len(bulk) == 1
+        assert set(bulk[0].payload["evidence_ids"]) == set(summary["evidence_ids"])
+    finally:
+        session.close()
+
+
+@pytest.mark.unit
+def test_pipeline_publishes_etl_started_and_completed_events(sqlite_session, eager_celery, mock_minio, monkeypatch):
+    """ETL stages publish lifecycle events to Kafka so SSE subscribers
+    see ``ETL_STARTED`` (extract) and ``ETL_COMPLETED`` (load) without
+    polling the audit log (#18)."""
+    from src.queue import etl_tasks as etl_tasks_mod
+    from src.queue.etl_tasks import run_pipeline
+
+    class _RecordingPublisher:
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        def publish_json(self, topic, payload, key=None):
+            self.calls.append({"topic": topic, "payload": payload})
+
+    publisher = _RecordingPublisher()
+    monkeypatch.setattr(etl_tasks_mod, "_get_publisher", lambda: publisher)
+
+    result = ScraperResult(
+        search_id=1,
+        inquiry_id=1,
+        source="dodf",
+        source_url="https://example.test/dodf/1",
+        scraped_at=datetime.now(UTC),
+        raw_payload={"persons": [{"full_name": "Ana"}]},
+        media=[],
+    )
+    run_pipeline(result.model_dump(mode="json")).get()
+
+    event_types = [c["payload"]["event_type"] for c in publisher.calls]
+    assert "ETL_STARTED" in event_types
+    assert "ETL_COMPLETED" in event_types
+    # Both keyed on the same search_id so the SSE consumer sees them in
+    # order on the same partition.
+    assert all(c["payload"]["search_id"] == "1" for c in publisher.calls)
+
+
+@pytest.mark.unit
+def test_pipeline_persists_ner_entities_under_person_extras(sqlite_session, eager_celery, mock_minio, monkeypatch):
+    """spaCy NER (#53): organisations/locations/persons_mentioned the
+    model surfaces in raw_payload land in ``Person.extras`` so the
+    dossier renderer and the downstream graph builder can read them
+    without re-running NER."""
+    from src.etl import entities as entities_mod
+    from src.queue.etl_tasks import run_pipeline
+
+    def _fake_ner(text: str) -> dict[str, list[str]]:
+        if "Petrobras" in text or "Brasília" in text:
+            return {
+                "persons": ["Maria Souza"],
+                "organizations": ["Petrobras"],
+                "locations": ["Brasília"],
+            }
+        return {"persons": [], "organizations": [], "locations": []}
+
+    monkeypatch.setattr(entities_mod, "extract_named_entities", _fake_ner)
+
+    result = ScraperResult(
+        search_id=1,
+        inquiry_id=1,
+        source="dodf",
+        source_url="https://example.test/dodf/1",
+        scraped_at=datetime.now(UTC),
+        raw_payload={
+            # ``extended`` profile keeps ``extras`` past the LGPD
+            # minimization step so the NER enrichment survives to the
+            # DB. The default profile drops ``extras`` by design.
+            "minimization_profile": "extended",
+            "persons": [{"full_name": "joão da silva"}],
+            "bio": "Trabalha na Petrobras em Brasília. Ver Maria Souza.",
+        },
+        media=[],
+    )
+    run_pipeline(result.model_dump(mode="json")).get()
+
+    session = sqlite_session()
+    try:
+        person = session.query(Person).one()
+        extras = person.extras or {}
+        assert "Petrobras" in extras.get("organizations", [])
+        assert "Brasília" in extras.get("locations", [])
+        assert "Maria Souza" in extras.get("persons_mentioned", [])
+    finally:
+        session.close()
 
 
 @pytest.mark.unit

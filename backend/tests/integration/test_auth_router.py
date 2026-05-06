@@ -494,3 +494,167 @@ def test_admin_update_user_status_invalid_status_returns_422(
         json={"status": "banned"},
     )
     assert resp.status_code == 422
+
+
+# ----------------------------------------------------------------------------
+# Issue #178 — GET /api/auth/admin/users (paginated list).
+# ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "actor_role, expected_status",
+    [
+        ("INVESTIGATOR", 403),
+        ("SUPERVISOR", 403),
+        ("ADMINISTRATOR", 200),
+    ],
+)
+def test_admin_list_users_rbac_matrix(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+    actor_role: str,
+    expected_status: int,
+) -> None:
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(
+        SessionLocal,
+        client,
+        role=actor_role,
+        email=f"actor-list-{actor_role.lower()}@pcdf.example.com",
+    )
+    resp = client.get(
+        "/api/auth/admin/users",
+        headers={"Authorization": f"Bearer {access}"},
+    )
+    assert resp.status_code == expected_status
+
+
+def test_admin_list_users_writes_access_denied_audit_for_non_admin(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+) -> None:
+    from database.models import AuditLog  # noqa: PLC0415
+
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(
+        SessionLocal,
+        client,
+        role="INVESTIGATOR",
+        email="actor-denied@pcdf.example.com",
+    )
+    resp = client.get(
+        "/api/auth/admin/users",
+        headers={"Authorization": f"Bearer {access}"},
+    )
+    assert resp.status_code == 403
+
+    s = SessionLocal()
+    try:
+        denied = s.query(AuditLog).filter(AuditLog.action == "users.access_denied").all()
+        assert len(denied) == 1
+        assert denied[0].payload["requester_role"] == "INVESTIGATOR"
+        assert denied[0].payload["endpoint"] == "GET /api/auth/admin/users"
+    finally:
+        s.close()
+
+
+def test_admin_list_users_response_excludes_password_hash(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+) -> None:
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(SessionLocal, client)
+    _seed_user(
+        SessionLocal,
+        email="probe-target@pcdf.example.com",
+        password="strong-pass-1",
+        role="INVESTIGATOR",
+    )
+
+    resp = client.get(
+        "/api/auth/admin/users",
+        headers={"Authorization": f"Bearer {access}"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] >= 2
+    for item in body["items"]:
+        assert "password_hash" not in item
+        # The fields the admin needs at a glance ARE present.
+        assert "last_login_at" in item
+        assert "failed_login_count" in item
+        assert "locked_until" in item
+
+
+def test_admin_list_users_filters_by_email_substring_and_role(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+) -> None:
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(SessionLocal, client)
+    _seed_user(
+        SessionLocal,
+        email="alpha-inv@pcdf.example.com",
+        password="strong-pass-1",
+        role="INVESTIGATOR",
+    )
+    _seed_user(
+        SessionLocal,
+        email="alpha-sup@pcdf.example.com",
+        password="strong-pass-1",
+        role="SUPERVISOR",
+    )
+
+    resp = client.get(
+        "/api/auth/admin/users?email=alpha&role=INVESTIGATOR",
+        headers={"Authorization": f"Bearer {access}"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] == 1
+    assert body["items"][0]["email"] == "alpha-inv@pcdf.example.com"
+
+
+def test_admin_list_users_writes_users_list_viewed_audit_row(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+) -> None:
+    from database.models import AuditLog  # noqa: PLC0415
+
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(SessionLocal, client)
+
+    resp = client.get(
+        "/api/auth/admin/users?role=ADMINISTRATOR",
+        headers={"Authorization": f"Bearer {access}"},
+    )
+    assert resp.status_code == 200
+
+    s = SessionLocal()
+    try:
+        rows = s.query(AuditLog).filter(AuditLog.action == "users.list_viewed").all()
+        assert len(rows) == 1
+        payload = rows[0].payload
+        assert payload["filters"]["role"] == "ADMINISTRATOR"
+        assert payload["page"] == 1
+    finally:
+        s.close()
+
+
+def test_admin_list_users_pagination_envelope_shape(
+    app_with_sqlite: tuple[TestClient, sessionmaker, _RecordingEmitter],
+) -> None:
+    client, SessionLocal, _ = app_with_sqlite
+    access = _seed_admin_and_login(SessionLocal, client)
+    for i in range(3):
+        _seed_user(
+            SessionLocal,
+            email=f"page-{i}@pcdf.example.com",
+            password="strong-pass-1",
+            role="INVESTIGATOR",
+        )
+
+    resp = client.get(
+        "/api/auth/admin/users?page=1&page_size=2",
+        headers={"Authorization": f"Bearer {access}"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["page"] == 1
+    assert body["page_size"] == 2
+    assert len(body["items"]) == 2

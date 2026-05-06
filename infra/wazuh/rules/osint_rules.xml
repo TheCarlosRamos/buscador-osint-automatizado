@@ -72,4 +72,20 @@
     <group>authentication_failures,osint_compliance,lgpd_audit,</group>
   </rule>
 
+  <!--
+    Rule 100006: Sustained Celery queue-depth growth
+    Emitted by the FastAPI Beat task src.queue.tasks.monitor_queue_depth_growth
+    (see backend/src/observability/wazuh.py::emit_queue_depth_growth) when a
+    queue's depth has stayed >= SIEM_QUEUE_DEPTH_THRESHOLD for the last
+    SIEM_QUEUE_GROWTH_TICKS consecutive ticks AND keeps growing. Indicates
+    worker saturation: scraper-target outage, worker crash loop, or flood.
+    Closes #148.
+  -->
+  <rule id="100006" level="10">
+    <decoded_as>json</decoded_as>
+    <field name="event">queue_depth_growth</field>
+    <description>OSINT: Celery queue depth growing past threshold for $(ticks_above_threshold) ticks (queue=$(queue_name), depth=$(depth))</description>
+    <group>osint,queue_saturation,sla,</group>
+  </rule>
+
 </group>

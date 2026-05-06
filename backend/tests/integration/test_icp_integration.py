@@ -1,4 +1,4 @@
-"""Integration tests for src.icp.icp_signature — requer certificado real e acesso à rede (FreeTSA)."""
+"""Integration tests for src.icp.icp_signature — requer rede (FreeTSA) para os carimbos."""
 
 from pathlib import Path
 
@@ -7,26 +7,26 @@ from asn1crypto import tsp
 
 from src.icp.icp_signature import sign_json_icp, timestamp_signature
 
-PFX_PATH = str(Path(__file__).parent.parent.parent / "mock" / "cert" / "certificado_teste.pfx")
-PFX_PASSWORD = b"asdf"
-
 
 @pytest.mark.integration
 class TestSignJsonIcpIntegration:
-    def test_sign_returns_non_empty_bytes(self):
-        result = sign_json_icp({"id": 1, "valor": 10.0}, PFX_PATH, PFX_PASSWORD)
+    def test_sign_returns_non_empty_bytes(self, icp_test_pfx: tuple[Path, bytes]):
+        pfx_path, password = icp_test_pfx
+        result = sign_json_icp({"id": 1, "valor": 10.0}, str(pfx_path), password)
         assert isinstance(result, bytes)
         assert len(result) > 0
 
-    def test_different_data_produces_different_signatures(self):
-        sig1 = sign_json_icp({"id": 1}, PFX_PATH, PFX_PASSWORD)
-        sig2 = sign_json_icp({"id": 2}, PFX_PATH, PFX_PASSWORD)
+    def test_different_data_produces_different_signatures(self, icp_test_pfx: tuple[Path, bytes]):
+        pfx_path, password = icp_test_pfx
+        sig1 = sign_json_icp({"id": 1}, str(pfx_path), password)
+        sig2 = sign_json_icp({"id": 2}, str(pfx_path), password)
         assert sig1 != sig2
 
-    def test_key_order_does_not_affect_signature(self):
+    def test_key_order_does_not_affect_signature(self, icp_test_pfx: tuple[Path, bytes]):
         """Dicts com mesmas chaves em ordem diferente devem gerar a mesma assinatura."""
-        sig1 = sign_json_icp({"a": 1, "z": 2}, PFX_PATH, PFX_PASSWORD)
-        sig2 = sign_json_icp({"z": 2, "a": 1}, PFX_PATH, PFX_PASSWORD)
+        pfx_path, password = icp_test_pfx
+        sig1 = sign_json_icp({"a": 1, "z": 2}, str(pfx_path), password)
+        sig2 = sign_json_icp({"z": 2, "a": 1}, str(pfx_path), password)
         assert sig1 == sig2
 
 

@@ -8,6 +8,44 @@ from urllib.parse import quote_plus
 
 from pydantic_settings import BaseSettings
 
+# Re-exported from the shared package (issues #23, #24) so existing
+# ``from src.core.config import VaultSettings`` imports continue to resolve.
+from shared.vault.settings import VaultSettings  # noqa: F401
+
+
+class OrchestrationSettings(BaseSettings):
+    """Search-orchestrator knobs — issue #21.
+
+    ``scraper_timeout_seconds`` is the per-search wall clock the timeout
+    watchdog (#21 PR 4) enforces — searches stuck in ``running`` past
+    this window get flipped to ``partial`` so the client can claim what
+    data did arrive instead of waiting forever.
+
+    ``max_concurrent_per_investigator`` is the rate-limit cap. Held in
+    settings so production deploys can dial it without a redeploy.
+    """
+
+    model_config = {"env_prefix": "ORCHESTRATION_"}
+
+    scraper_timeout_seconds: int = 300  # 5 minutes per #21 §4
+    max_concurrent_per_investigator: int = 10
+
+
+class EnvironmentSettings(BaseSettings):
+    """Runtime environment classifier (dev / test / prod).
+
+    Drives dev-vs-prod branches such as the ICP TSA mock switch in
+    :func:`src.icp.icp_signature.timestamp_signature` (#69). Defaults to
+    ``dev`` so a freshly-cloned repo runs without env-var setup; CI sets
+    ``ENVIRONMENT=test``; production deploys MUST set ``ENVIRONMENT=prod``
+    or the real TSA call is silently bypassed in favour of the in-memory
+    mock — refuse to ship without it.
+    """
+
+    model_config = {"env_prefix": ""}
+
+    environment: Literal["dev", "test", "prod"] = "dev"
+
 
 class PostgresSettings(BaseSettings):
     """PostgreSQL connection defaults (docker-compose compatible)."""
@@ -38,25 +76,6 @@ class RedisSettings(BaseSettings):
         if self.password:
             return f"redis://:{self.password}@{self.host}:{self.port}/{self.db}"
         return f"redis://{self.host}:{self.port}/{self.db}"
-
-
-class VaultSettings(BaseSettings):
-    """HashiCorp Vault connection settings.
-
-    When enabled=False (default), secrets fall back to environment variables.
-    This allows development without a Vault instance.
-    """
-
-    model_config = {"env_prefix": "VAULT_"}
-
-    enabled: bool = False
-    addr: str = "http://localhost:8200"
-    token: str = ""
-    mount_point: str = "secret"
-    proxy_path: str = "osint/proxy"
-    rag_path: str = "osint/rag"
-    tsa_path: str = "osint/icp"
-    timeout: int = 5
 
 
 class AuthSettings(BaseSettings):
@@ -93,6 +112,12 @@ class SIEMSettings(BaseSettings):
     transport: Literal["noop", "webhook"] = "noop"
     webhook_url: str = ""
     webhook_timeout_seconds: float = 2.0
+
+    # Sustained-queue-growth alert (#148): emit a Wazuh event when a queue's
+    # depth has been at or above ``queue_depth_threshold`` for the last
+    # ``queue_growth_ticks`` consecutive monitor ticks AND keeps growing.
+    queue_growth_ticks: int = 3
+    queue_depth_threshold: int = 1000
 
 
 class CelerySettings(BaseSettings):

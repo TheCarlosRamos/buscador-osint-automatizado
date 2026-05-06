@@ -1,4 +1,4 @@
-"""Unit tests for the Wazuh emitter — issue #83.
+"""Unit tests for the Wazuh emitter — issue #83 (and #23 scraper_broken).
 
 Covered:
 - ``noop`` transport: no webhook call.
@@ -142,3 +142,122 @@ def test_webhook_rejects_non_http_schemes(url: str, monkeypatch: pytest.MonkeyPa
 
     emitter = WazuhEmitter(SIEMSettings(transport="webhook", webhook_url=url))
     emitter.emit_account_lockout(**_payload_kwargs())
+
+
+def _queue_growth_kwargs() -> dict[str, Any]:
+    return {
+        "queue_name": "scrapers",
+        "depth": 1842,
+        "ticks_above_threshold": 3,
+        "growth_rate": 280.6,
+    }
+
+
+def test_queue_growth_noop_transport_does_not_open_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _fail_if_called(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("urlopen must not be called when transport=noop")
+
+    monkeypatch.setattr("src.observability.wazuh.urllib_request.urlopen", _fail_if_called)
+
+    emitter = WazuhEmitter(SIEMSettings(transport="noop", webhook_url="http://unused"))
+    emitter.emit_queue_depth_growth(**_queue_growth_kwargs())
+
+
+def test_queue_growth_webhook_posts_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    class _FakeResponse:
+        status = 200
+
+        def __enter__(self) -> _FakeResponse:
+            return self
+
+        def __exit__(self, *exc: Any) -> None:
+            return None
+
+    def _fake_urlopen(req: Any, timeout: float) -> _FakeResponse:
+        captured["body"] = req.data
+        return _FakeResponse()
+
+    monkeypatch.setattr("src.observability.wazuh.urllib_request.urlopen", _fake_urlopen)
+
+    settings = SIEMSettings(transport="webhook", webhook_url="https://wazuh.example/integ")
+    WazuhEmitter(settings).emit_queue_depth_growth(**_queue_growth_kwargs())
+
+    body = json.loads(captured["body"].decode("utf-8"))
+    assert body["event"] == "queue_depth_growth"
+    assert body["queue_name"] == "scrapers"
+    assert body["depth"] == 1842
+    assert body["ticks_above_threshold"] == 3
+    assert body["growth_rate"] == 280.6
+
+
+def test_queue_growth_webhook_failure_is_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _raise(req: Any, timeout: float) -> Any:
+        raise urllib_error.URLError("Wazuh manager unreachable")
+
+    monkeypatch.setattr("src.observability.wazuh.urllib_request.urlopen", _raise)
+
+    emitter = WazuhEmitter(SIEMSettings(transport="webhook", webhook_url="https://wazuh.example/integ"))
+    emitter.emit_queue_depth_growth(**_queue_growth_kwargs())  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# scraper_broken (issue #23)
+# ---------------------------------------------------------------------------
+
+
+def _scraper_broken_kwargs() -> dict[str, Any]:
+    return {
+        "source_name": "google",
+        "last_failure_reason": "HTTP 503 from upstream",
+        "success_rate": 0.42,
+    }
+
+
+def test_scraper_broken_noop_does_not_open_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _fail(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("urlopen must not be called when transport=noop")
+
+    monkeypatch.setattr("src.observability.wazuh.urllib_request.urlopen", _fail)
+
+    emitter = WazuhEmitter(SIEMSettings(transport="noop", webhook_url="http://unused"))
+    emitter.emit_scraper_broken(**_scraper_broken_kwargs())  # must not raise
+
+
+def test_scraper_broken_webhook_posts_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    class _FakeResponse:
+        status = 200
+
+        def __enter__(self) -> _FakeResponse:
+            return self
+
+        def __exit__(self, *exc: Any) -> None:
+            return None
+
+    def _fake_urlopen(req: Any, timeout: float) -> _FakeResponse:
+        captured["body"] = req.data
+        return _FakeResponse()
+
+    monkeypatch.setattr("src.observability.wazuh.urllib_request.urlopen", _fake_urlopen)
+
+    settings = SIEMSettings(transport="webhook", webhook_url="https://wazuh.example/integ")
+    WazuhEmitter(settings).emit_scraper_broken(**_scraper_broken_kwargs())
+
+    body = json.loads(captured["body"].decode("utf-8"))
+    assert body["event"] == "scraper_broken"
+    assert body["source"] == "google"
+    assert body["last_failure_reason"] == "HTTP 503 from upstream"
+    assert body["success_rate"] == 0.42
+
+
+def test_scraper_broken_webhook_failure_is_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _raise(req: Any, timeout: float) -> Any:
+        raise urllib_error.URLError("Wazuh manager unreachable")
+
+    monkeypatch.setattr("src.observability.wazuh.urllib_request.urlopen", _raise)
+
+    emitter = WazuhEmitter(SIEMSettings(transport="webhook", webhook_url="https://wazuh.example/integ"))
+    emitter.emit_scraper_broken(**_scraper_broken_kwargs())  # must not raise
