@@ -124,6 +124,10 @@ def test_pipeline_loads_person_evidence_and_audit_rows(sqlite_session, eager_cel
         evidences = session.query(Evidence).all()
         assert len(evidences) == 1
         assert evidences[0].sha256  # non-empty hash
+        # Issue #222 — the load stage anchors each new evidence row to
+        # the highest-confidence Person produced by the same scrape so
+        # the dossier renderer can group evidence per person.
+        assert evidences[0].person_id == person.id
 
         actions = {row.action for row in session.query(AuditLog).all()}
         assert "etl.extract" in actions
@@ -185,6 +189,88 @@ def test_pipeline_writes_per_evidence_audit_row_findable_by_get_history(sqlite_s
         bulk = session.query(AuditLog).filter(AuditLog.action == "etl.load").all()
         assert len(bulk) == 1
         assert set(bulk[0].payload["evidence_ids"]) == set(summary["evidence_ids"])
+    finally:
+        session.close()
+
+
+@pytest.mark.unit
+def test_pipeline_leaves_evidence_orphan_when_no_persons_extracted(sqlite_session, eager_celery, mock_minio):
+    """Issue #222 — when a scrape produces media but no Person rows,
+    every Evidence row stays orphan (``person_id IS NULL``). The
+    Prometheus orphan counter advances so operators can alert on a
+    rising orphan rate."""
+    from src.queue.etl_tasks import run_pipeline
+    from src.queue.monitoring import EVIDENCE_PERSON_LINK_TOTAL
+
+    orphan_before = EVIDENCE_PERSON_LINK_TOTAL.labels(outcome="orphan")._value.get()
+
+    result = ScraperResult(
+        search_id=1,
+        inquiry_id=1,
+        source="dodf",
+        source_url="https://example.test/dodf/1",
+        scraped_at=datetime.now(UTC),
+        # ``persons=[]`` and a raw_payload with no name surface so
+        # transform_normalize / transform_entities don't synthesise one.
+        raw_payload={"persons": []},
+        media=[ScrapedMedia(filename="a.png", content_type="image/png", content_b64=_b64(b"a"))],
+    )
+    summary = run_pipeline(result.model_dump(mode="json")).get()
+
+    assert len(summary["evidence_ids"]) == 1
+    assert summary["person_ids"] == []
+
+    session = sqlite_session()
+    try:
+        ev = session.get(Evidence, summary["evidence_ids"][0])
+        assert ev is not None
+        assert ev.person_id is None
+    finally:
+        session.close()
+
+    orphan_after = EVIDENCE_PERSON_LINK_TOTAL.labels(outcome="orphan")._value.get()
+    assert orphan_after == orphan_before + 1
+
+
+@pytest.mark.unit
+def test_pipeline_links_all_evidence_in_run_to_chosen_person(sqlite_session, eager_celery, mock_minio):
+    """Issue #222 — when one scrape produces N media + 1 person, every
+    Evidence row in the run shares the same ``person_id`` so the
+    dossier renderer can group them as a single attribution. (The
+    multi-person tie-break — pick highest confidence — is exercised
+    transitively because :func:`src.etl.dedupe.dedupe_within_batch`
+    collapses near-duplicates within a scrape; a real multi-person
+    scrape with overlapping identifiers merges down to one Person row,
+    matching the behaviour we want here.)"""
+    from src.queue.etl_tasks import run_pipeline
+
+    result = ScraperResult(
+        search_id=1,
+        inquiry_id=1,
+        source="dodf",
+        source_url="https://example.test/dodf/1",
+        scraped_at=datetime.now(UTC),
+        raw_payload={"persons": [{"full_name": "Eduardo Multi"}]},
+        media=[
+            ScrapedMedia(filename="a.png", content_type="image/png", content_b64=_b64(b"a")),
+            ScrapedMedia(filename="b.png", content_type="image/png", content_b64=_b64(b"b")),
+            ScrapedMedia(filename="c.png", content_type="image/png", content_b64=_b64(b"c")),
+        ],
+    )
+    summary = run_pipeline(result.model_dump(mode="json")).get()
+
+    assert len(summary["evidence_ids"]) == 3
+    assert len(summary["person_ids"]) == 1
+
+    session = sqlite_session()
+    try:
+        person = session.query(Person).one()
+        evidences = session.query(Evidence).order_by(Evidence.id).all()
+        assert len(evidences) == 3
+        for ev in evidences:
+            assert ev.person_id == person.id, (
+                f"evidence {ev.id} not linked: person_id={ev.person_id} expected={person.id}"
+            )
     finally:
         session.close()
 

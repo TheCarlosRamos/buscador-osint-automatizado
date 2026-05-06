@@ -150,10 +150,21 @@ class Evidence(Base):
     parent_evidence_id: Mapped[int | None] = mapped_column(
         ForeignKey("evidences.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # FK to the resolved Person this evidence contributed to (#222).
+    # Populated by the ETL load stage which links each new evidence row
+    # to the highest-confidence Person produced by the same scrape.
+    # ``ON DELETE SET NULL`` (not CASCADE) — chain-of-custody evidence
+    # must outlive a deleted person row, mirroring ``parent_evidence_id``
+    # above. Indexed for the dossier renderer's "evidence per person"
+    # query.
+    person_id: Mapped[int | None] = mapped_column(
+        ForeignKey("persons.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     read_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     search: Mapped[Search] = relationship("Search", back_populates="evidences")
+    person: Mapped[Person | None] = relationship("Person", foreign_keys=[person_id])
 
 
 class Person(Base):

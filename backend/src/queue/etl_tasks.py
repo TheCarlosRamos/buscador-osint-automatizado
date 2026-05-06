@@ -18,9 +18,11 @@ from typing import Any
 import structlog
 from celery import chain
 from pydantic import ValidationError
+from sqlalchemy import update
 from storage.services import fazer_upload_evidencia
 
 from database.connection import SessionLocal
+from database.models import Evidence
 from src.audit.service import record_audit
 from src.coleta.service import persist_evidencia
 from src.core.celery_app import app
@@ -30,6 +32,7 @@ from src.events import EventType, publish_event
 from src.events.kafka import KafkaEventPublisher
 from src.persons.service import process_person
 from src.queue.etl_base import BaseETLTask
+from src.queue.monitoring import EVIDENCE_PERSON_LINK_TOTAL
 
 logger = structlog.get_logger(__name__)
 
@@ -318,9 +321,45 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
 
         person_ids: list[int] = []
         source = state.get("source") or "default"
+        # Track which Person row in this run carries the highest
+        # confidence — that's the anchor for the evidence-link pass
+        # below (#222). ``process_person`` returns the upserted row;
+        # we read ``confidence_score`` off it (Decimal) for comparison.
+        link_target_id: int | None = None
+        link_target_confidence = -1.0
         for person in state.get("persons", []):
             row = process_person(session, search_id, person, source=source)
             person_ids.append(row.id)
+            row_confidence = float(row.confidence_score or 0.0)
+            if row_confidence > link_target_confidence:
+                link_target_confidence = row_confidence
+                link_target_id = row.id
+
+        # Link this run's evidence to the chosen Person (#222). One
+        # ScraperResult typically yields 1..N persons + 0..M media; the
+        # FK is single-valued so we anchor every new evidence row to
+        # the highest-confidence person from the same scrape. Empty
+        # ``persons`` list -> evidence stays orphan (NULL person_id),
+        # tracked in the orphan counter for operator visibility.
+        evidence_total = len(evidence_ids)
+        if link_target_id is not None and evidence_ids:
+            session.execute(update(Evidence).where(Evidence.id.in_(evidence_ids)).values(person_id=link_target_id))
+            linked_count = evidence_total
+        else:
+            linked_count = 0
+        orphan_count = evidence_total - linked_count
+        if linked_count:
+            EVIDENCE_PERSON_LINK_TOTAL.labels(outcome="linked").inc(linked_count)
+        if orphan_count:
+            EVIDENCE_PERSON_LINK_TOTAL.labels(outcome="orphan").inc(orphan_count)
+        logger.info(
+            "evidence_person_linked",
+            search_id=search_id,
+            persons_linked=1 if linked_count else 0,
+            evidence_total=evidence_total,
+            evidence_orphan_count=orphan_count,
+            link_target_person_id=link_target_id,
+        )
 
         for entry in state.get("stage_audit", []):
             record_audit(
