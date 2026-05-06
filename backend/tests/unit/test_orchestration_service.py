@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
-from database.models import AuditLog, Inquiry, Search, User
+from database.models import AuditLog, Inquiry, Notification, Search, User
 from src.orchestration.rate_limiter import (
     ConcurrencyRateLimiter,
     RateLimitExceeded,
@@ -227,6 +227,52 @@ class TestStartSearch:
         # No implicit-create audit row — we found, didn't create.
         implicit_rows = db.query(AuditLog).filter(AuditLog.action == "inquiry.create_implicit").all()
         assert implicit_rows == []
+
+    def test_implicit_create_queues_email_notification(self, db: Session, limiter: ConcurrencyRateLimiter):
+        """Issue #215 — the implicit-create branch must enqueue a
+        confirmation email so the investigator has a paper trail on
+        their side. The Beat dispatcher (#215) drains the row
+        asynchronously; here we only verify the row was queued."""
+        user = _make_user(db)
+
+        start_search(
+            db,
+            user=user,
+            cpf=_VALID_CPF,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[],
+            rate_limiter=limiter,
+        )
+
+        rows = db.query(Notification).filter(Notification.recipient_user_id == user.id).all()
+        assert len(rows) == 1
+        notif = rows[0]
+        assert notif.notification_type == "email"
+        assert notif.status == "pending"
+        assert _VALID_INQUIRY in notif.subject
+        assert _VALID_INQUIRY in notif.body
+        # LGPD: full CPF must NOT appear in the body or subject.
+        assert _VALID_CPF not in notif.body
+        assert _VALID_CPF not in notif.subject
+
+    def test_existing_inquiry_does_not_queue_email_notification(self, db: Session, limiter: ConcurrencyRateLimiter):
+        """Search dispatches against an inquiry that already exists
+        must NOT enqueue an email — otherwise every single search
+        would spam the investigator's inbox."""
+        user = _make_user(db)
+        _make_inquiry(db)
+
+        start_search(
+            db,
+            user=user,
+            cpf=_VALID_CPF,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[],
+            rate_limiter=limiter,
+        )
+
+        rows = db.query(Notification).all()
+        assert rows == []
 
     def test_dispatch_failure_does_not_leak_rate_limit_slot(self, db: Session, limiter: ConcurrencyRateLimiter):
         user = _make_user(db)

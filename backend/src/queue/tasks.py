@@ -181,6 +181,35 @@ def prune_scraper_health_history() -> dict[str, int]:
     return {"deleted": deleted}
 
 
+@shared_task(name="src.queue.tasks.dispatch_pending_emails")
+def dispatch_pending_emails() -> dict[str, int]:
+    """Drain the email-notification outbox (#215).
+
+    Runs every 30s via Beat. Thin Celery wrapper around
+    :func:`src.notificacao.dispatcher.dispatch_pending_emails_session`.
+    Per-row commits are handled inside the session helper so a single
+    bad recipient doesn't block the rest of the batch.
+    """
+    from database.connection import SessionLocal  # noqa: PLC0415
+    from src.notificacao.dispatcher import (  # noqa: PLC0415
+        build_transport,
+        dispatch_pending_emails_session,
+        resolve_smtp_credentials,
+    )
+
+    creds = resolve_smtp_credentials()
+    transport = build_transport(creds)
+    with SessionLocal() as session:
+        summary = dispatch_pending_emails_session(
+            session,
+            transport=transport,
+            from_address=creds.from_address,
+        )
+
+    logger.info("dispatch_pending_emails_completed", **summary)
+    return summary
+
+
 @shared_task(name="src.queue.tasks.monitor_queue_depth_growth")
 def monitor_queue_depth_growth() -> dict[str, object]:
     """Trip a Wazuh alert when a queue stays above threshold and keeps growing (#148).

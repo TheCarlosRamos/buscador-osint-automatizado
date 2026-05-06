@@ -133,6 +133,44 @@ describe('SearchProgressPage', () => {
     expect(await screen.findByText(/Erro: timeout/i)).toBeInTheDocument();
   });
 
+  it('hydrates scraper cards from polling response when SSE is in error state', async () => {
+    /* Issue #210 — once the worker tier (#21) populates the
+     * ``task:{search_id}:status:{name}`` Redis keys consumed by
+     * ``GET /api/searches/{id}/status``, the polling fallback must
+     * keep the scraper cards moving even when SSE is dropped.
+     *
+     * The merge logic in ``SearchProgressPage`` is:
+     *   { ...status.workers, ...prev.scrapers }
+     * — so any locally-known SSE state wins, but backend rows fill
+     * in any missing scrapers when SSE is unavailable.
+     *
+     * Today (pre-#21) the workers dict comes back empty, so this
+     * test exercises the path that becomes load-bearing the moment
+     * the worker tier writes its first Redis key. */
+    capturedStatus = 'error';
+    vi.mocked(getSearchStatus).mockResolvedValue({
+      searchId: 4271,
+      status: 'running',
+      fetchedAt: '2026-05-05T00:00:00Z',
+      workers: {
+        DODF: { status: 'SUCCESS', resultCount: 7 },
+        TJDFT: { status: 'FAILURE', error: 'timeout' },
+      },
+      auditTrail: [],
+    });
+
+    renderAt(4271);
+
+    expect(await screen.findByText('DODF')).toBeInTheDocument();
+    expect(screen.getByText('7 resultados')).toBeInTheDocument();
+    expect(screen.getByText(/Erro: timeout/i)).toBeInTheDocument();
+    // The polling-fallback alert is rendered alongside the cards so
+    // the user knows real-time updates are degraded.
+    expect(
+      screen.getByText(/Conexão em tempo real indisponível/i),
+    ).toBeInTheDocument();
+  });
+
   it('reveals results summary + dossier panel after SEARCH_COMPLETED', async () => {
     renderAt(4271);
     await screen.findByText(/Busca #4271/);

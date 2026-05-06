@@ -197,6 +197,36 @@ def start_search(
                     },
                 )
 
+                # Queue a confirmation email so the investigator has a
+                # paper trail on their side that an inquiry was minted
+                # under their identity (#215). The notification commits
+                # together with the audit row + Search row a few lines
+                # below; the Beat dispatcher
+                # (``src.queue.tasks.dispatch_pending_emails``) drains
+                # it on the next 30s tick.
+                #
+                # LGPD: body carries the user's display name (already
+                # known to them), the procedural inquiry code, and a
+                # frontend-relative path. NO CPF, NO search criteria,
+                # NO personal data sourced from this dispatch.
+                from src.notificacao import create_notificacao  # noqa: PLC0415
+
+                create_notificacao(
+                    db,
+                    id_destinatario=user.id,
+                    tipo="email",
+                    assunto=f"Novo inquérito registrado: {canonical_inquiry}",
+                    corpo=(
+                        f"Olá {user.name},\n\n"
+                        f"O inquérito {canonical_inquiry} foi registrado "
+                        f"automaticamente durante uma busca que você "
+                        f"iniciou no Buscador OSINT.\n\n"
+                        f"Você pode consultar todos os seus inquéritos "
+                        f"em /inquiries.\n\n"
+                        f"-- Buscador OSINT (mensagem automática, não responda)"
+                    ),
+                )
+
         # 4. Persist the Search + criteria atomically. CPF, when present,
         # is forwarded as a structured criterion so downstream consumers
         # see a uniform shape regardless of whether the caller supplied
