@@ -1,0 +1,46 @@
+#!/bin/sh
+# backend/entrypoint.worker.sh — issue #97
+#
+# Conditionally starts the Wazuh agent before handing off to celery worker. The
+# agent is only started when SIEM_TRANSPORT is set to anything other than
+# `noop`, so the default `docker compose up web_crawler_worker_*` flow (no Wazuh stack)
+# keeps working unchanged.
+#
+# When the agent runs, it self-enrolls with the manager named by
+# WAZUH_MANAGER (defaults to "wazuh.manager") and tails the application log
+# directory. Worker-specific rules (100007 worker_startup, 100008 task_failed,
+# plus the pre-existing 100003 unauthorized-network-access rule from issue #30)
+# then match structured log events emitted from the Celery worker tasks.
+
+set -eu
+
+if [ "${SIEM_TRANSPORT:-noop}" != "noop" ] && [ -x /var/ossec/bin/wazuh-control ]; then
+    if [ -n "${WAZUH_MANAGER:-}" ]; then
+        # The wazuh-agent .deb already wrote ossec.conf with the manager
+        # hostname from the install-time WAZUH_MANAGER env var. If the
+        # operator overrides it at runtime, patch the conf in place.
+        sed -i "s|<address>[^<]*</address>|<address>${WAZUH_MANAGER}</address>|g" \
+            /var/ossec/etc/ossec.conf || true
+    fi
+
+    if [ -n "${WAZUH_AGENT_NAME:-}" ]; then
+        # Similarly, override the agent name at runtime if provided.
+        # This allows per-worker unique naming (worker-1, worker-2, etc.)
+        sed -i "s|<agent_name>[^<]*</agent_name>|<agent_name>${WAZUH_AGENT_NAME}</agent_name>|g" \
+            /var/ossec/etc/ossec.conf || true
+    fi
+
+    echo "[entrypoint.worker] starting Wazuh agent (SIEM_TRANSPORT=${SIEM_TRANSPORT}, AGENT_NAME=${WAZUH_AGENT_NAME:-worker})"
+    /var/ossec/bin/wazuh-control start || \
+        echo "[entrypoint.worker] WARNING: wazuh-control start failed; celery continues without agent"
+else
+    echo "[entrypoint.worker] Wazuh agent disabled (SIEM_TRANSPORT=${SIEM_TRANSPORT:-noop})"
+fi
+
+# Drop privileges before running celery. The Wazuh agent (if started above)
+# runs under its own `wazuh` user, registered by the .deb postinstall.
+if id osint >/dev/null 2>&1; then
+    exec su -s /bin/sh osint -c "$(printf '%q ' "$@")"
+fi
+
+exec "$@"

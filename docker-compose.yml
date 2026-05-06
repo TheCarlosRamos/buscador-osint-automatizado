@@ -362,6 +362,88 @@ services:
       - ./infra/wazuh/config/wazuh_dashboard/wazuh.yml:/usr/share/wazuh-dashboard/data/wazuh/config/wazuh.yml:ro
       - wazuh-dashboard-config:/usr/share/wazuh-dashboard/data
 
+  # ─────────────────────────────────────────────────────────────────────────
+  # Celery workers — issue #97. Worker containers with pre-installed Wazuh
+  # agents for monitoring scraper tasks, queue depth, and unauthorized network
+  # access attempts. Under the `siem` profile so they only start with:
+  #
+  #     docker compose --profile siem up web_crawler_worker_1 web_crawler_worker_2
+  #
+  # Each worker has a distinct WAZUH_AGENT_NAME to prevent enrollment collisions.
+  # ─────────────────────────────────────────────────────────────────────────
+
+  web_crawler_worker_1:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      vault:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_USER: ${POSTGRES_USER:-osint}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-osint_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-osint_dev}
+      APP_DB_USER: ${APP_DB_USER:-api_worker}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-api_worker_dev}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DB: ${REDIS_DB:-0}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_INTERNAL_BOOTSTRAP_SERVERS:-kafka:29092}
+      VAULT_ENABLED: ${VAULT_ENABLED:-false}
+      VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
+      VAULT_TOKEN: ${VAULT_TOKEN:-dev-only-token}
+      SIEM_TRANSPORT: ${SIEM_TRANSPORT:-noop}
+      SIEM_WEBHOOK_URL: ${SIEM_WEBHOOK_URL:-}
+      SIEM_WEBHOOK_TIMEOUT_SECONDS: ${SIEM_WEBHOOK_TIMEOUT_SECONDS:-2.0}
+      WAZUH_MANAGER: ${WAZUH_MANAGER:-wazuh.manager}
+      WAZUH_AGENT_NAME: ${WAZUH_AGENT_NAME_WORKER_1:-worker-1}
+    profiles:
+      - siem
+
+  web_crawler_worker_2:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      vault:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_USER: ${POSTGRES_USER:-osint}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-osint_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-osint_dev}
+      APP_DB_USER: ${APP_DB_USER:-api_worker}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-api_worker_dev}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DB: ${REDIS_DB:-0}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_INTERNAL_BOOTSTRAP_SERVERS:-kafka:29092}
+      VAULT_ENABLED: ${VAULT_ENABLED:-false}
+      VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
+      VAULT_TOKEN: ${VAULT_TOKEN:-dev-only-token}
+      SIEM_TRANSPORT: ${SIEM_TRANSPORT:-noop}
+      SIEM_WEBHOOK_URL: ${SIEM_WEBHOOK_URL:-}
+      SIEM_WEBHOOK_TIMEOUT_SECONDS: ${SIEM_WEBHOOK_TIMEOUT_SECONDS:-2.0}
+      WAZUH_MANAGER: ${WAZUH_MANAGER:-wazuh.manager}
+      WAZUH_AGENT_NAME: ${WAZUH_AGENT_NAME_WORKER_2:-worker-2}
+    profiles:
+      - siem
+
 networks:
   default:
   # Scraper subnet for the workers tier (issue #24 RNF01). Postgres and
