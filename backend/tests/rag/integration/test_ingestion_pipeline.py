@@ -99,11 +99,9 @@ class TestIngestionPipeline:
         indexer.index_chunks(chunks_emb, collection, "inq_2", embedder.vector_size)
         count_2 = indexer.client.get_collection(collection).points_count
 
-        # Com IDs determinísticos, a re-indexação deve sobrescrever (Upsert)
-        # O total de pontos deve permanecer IGUAL, mesmo se as inquiries forem diferentes
-        # (O último payload vence no upsert do Qdrant)
-        assert count_2 == count_1
-        assert count_2 == len(chunks)
+        # Reprocessar outro inquérito preserva os pontos anteriores e a cadeia de custódia.
+        assert count_2 == count_1 * 2
+        assert count_2 == len(chunks) * 2
 
     def test_pipeline_documento_longo(self, pipeline_components, managed_collection, mock_large_scrap):
         """

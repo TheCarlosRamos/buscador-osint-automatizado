@@ -1,17 +1,27 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
+from src.auth.dependencies import get_current_user
 from src.main import app
 
 client = TestClient(app)
 
 
-@patch("src.rag.api.v1.ingestion.process_scraps.delay")
-def test_start_ingestion(mock_delay):
+@pytest.fixture(autouse=True)
+def authenticated_rag_user():
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role="INVESTIGATOR")
+    yield
+    app.dependency_overrides.pop(get_current_user, None)
+
+
+@patch("src.rag.api.v1.ingestion.enqueue_process_scraps")
+def test_start_ingestion(mock_enqueue):
     mock_task = MagicMock()
     mock_task.id = "mock_job_id"
-    mock_delay.return_value = mock_task
+    mock_enqueue.return_value = mock_task
 
     payload = {
         "alvo_id": "target_123",
@@ -24,7 +34,7 @@ def test_start_ingestion(mock_delay):
     assert response.status_code == 200
     assert response.json()["job_id"] == "mock_job_id"
     assert response.json()["status"] == "pending"
-    mock_delay.assert_called_once_with("target_123", ["s1", "s2"], "inq_456")
+    mock_enqueue.assert_called_once_with("target_123", ["s1", "s2"], "inq_456")
 
 
 @patch("src.rag.api.v1.ingestion.AsyncResult")

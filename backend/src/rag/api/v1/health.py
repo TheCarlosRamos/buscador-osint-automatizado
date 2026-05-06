@@ -2,6 +2,7 @@ import httpx
 from fastapi import APIRouter
 
 from src.rag.config import settings
+from src.rag.db.qdrant_client import get_qdrant_client
 
 router = APIRouter()
 
@@ -31,13 +32,7 @@ async def health_check():
 
     # Check Qdrant
     try:
-        from qdrant_client import QdrantClient
-
-        client = QdrantClient(
-            host=settings.QDRANT_HOST,
-            port=settings.QDRANT_PORT,
-            check_compatibility=False,
-        )
+        client = get_qdrant_client()
         client.get_collections()
         status["qdrant"] = "ok"
     except Exception as e:

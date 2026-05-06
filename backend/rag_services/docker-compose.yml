@@ -50,6 +50,8 @@ services:
 
   seaweedfs:
     image: chrislusf/seaweedfs:latest
+    # Developer-loopback only: this S3 endpoint is intentionally anonymous for local RAG tests.
+    # Do not bind or reuse this compose file outside a developer workstation.
     ports:
       - "8333:8333"
       - "9333:9333"

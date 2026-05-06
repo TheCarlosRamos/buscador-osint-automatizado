@@ -66,10 +66,12 @@ class QdrantIndexer:
                 "chunk_index": metadata.get("chunk_index"),
             }
 
-            # Gerar ID determinístico baseado no scrap_id e chunk_index para evitar duplicatas
+            # Gerar ID determinístico por inquérito, scrap e chunk para preservar a cadeia de custódia.
             # Usamos um namespace fixo para garantir consistência
             namespace = uuid.NAMESPACE_DNS
-            deterministic_id = str(uuid.uuid5(namespace, str(chunk_id or f"{source_id}_{metadata.get('chunk_index')}")))
+            source_chunk_key = chunk_id or f"{source_id}_{metadata.get('chunk_index')}"
+            deterministic_key = f"{inquiry_id}:{source_chunk_key}"
+            deterministic_id = str(uuid.uuid5(namespace, deterministic_key))
 
             points.append(models.PointStruct(id=deterministic_id, vector=chunk["embedding"], payload=payload))
 

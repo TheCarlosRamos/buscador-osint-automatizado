@@ -98,11 +98,12 @@ class EntityExtractor:
     def extract(self, chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         entities: list[dict[str, Any]] = []
         ner_start = time.perf_counter()
+        parsed_chunks: list[tuple[dict[str, Any], Doc]] = []
 
         for chunk in chunks:
             try:
-                chunk_text = chunk["text"]
-                doc = self.nlp(chunk_text)
+                doc = self.nlp(chunk["text"])
+                parsed_chunks.append((chunk, doc))
                 entities.extend(self._extract_spacy_entities(doc, chunk))
             except Exception as exc:  # noqa: BLE001
                 logger.error("chunk_ner_failed", chunk_id=self._chunk_id(chunk), error=str(exc))
@@ -111,9 +112,8 @@ class EntityExtractor:
         logger.info("[EXTRACTION] NER", duration_s=round(ner_elapsed, 4))
 
         matching_start = time.perf_counter()
-        for chunk in chunks:
+        for chunk, doc in parsed_chunks:
             try:
-                doc = self.nlp(chunk["text"])
                 entities.extend(self._extract_custom_entities(doc, chunk))
             except Exception as exc:  # noqa: BLE001
                 logger.error("chunk_matching_failed", chunk_id=self._chunk_id(chunk), error=str(exc))

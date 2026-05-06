@@ -1,3 +1,5 @@
+from threading import Lock
+
 from dotenv import load_dotenv
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -5,6 +7,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from src.core.vault import VaultClient
 
 load_dotenv()
+_vault_secrets_lock = Lock()
+_vault_secrets_loaded = False
 
 
 class Settings(BaseSettings):
@@ -47,4 +51,14 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-settings.load_vault_secrets()
+
+
+def load_vault_secrets_once() -> None:
+    global _vault_secrets_loaded
+    if _vault_secrets_loaded:
+        return
+    with _vault_secrets_lock:
+        if _vault_secrets_loaded:
+            return
+        settings.load_vault_secrets()
+        _vault_secrets_loaded = True

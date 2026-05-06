@@ -2,6 +2,7 @@ import time
 
 import structlog
 
+from src.rag.config import load_vault_secrets_once
 from src.rag.services.extraction.ner_spacy import EntityExtractor
 from src.rag.services.ingestion.chunker import SemanticChunker
 from src.rag.services.ingestion.embedder import Embedder
@@ -35,6 +36,8 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
             "total_scraps": 0,
             "inquiry_id": inquiry_id,
         }
+
+    load_vault_secrets_once()
 
     total_scraps = len(scrap_ids)
     start_time = time.time()

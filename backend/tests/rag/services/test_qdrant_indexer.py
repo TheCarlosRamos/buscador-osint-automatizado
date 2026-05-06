@@ -64,3 +64,31 @@ def test_index_chunks():
     assert any(p["source_type"] == "rede_social" for p in payloads)
     assert any(p["entities"] for p in payloads)
     assert any(p["inquiry_id"] == inquiry_id for p in payloads)
+
+
+def test_index_chunks_preserves_points_across_inquiries():
+    client = QdrantClient(":memory:")
+    indexer = QdrantIndexer()
+    indexer.client = client
+
+    collection_name = "test_chain_of_custody"
+    vector_size = 3
+    chunks = [
+        {
+            "chunk_id": "s1_chunk_000",
+            "source_id": "s1",
+            "source_type": "rede_social",
+            "text": "Chunk 1",
+            "metadata": {"alvo_id": "target_1", "scrap_id": "s1", "chunk_index": 0},
+            "embedding": [0.1, 0.2, 0.3],
+        }
+    ]
+
+    indexer.index_chunks(chunks, collection_name, "inq_1", vector_size)
+    indexer.index_chunks(chunks, collection_name, "inq_2", vector_size)
+
+    points, _ = client.scroll(collection_name=collection_name, limit=10, with_payload=True)
+    inquiry_ids = {p.payload["inquiry_id"] for p in points}
+
+    assert len(points) == 2
+    assert inquiry_ids == {"inq_1", "inq_2"}

@@ -39,6 +39,8 @@ from src.investigacao.router import router as investigacao_router
 from src.observability.middleware import RequestIdMiddleware
 from src.orchestration.router import router as orchestration_router
 from src.queue.router import router as dlq_router
+from src.rag.config import load_vault_secrets_once
+from src.rag.db.qdrant_client import close_qdrant_client
 from src.rag.router import router as rag_router
 from src.scrapers.internal_router import router as scrapers_internal_router
 from src.scrapers.router import router as scrapers_router
@@ -72,6 +74,8 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        load_vault_secrets_once()
+
         publisher = kafka_publisher if kafka_publisher is not None else KafkaEventPublisher()
         app.state.kafka_publisher = publisher
 
@@ -93,6 +97,7 @@ def create_app(
             flush = getattr(producer, "flush", None)
             if callable(flush):
                 flush(0)
+            close_qdrant_client()
 
     app = FastAPI(
         title="Buscador OSINT API",
