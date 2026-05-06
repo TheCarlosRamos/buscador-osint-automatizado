@@ -202,6 +202,24 @@ def get_dossier_por_busca(db: Session, id_busca: int) -> Dossier | None:
     return db.execute(stmt).scalar_one_or_none()
 
 
+def _collect_sources_for_search(db: Session, id_busca: int) -> list[dict[str, Any]]:
+    """Per-source rows for ``id_busca`` — the CollectionResult × Source projection."""
+    rows = db.execute(
+        select(CollectionResult.id, Source.id, Source.name, CollectionResult.status)
+        .join(Source, Source.id == CollectionResult.source_id, isouter=True)
+        .where(CollectionResult.search_id == id_busca)
+        .order_by(CollectionResult.id.asc())
+    ).all()
+    return [
+        {
+            "id": source_id if source_id is not None else collection_id,
+            "name": source_name or "(desconhecida)",
+            "status": collection_status,
+        }
+        for collection_id, source_id, source_name, collection_status in rows
+    ]
+
+
 def preparar_dados_para_relatorio(db: Session, id_busca: int) -> dict[str, Any]:
     """Aggregate everything the PDF engine (#17) needs to render a dossier.
 
@@ -220,10 +238,30 @@ def preparar_dados_para_relatorio(db: Session, id_busca: int) -> dict[str, Any]:
                     "source_url": str,
                     "sha256": str,
                     "tsa_token": Optional[str],
+                    "tsa_cert_serial": Optional[str],
+                    "tsa_cert_issuer": Optional[str],
+                    "tsa_cert_not_after": Optional[datetime],
+                    "verification_status": Optional[str],
+                    "collected_by": Optional[int],
+                    "collector_name": Optional[str],
                     "content_type": str,
                     "storage_path": str,
                     "created_at": datetime,
                 },
+                ...
+            ],
+            "inquiry": {
+                "id": int,
+                "code": str,
+                "classification": Optional[str],
+                "responsible_agent_id": Optional[int],
+            } | None,
+            "agent": {"id": int, "name": str, "role": str} | None,
+            "sources": [{"id": int, "name": str, "status": str}, ...],
+            "persons": [
+                # Shape per ``list_persons_for_search_results``; ``sources`` is
+                # the list of scraper names that surfaced the person, used by
+                # the PDF's link-inference section (RF06).
                 ...
             ],
         }
@@ -237,13 +275,34 @@ def preparar_dados_para_relatorio(db: Session, id_busca: int) -> dict[str, Any]:
     if search is None:
         raise UnknownSearchError(f"searches id={id_busca} not found")
 
-    evidences = list(
+    evidence_rows = list(
         db.execute(
-            select(Evidence)
+            select(Evidence, User.name)
+            .join(User, User.id == Evidence.collected_by, isouter=True)
             .where(Evidence.search_id == id_busca, Evidence.read_only.is_(True))
             .order_by(Evidence.created_at.asc())
-        ).scalars()
+        ).all()
     )
+
+    inquiry_payload: dict[str, Any] | None = None
+    if search.inquiry_id is not None:
+        inquiry = db.get(Inquiry, search.inquiry_id)
+        if inquiry is not None:
+            inquiry_payload = {
+                "id": inquiry.id,
+                "code": inquiry.code,
+                "classification": inquiry.classification,
+                "responsible_agent_id": inquiry.responsible_agent_id,
+            }
+
+    agent_payload: dict[str, Any] | None = None
+    if search.created_by is not None:
+        agent = db.get(User, search.created_by)
+        if agent is not None:
+            role_value = agent.role.value if hasattr(agent.role, "value") else str(agent.role)
+            agent_payload = {"id": agent.id, "name": agent.name, "role": role_value}
+
+    from src.persons import list_persons_for_search_results  # noqa: PLC0415
 
     return {
         "search": {
@@ -264,12 +323,22 @@ def preparar_dados_para_relatorio(db: Session, id_busca: int) -> dict[str, Any]:
                 "source_url": e.source_url,
                 "sha256": e.sha256,
                 "tsa_token": e.tsa_token,
+                "tsa_cert_serial": e.tsa_cert_serial,
+                "tsa_cert_issuer": e.tsa_cert_issuer,
+                "tsa_cert_not_after": e.tsa_cert_not_after,
+                "verification_status": e.verification_status,
+                "collected_by": e.collected_by,
+                "collector_name": collector_name,
                 "content_type": e.content_type,
                 "storage_path": e.storage_path,
                 "created_at": e.created_at,
             }
-            for e in evidences
+            for e, collector_name in evidence_rows
         ],
+        "inquiry": inquiry_payload,
+        "agent": agent_payload,
+        "sources": _collect_sources_for_search(db, id_busca),
+        "persons": list_persons_for_search_results(db, id_busca),
     }
 
 
@@ -520,20 +589,7 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
     # ``sources`` derived from CollectionResult rows for this search.
     # JOINs to Source (#90/#105 added it) for the human name; left-join
     # so a row whose source_id is null still surfaces with a placeholder.
-    source_rows = db.execute(
-        select(CollectionResult.id, Source.id, Source.name, CollectionResult.status)
-        .join(Source, Source.id == CollectionResult.source_id, isouter=True)
-        .where(CollectionResult.search_id == search.id)
-        .order_by(CollectionResult.id.asc())
-    ).all()
-    sources_payload = [
-        {
-            "id": source_id if source_id is not None else collection_id,
-            "name": source_name or "(desconhecida)",
-            "status": collection_status,
-        }
-        for collection_id, source_id, source_name, collection_status in source_rows
-    ]
+    sources_payload = _collect_sources_for_search(db, search.id)
 
     # Issue #220 — surface ETL Person rows alongside the existing
     # evidence + sources arrays so the dossier-detail page renders the

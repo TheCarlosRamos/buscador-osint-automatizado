@@ -253,17 +253,24 @@ class TestGenerateDossierFailurePaths:
 
 
 @pytest.mark.unit
-class TestPlaceholderRenderer:
-    def test_renders_minimal_pdf_with_search_id(self) -> None:
-        out = dossier_tasks._render_placeholder_pdf({"search": {"id": 42}})
+class TestRendererIntegration:
+    """Sanity-check that the task wires the real ReportLab renderer (issue #17).
 
-        # Looks like a PDF (engine #17 will replace this stub) and carries
-        # the search id so a human inspecting the bytes can correlate.
-        assert out.startswith(b"%PDF-1.4")
-        assert b"42" in out
-        assert out.endswith(b"%%EOF\n")
+    Asserts the persisted bytes look like a real PDF and are substantially
+    larger than the historical placeholder (~400 bytes), which guards
+    against an accidental regression that re-introduces a stub renderer.
+    """
 
-    def test_deterministic_for_same_input(self) -> None:
-        a = dossier_tasks._render_placeholder_pdf({"search": {"id": 7}})
-        b = dossier_tasks._render_placeholder_pdf({"search": {"id": 7}})
-        assert a == b
+    def test_persisted_size_is_real_pdf(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+    ) -> None:
+        search, user = _seed_search_with_user(stub_session)
+
+        dossier_tasks.generate_dossier(search.id, user.id, "PUBLIC")
+
+        # The placeholder produced ~400 bytes; the real renderer's cover +
+        # 6 empty-data sections still pushes well past 2KB.
+        assert stub_upload[0]["size"] > 2000

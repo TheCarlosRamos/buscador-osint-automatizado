@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -275,6 +276,119 @@ class TestPrepararDadosParaRelatorio:
     def test_unknown_search_raises(self, db: Session):
         with pytest.raises(UnknownSearchError):
             preparar_dados_para_relatorio(db, 9999)
+
+    def test_inquiry_payload_carries_code_and_classification(self, db: Session):
+        # Issue #17 — the cover-page section reads inquiry code + classification.
+        inquiry = Inquiry(code="INQ-COVER-1", classification="RESTRICTED")
+        db.add(inquiry)
+        db.flush()
+        search = Search(inquiry_id=inquiry.id, query="*")
+        db.add(search)
+        db.flush()
+
+        report = preparar_dados_para_relatorio(db, search.id)
+        assert report["inquiry"] == {
+            "id": inquiry.id,
+            "code": "INQ-COVER-1",
+            "classification": "RESTRICTED",
+            "responsible_agent_id": None,
+        }
+
+    def test_agent_payload_resolves_search_creator(self, db: Session):
+        agent = _make_user(db, email="creator@example.com")
+        inquiry = Inquiry(code="INQ-AGENT-1")
+        db.add(inquiry)
+        db.flush()
+        search = Search(inquiry_id=inquiry.id, query="*", created_by=agent.id)
+        db.add(search)
+        db.flush()
+
+        report = preparar_dados_para_relatorio(db, search.id)
+        assert report["agent"] == {"id": agent.id, "name": agent.name, "role": "SUPERVISOR"}
+
+    def test_agent_payload_is_none_when_search_has_no_creator(self, db: Session):
+        # The renderer must handle CLI / system-triggered searches that
+        # have no ``created_by`` user (e.g. scheduled jobs).
+        search = _make_search(db, code="INQ-NO-AGENT")
+        report = preparar_dados_para_relatorio(db, search.id)
+        assert report["agent"] is None
+
+    def test_includes_evidence_chain_of_custody_fields(self, db: Session):
+        # Issue #17 — the chain-of-custody appendix needs TSA + collector
+        # data. The aggregator must surface them flat in the evidences list.
+        search = _make_search(db, code="INQ-COC-1")
+        collector = _make_user(db, email="collector@example.com")
+        ev = Evidence(
+            search_id=search.id,
+            collected_by=collector.id,
+            source="receita",
+            source_url="https://example.test/receita",
+            storage_path=f"buscas/{search.id}/receita",
+            sha256="1" * 64,
+            content_type="application/pdf",
+            tsa_token="TSA-TOKEN-BASE64",
+            tsa_cert_serial="DEADBEEF",
+            tsa_cert_issuer="CN=ICP-Brasil TSA",
+            verification_status="VALID",
+            read_only=True,
+        )
+        db.add(ev)
+        db.flush()
+
+        report = preparar_dados_para_relatorio(db, search.id)
+        assert len(report["evidences"]) == 1
+        evidence_dict = report["evidences"][0]
+        assert evidence_dict["sha256"] == "1" * 64
+        assert evidence_dict["tsa_token"] == "TSA-TOKEN-BASE64"
+        assert evidence_dict["tsa_cert_serial"] == "DEADBEEF"
+        assert evidence_dict["tsa_cert_issuer"] == "CN=ICP-Brasil TSA"
+        assert evidence_dict["verification_status"] == "VALID"
+        assert evidence_dict["collector_name"] == collector.name
+        assert evidence_dict["collected_by"] == collector.id
+
+    def test_persons_includes_contributing_sources(self, db: Session):
+        # Issue #17 / RF06 — the link-inference section uses the same
+        # ``sources`` field already exposed by ``GET /api/searches/{id}/results``.
+        from database.models import Person  # noqa: PLC0415
+
+        search = _make_search(db, code="INQ-PERSONS-1")
+        person = Person(
+            search_id=search.id,
+            full_name_normalized="alice silva",
+            name_dedup_key="name:alice silva",
+            extras={"_sources": ["dodf", "jusbrasil"]},
+            confidence_score=0.85,
+        )
+        db.add(person)
+        db.flush()
+
+        report = preparar_dados_para_relatorio(db, search.id)
+        assert len(report["persons"]) == 1
+        assert sorted(report["persons"][0]["sources"]) == ["dodf", "jusbrasil"]
+
+    def test_sources_payload_groups_by_collection_result(self, db: Session):
+        # Issue #17 — per-source PDF section iterates ``sources`` from
+        # the CollectionResult × Source projection.
+        from datetime import datetime  # noqa: PLC0415
+
+        from database.models import CollectionResult, Source  # noqa: PLC0415
+
+        search = _make_search(db, code="INQ-SOURCES-1")
+        source = Source(name="receita", type="public_api")
+        db.add(source)
+        db.flush()
+        cr = CollectionResult(
+            search_id=search.id,
+            source_id=source.id,
+            status="success",
+            content_hash="0" * 64,
+            collected_at=datetime.now(UTC),
+        )
+        db.add(cr)
+        db.flush()
+
+        report = preparar_dados_para_relatorio(db, search.id)
+        assert report["sources"] == [{"id": source.id, "name": "receita", "status": "success"}]
 
 
 @pytest.mark.unit

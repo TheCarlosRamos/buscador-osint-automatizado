@@ -32,6 +32,8 @@ dependencies = [
     "bcrypt>=4.0,<6.0",
     "pyjwt>=2.9.0",
     "pydantic[email]>=2.0.0",
+    "reportlab>=4.2",
+    "pillow>=10.4",
 ]
 
 [project.optional-dependencies]
@@ -44,6 +46,7 @@ dev = [
     "bandit>=1.8.0",
     "safety>=3.0.0",
     "uvicorn[standard]>=0.30.0",
+    "pypdf>=4.3",
 ]
 
 [build-system]
