@@ -34,7 +34,11 @@ def enqueue_process_scraps(alvo_id: str, scrap_ids: list[str], inquiry_id: str):
     return process_scraps.delay(alvo_id, scrap_ids, inquiry_id)
 
 
-@router.post("/process", response_model=IngestionStatusResponse)
+@router.post(
+    "/process",
+    response_model=IngestionStatusResponse,
+    dependencies=[Depends(require_role("INVESTIGATOR", "SUPERVISOR", "ADMINISTRATOR"))],
+)
 async def start_ingestion(request: IngestionRequest):
     """
     Triggers the ingestion process for a list of scraps.

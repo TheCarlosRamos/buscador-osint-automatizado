@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "rag_local_admin",
+      "credentials": [
+        {
+          "accessKey": "rag-local-access-key",
+          "secretKey": "rag-local-secret-key"
+        }
+      ],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}
