@@ -340,6 +340,10 @@ class TestStartSearch:
             assert in_flight == 0  # uncapped → 0 surfaces to caller
 
     def test_publishes_search_started_when_publisher_provided(self, db: Session, limiter: ConcurrencyRateLimiter):
+        """Issue #21 + #197 — SEARCH_STARTED always fires; without any
+        registered scraper Sources the empty-fan-out path (added by
+        #197) also publishes SEARCH_COMPLETED so SSE subscribers don't
+        hang waiting for events that will never come."""
         user = _make_user(db)
         _make_inquiry(db)
 
@@ -360,8 +364,10 @@ class TestStartSearch:
             rate_limiter=limiter,
             publisher=publisher,  # type: ignore[arg-type]
         )
-        assert len(publisher.calls) == 1
-        assert publisher.calls[0]["payload"]["event_type"] == "SEARCH_STARTED"
+        events = [c["payload"]["event_type"] for c in publisher.calls]
+        assert events == ["SEARCH_STARTED", "SEARCH_COMPLETED"]
+        completed = publisher.calls[-1]["payload"]
+        assert completed["details"]["reason"] == "no_plugins_matched"
 
     def test_dispatcher_receives_scraper_result_shape(self, db: Session, limiter: ConcurrencyRateLimiter):
         """The orchestrator hands the existing ETL chain a payload that
@@ -415,3 +421,202 @@ class TestStartSearch:
         audit_rows = db.query(AuditLog).filter(AuditLog.action == "search.orchestrate.dispatch").all()
         assert len(audit_rows) == 1
         assert "cpf_last_4" not in (audit_rows[0].payload or {})
+
+
+def _make_source(
+    db: Session,
+    *,
+    name: str,
+    supports: list[str],
+    requires_role: str = "INVESTIGATOR",
+    needs_browser: bool = False,
+    requires_residential_proxy: bool = False,
+    priority: int = 0,
+):
+    from database.models import Source  # noqa: PLC0415
+
+    s = Source(
+        name=name,
+        type="engine",
+        is_active=True,
+        priority=priority,
+        health_status="ACTIVE",
+        supports=list(supports),
+        requires_role=requires_role,
+        needs_browser=needs_browser,
+        requires_residential_proxy=requires_residential_proxy,
+    )
+    db.add(s)
+    db.flush()
+    return s
+
+
+@pytest.mark.unit
+class TestStartSearchFanOut:
+    """Issue #197 — orchestration fan-out over the Source-table-driven
+    plugin registry. The legacy ``dispatcher=callable`` injection seam
+    is preserved for the existing tests above; this class exercises the
+    new ``dispatcher=None`` production path."""
+
+    def test_fanout_dispatches_per_matching_source(
+        self,
+        db: Session,
+        limiter: ConcurrencyRateLimiter,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        from database.models import AuditLog as _AuditLog  # noqa: PLC0415
+
+        user = _make_user(db)
+        _make_inquiry(db)
+        _make_source(db, name="alpha", supports=["NAME"])
+        _make_source(db, name="beta", supports=["NAME"], priority=10)
+        _make_source(db, name="gamma_email", supports=["EMAIL"])  # wrong intent
+
+        sent: list[tuple[str, list[Any], str | None]] = []
+
+        class _FakeCelery:
+            def send_task(self, name: str, args: list[Any], queue: str | None = None) -> None:
+                sent.append((name, args, queue))
+
+        from src.orchestration import service as orch_mod  # noqa: PLC0415
+
+        monkeypatch.setattr(orch_mod, "_fanout_stagger_seconds", lambda: 0.0)
+        from src.core import celery_app as celery_mod  # noqa: PLC0415
+
+        monkeypatch.setattr(celery_mod, "app", _FakeCelery())
+
+        start_search(
+            db,
+            user=user,
+            cpf=None,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[{"criterion_type": "name", "criterion_value": "Joana"}],
+            rate_limiter=limiter,
+        )
+
+        # Exactly one send_task per matching source — gamma_email is
+        # filtered out because intent_type=NAME is not in its supports.
+        plugin_names = sorted(args[0] for _, args, _ in sent)
+        assert plugin_names == ["alpha", "beta"]
+        # Higher-priority source dispatches first (priority DESC ordering).
+        first_plugin = sent[0][1][0]
+        assert first_plugin == "beta"
+        # Per-plugin audit row written per dispatch.
+        dispatched = db.query(_AuditLog).filter(_AuditLog.action == "search.scraper_dispatched").all()
+        assert sorted(row.payload["plugin_name"] for row in dispatched) == ["alpha", "beta"]
+
+    def test_fanout_drops_supervisor_only_sources_for_investigator(
+        self,
+        db: Session,
+        limiter: ConcurrencyRateLimiter,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """LGPD warrant gate: a SUPERVISOR-only plugin (e.g., a
+        CPF-capable one) must never dispatch for an INVESTIGATOR
+        caller. The Source row stays in the catalogue; the orchestrator
+        filters it out at fan-out time."""
+        user = _make_user(db, role="INVESTIGATOR")
+        _make_inquiry(db)
+        _make_source(db, name="public_name_lookup", supports=["CPF"])
+        _make_source(db, name="cpf_warrant_only", supports=["CPF"], requires_role="SUPERVISOR")
+
+        sent: list[tuple[str, list[Any], str | None]] = []
+
+        class _FakeCelery:
+            def send_task(self, name: str, args: list[Any], queue: str | None = None) -> None:
+                sent.append((name, args, queue))
+
+        from src.core import celery_app as celery_mod  # noqa: PLC0415
+        from src.orchestration import service as orch_mod  # noqa: PLC0415
+
+        monkeypatch.setattr(orch_mod, "_fanout_stagger_seconds", lambda: 0.0)
+        monkeypatch.setattr(celery_mod, "app", _FakeCelery())
+
+        start_search(
+            db,
+            user=user,
+            cpf=_VALID_CPF,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[],
+            rate_limiter=limiter,
+        )
+
+        plugin_names = [args[0] for _, args, _ in sent]
+        assert plugin_names == ["public_name_lookup"]
+        assert "cpf_warrant_only" not in plugin_names
+
+    def test_fanout_routes_browser_plugins_to_scrapers_headed_queue(
+        self,
+        db: Session,
+        limiter: ConcurrencyRateLimiter,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        user = _make_user(db)
+        _make_inquiry(db)
+        _make_source(db, name="cli_plugin", supports=["NAME"])
+        _make_source(db, name="browser_plugin", supports=["NAME"], needs_browser=True)
+
+        sent: list[tuple[str, list[Any], str | None]] = []
+
+        class _FakeCelery:
+            def send_task(self, name: str, args: list[Any], queue: str | None = None) -> None:
+                sent.append((name, args, queue))
+
+        from src.core import celery_app as celery_mod  # noqa: PLC0415
+        from src.orchestration import service as orch_mod  # noqa: PLC0415
+
+        monkeypatch.setattr(orch_mod, "_fanout_stagger_seconds", lambda: 0.0)
+        monkeypatch.setattr(celery_mod, "app", _FakeCelery())
+
+        start_search(
+            db,
+            user=user,
+            cpf=None,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[{"criterion_type": "name", "criterion_value": "Joana"}],
+            rate_limiter=limiter,
+        )
+
+        # CLI plugin → ``scrapers``; browser plugin → ``scrapers-headed``.
+        queues = {args[0]: queue for _, args, queue in sent}
+        assert queues == {"cli_plugin": "scrapers", "browser_plugin": "scrapers-headed"}
+
+    def test_empty_fanout_completes_search_cleanly(
+        self,
+        db: Session,
+        limiter: ConcurrencyRateLimiter,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """No matching Sources -> the orchestrator flips the search to
+        ``completed`` (not a new ``completed_empty`` enum value) and
+        writes a ``search.no_plugins_matched`` audit row so the SSE
+        consumer + dashboard see a clean terminal state."""
+        from database.models import AuditLog as _AuditLog  # noqa: PLC0415
+
+        user = _make_user(db)
+        _make_inquiry(db)
+        # No sources seeded — empty fan-out.
+
+        class _FakeCelery:
+            def send_task(self, *args: Any, **kwargs: Any) -> None:
+                raise AssertionError("send_task must not fire on empty fan-out")
+
+        from src.core import celery_app as celery_mod  # noqa: PLC0415
+
+        monkeypatch.setattr(celery_mod, "app", _FakeCelery())
+
+        search_id, _ = start_search(
+            db,
+            user=user,
+            cpf=None,
+            inquiry_number=_VALID_INQUIRY,
+            criterios=[{"criterion_type": "name", "criterion_value": "Joana"}],
+            rate_limiter=limiter,
+        )
+
+        search = db.get(Search, search_id)
+        assert search is not None
+        assert search.status == "completed"
+        no_match = db.query(_AuditLog).filter(_AuditLog.action == "search.no_plugins_matched").all()
+        assert len(no_match) == 1
+        assert no_match[0].payload["intent_type"] == "NAME"

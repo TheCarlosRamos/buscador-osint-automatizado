@@ -121,6 +121,75 @@ class TestSourceUpsert:
         )
         assert response.status_code == 400
 
+    def test_persists_plugin_metadata_on_create(self, app_client):
+        """Issue #197 — workers send the plugin's class metadata on
+        boot so the orchestration fan-out can filter Source rows in
+        pure SQL. Round-trip the four new fields end-to-end."""
+        client, SessionLocal = app_client
+        response = client.post(
+            "/api/internal/sources/dodf",
+            json={
+                "type": "registry",
+                "priority": 10,
+                "supports": ["NAME", "CPF"],
+                "requires_role": "SUPERVISOR",
+                "needs_browser": True,
+                "requires_residential_proxy": False,
+            },
+            headers={"X-Worker-Key": "test-worker-key"},
+        )
+        assert response.status_code == 201
+        session = SessionLocal()
+        try:
+            row = session.query(Source).filter_by(name="dodf").one()
+            assert row.supports == ["NAME", "CPF"]
+            assert row.requires_role == "SUPERVISOR"
+            assert row.needs_browser is True
+            assert row.requires_residential_proxy is False
+        finally:
+            session.close()
+
+    def test_refresh_metadata_on_existing_source(self, app_client):
+        """A worker reboot with updated ``@scraper_plugin`` decorator
+        values (e.g., a plugin that gained CPF support) must be able
+        to ratchet the catalogued Source row, not be a no-op."""
+        client, SessionLocal = app_client
+        first = client.post(
+            "/api/internal/sources/jusbrasil",
+            json={"type": "registry", "supports": ["NAME"]},
+            headers={"X-Worker-Key": "test-worker-key"},
+        )
+        assert first.status_code == 201
+        second = client.post(
+            "/api/internal/sources/jusbrasil",
+            json={
+                "type": "registry",
+                "supports": ["NAME", "CPF"],
+                "requires_role": "SUPERVISOR",
+                "needs_browser": True,
+            },
+            headers={"X-Worker-Key": "test-worker-key"},
+        )
+        assert second.status_code == 201
+        assert second.json()["status"] == "exists"
+        session = SessionLocal()
+        try:
+            row = session.query(Source).filter_by(name="jusbrasil").one()
+            assert row.supports == ["NAME", "CPF"]
+            assert row.requires_role == "SUPERVISOR"
+            assert row.needs_browser is True
+        finally:
+            session.close()
+
+    def test_rejects_invalid_requires_role(self, app_client):
+        client, _ = app_client
+        response = client.post(
+            "/api/internal/sources/google",
+            json={"type": "engine", "requires_role": "GOD_MODE"},
+            headers={"X-Worker-Key": "test-worker-key"},
+        )
+        assert response.status_code == 400
+
 
 @pytest.mark.unit
 class TestTelemetry:

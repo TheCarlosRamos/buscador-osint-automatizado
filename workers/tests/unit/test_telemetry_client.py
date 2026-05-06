@@ -70,8 +70,43 @@ class TestEnsureSourceRegistered:
             assert ensure_source_registered(source_name="stub") is False
 
     def test_default_payload_uses_engine_type(self):
+        """Issue #197 — the boot-time POST carries plugin metadata
+        (``supports`` / ``requires_role`` / ``needs_browser`` /
+        ``requires_residential_proxy``) so backend can populate the
+        Source row without importing the workers' registry. Defaults
+        match the conservative ``@scraper_plugin`` defaults."""
         with patch("httpx.post") as post:
             post.return_value = MagicMock(status_code=201, text="ok")
             ensure_source_registered(source_name="stub")
 
-        assert post.call_args.kwargs["json"] == {"type": "engine", "priority": 0}
+        assert post.call_args.kwargs["json"] == {
+            "type": "engine",
+            "priority": 0,
+            "supports": [],
+            "requires_role": "INVESTIGATOR",
+            "needs_browser": False,
+            "requires_residential_proxy": False,
+        }
+
+    def test_payload_carries_plugin_metadata(self):
+        """When the caller passes plugin metadata (the production code
+        path from ``workers.celery_app._bootstrap_plugins``), every
+        field round-trips into the POST body verbatim."""
+        with patch("httpx.post") as post:
+            post.return_value = MagicMock(status_code=201, text="ok")
+            ensure_source_registered(
+                source_name="dodf",
+                supports=["NAME", "CPF"],
+                requires_role="SUPERVISOR",
+                needs_browser=True,
+                requires_residential_proxy=False,
+            )
+
+        assert post.call_args.kwargs["json"] == {
+            "type": "engine",
+            "priority": 0,
+            "supports": ["NAME", "CPF"],
+            "requires_role": "SUPERVISOR",
+            "needs_browser": True,
+            "requires_residential_proxy": False,
+        }

@@ -32,6 +32,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     true,
 )
 from sqlalchemy import Enum as SAEnum
@@ -480,6 +481,20 @@ class Source(Base):
     total_successes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Plugin-registry metadata (#197). Workers populate these fields via
+    # ``POST /api/internal/sources/{name}`` on boot from the
+    # ``@scraper_plugin`` class metadata. The orchestration fan-out
+    # filters Source rows in pure SQL using these columns so backend
+    # never imports ``workers.shared.registry`` (which would drag the
+    # scraper plugin deps into the backend image).
+    supports: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default="[]")
+    requires_role: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="INVESTIGATOR", server_default="INVESTIGATOR"
+    )
+    needs_browser: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    requires_residential_proxy: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 

@@ -13,6 +13,7 @@ verbatim, cleared on the next successful scrape.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import structlog
@@ -24,6 +25,22 @@ from database.models import ScraperHealthHistory, Source
 logger = structlog.get_logger(__name__)
 
 MAX_PAGE_SIZE = 200
+
+# Role hierarchy mirrors ``workers/shared/registry.py:ROLE_HIERARCHY``.
+# Duplicated here (one-time copy of a stable enum, not the lossy filter
+# logic the issue warned against) so the orchestration fan-out filter
+# stays in pure SQL without importing from workers/.
+_ROLE_RANK: dict[str, int] = {
+    "INVESTIGATOR": 0,
+    "SUPERVISOR": 1,
+    "ADMINISTRATOR": 2,
+}
+
+
+def _residential_proxy_enabled() -> bool:
+    """``True`` when ``RESIDENTIAL_PROXY_ENABLED=true`` (matches workers'
+    registry filter; see #198)."""
+    return os.environ.get("RESIDENTIAL_PROXY_ENABLED", "false").strip().lower() == "true"
 
 
 class SourceNotFoundError(LookupError):
@@ -103,3 +120,62 @@ def list_scraper_health_history(
         for row in rows
     ]
     return items, total
+
+
+def select_sources_for_query(
+    db: Session,
+    *,
+    intent_type: str,
+    caller_role: str,
+) -> list[Source]:
+    """Return active Source rows that match ``intent_type`` and the caller's role (#197).
+
+    Used by the orchestration fan-out (``start_search``) to pick which
+    plugins to dispatch ``run_scraper_plugin`` to. Source-table-driven so
+    the backend never imports the workers' plugin registry — the
+    metadata is mirrored onto the Source row at worker boot time via
+    ``POST /api/internal/sources/{name}``.
+
+    Filters applied (must all hold):
+
+    - ``is_active = true``
+    - ``intent_type`` is in ``supports``
+    - the caller's role rank ≥ the source's ``requires_role`` rank
+      (so a ``SUPERVISOR`` plugin is dropped for ``INVESTIGATOR`` callers
+      — the LGPD warrant gate).
+    - the source does not require a residential proxy, OR
+      ``RESIDENTIAL_PROXY_ENABLED=true`` (matches the workers' filter
+      so the orchestrator never dispatches a plugin the worker would
+      then refuse). See #198.
+
+    Ordered by ``priority DESC, name ASC`` for deterministic fan-out.
+    Unknown ``caller_role`` values are treated as ``INVESTIGATOR`` —
+    fail-closed: a misconfigured role string never grants escalated
+    access.
+    """
+    caller_rank = _ROLE_RANK.get(caller_role.upper() if caller_role else "", 0)
+    intent_normalized = (intent_type or "").upper()
+    residential_ok = _residential_proxy_enabled()
+
+    rows = list(db.execute(select(Source).where(Source.is_active.is_(True))).scalars())
+
+    selected: list[Source] = []
+    for row in rows:
+        # ``supports`` is JSON; tolerate both list-of-strings and a stray
+        # ``None`` from a pre-#197 row that was registered without
+        # plugin metadata. SQL-level filtering would force per-dialect
+        # JSON containment syntax (``?`` in PG, ``json_each`` in
+        # SQLite); the bounded list of sources makes a Python filter
+        # cheap and dialect-portable.
+        supports = row.supports or []
+        if intent_normalized not in {str(s).upper() for s in supports}:
+            continue
+        required_rank = _ROLE_RANK.get((row.requires_role or "INVESTIGATOR").upper(), 0)
+        if caller_rank < required_rank:
+            continue
+        if row.requires_residential_proxy and not residential_ok:
+            continue
+        selected.append(row)
+
+    selected.sort(key=lambda s: (-s.priority, s.name))
+    return selected
