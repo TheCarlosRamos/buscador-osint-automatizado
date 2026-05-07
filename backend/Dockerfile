@@ -49,6 +49,7 @@ RUN apt-get update \
         curl \
         libpq5 \
         gnupg \
+        lsb-release \
  && curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_amd64.deb" \
         -o /tmp/wazuh-agent.deb \
  && WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='fastapi' \
