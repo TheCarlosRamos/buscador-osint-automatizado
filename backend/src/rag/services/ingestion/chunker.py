@@ -53,6 +53,14 @@ class SemanticChunker:
             "ingestion_date": datetime.now(UTC).date().isoformat(),
             "risk_level": scrap_data.get("risk_level", "baixo"),
             "tags": scrap_data.get("tags", []),
+            "url": scrap_data.get("url") or scrap_data.get("source_url") or scrap_data.get("link"),
+            "username": scrap_data.get("username") or scrap_data.get("user") or scrap_data.get("handle"),
+            "handle": scrap_data.get("handle") or scrap_data.get("username") or scrap_data.get("user"),
+            "profile": scrap_data.get("profile") or scrap_data.get("perfil") or scrap_data.get("account"),
+            "profile_url": scrap_data.get("profile_url") or scrap_data.get("perfil_url"),
+            "author": scrap_data.get("author") or scrap_data.get("autor"),
+            "author_username": scrap_data.get("author_username") or scrap_data.get("autor_username"),
+            "screen_name": scrap_data.get("screen_name"),
         }
 
         chunks = self.text_splitter.split_text(text)
