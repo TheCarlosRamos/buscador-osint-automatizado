@@ -5,7 +5,6 @@ import {
   DossierForbiddenError,
 } from './errors';
 import { getCurrentMockUser } from './mock-data';
-import { MOCK_DOSSIER_DETAILS } from './mock-dossiers-data';
 import type { MockDossierRecord } from './mock-dossiers-data';
 import {
   apiRuntime,
@@ -26,21 +25,18 @@ import type {
   PersonResult,
 } from './types';
 
-// The mock catalogue is statically imported. Vite 8 / rolldown collapses
-// dynamic imports into the main chunk in this project, so the previous
-// dynamic-import + ``@vite-chunk-name`` comment did not actually code-split
-// the fixture — and broke at runtime once additional consumers (this file's
-// RBAC scope helper) referenced the same module. Bringing the fixture into
-// the static graph is structurally simpler; tree-shaking still drops the
-// fixture in real-API builds because the only consumer is the
-// ``apiRuntime.useMockApi`` branch below. TODO(issue-#170): once Vite /
-// rolldown ships a stable chunk-naming directive, reintroduce dynamic
-// loading here.
-function loadMockCatalog(): MockDossierRecord[] {
+/**
+ * Lazy-load the dossier mock catalog only when the mock API path actually
+ * needs it. This keeps the fixture out of the normal code path and preserves
+ * the RBAC scope helper in the same branch as the consumer.
+ */
+export async function loadMockCatalog(): Promise<MockDossierRecord[]> {
   if (readMockEmptyDossiersFlag()) {
     return [];
   }
-  return MOCK_DOSSIER_DETAILS;
+
+  const mod = await import('./mock-dossiers-data');
+  return mod.MOCK_DOSSIER_DETAILS;
 }
 
 /**
@@ -343,7 +339,7 @@ export async function listDossiers(
 ): Promise<DossierListResponse> {
   if (apiRuntime.useMockApi) {
     await mockDelay();
-    const catalog = loadMockCatalog();
+    const catalog = await loadMockCatalog();
     const scoped = applyMockRoleScope(catalog);
     return applyDossierListQuery(scoped, query);
   }
@@ -370,7 +366,7 @@ export async function getDossierById(
 ): Promise<DossierDetail | null> {
   if (apiRuntime.useMockApi) {
     await mockDelay();
-    const catalog = loadMockCatalog();
+    const catalog = await loadMockCatalog();
     const record = catalog.find((d) => d.id === id);
     if (!record) {
       return null;
