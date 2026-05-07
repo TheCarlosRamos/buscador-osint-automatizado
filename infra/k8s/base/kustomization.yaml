@@ -1,0 +1,45 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: osint
+
+commonLabels:
+  app.kubernetes.io/part-of: osint
+
+resources:
+  - namespace.yaml
+  - config/app-configmap.yaml
+  - config/secrets.yaml
+  - networkpolicies/default-deny.yaml
+  - networkpolicies/workers-egress.yaml
+  - networkpolicies/backend-allow.yaml
+  - infra/redis/configmap.yaml
+  - infra/redis/statefulset.yaml
+  - infra/redis/service.yaml
+  - infra/redis/pdb.yaml
+  - infra/postgres/init-configmap.yaml
+  - infra/postgres/statefulset.yaml
+  - infra/postgres/service.yaml
+  - infra/postgres/pdb.yaml
+  - infra/seaweedfs/statefulset.yaml
+  - infra/seaweedfs/service.yaml
+  - infra/seaweedfs/pdb.yaml
+  - infra/vault/deployment.yaml
+  - infra/vault/service.yaml
+  - infra/kafka/statefulset.yaml
+  - infra/kafka/service.yaml
+  - infra/kafka/pdb.yaml
+  - infra/kafka/init-job.yaml
+  - backend/deployment.yaml
+  - backend/service.yaml
+  - backend/pdb.yaml
+  - backend/hpa.yaml
+  - backend/ingress.yaml
+  - workers/workers-deployment.yaml
+  - workers/workers-headed-deployment.yaml
+  - workers/workers-pdb.yaml
+  - workers/workers-headed-pdb.yaml
+  - workers/scaledobject-workers.yaml
+  - workers/scaledobject-workers-headed.yaml
+  - frontend/deployment.yaml
+  - frontend/service.yaml
