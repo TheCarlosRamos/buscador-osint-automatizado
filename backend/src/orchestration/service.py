@@ -30,6 +30,7 @@ lifecycle events and give the frontend something to subscribe to.
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime
 from typing import Any
 
@@ -38,7 +39,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from database.models import AuditLog, Dossier, Inquiry, Search, SearchCriterion, User
+from database.models import AuditLog, Dossier, Inquiry, Search, SearchCriterion, Source, User
 from src.audit import record_audit
 from src.dossier import preparar_dados_para_relatorio
 from src.events import EventType, publish_event
@@ -291,29 +292,29 @@ def start_search(
         # row when they pull the task off Redis.
         db.commit()
 
-        # 7. Hand off to Celery. ``dispatcher`` is a callable that
-        # accepts the same dict shape :func:`run_pipeline` expects. We
-        # inject a stub ScraperResult so the existing ETL pipeline can
-        # run end-to-end against the new search; real scraper dispatch
-        # is a follow-up.
+        # 7. Fan out to one Celery task per matched scraper plugin (#197).
         #
-        # TODO(orch-fanout): the actual fan-out will iterate over
-        # ``workers.shared.registry.select_for_query(intent_type,
-        # caller_role=role)`` (the role kwarg is the LGPD warrant gate
-        # that drops CPF-capable plugins for INVESTIGATOR callers) and
-        # ``run_scraper_plugin.delay(plugin.name, intent)`` for each.
-        # The plugin registry, role filter, and dispatch task all ship
-        # in #23/#24; only the call site is pending the orchestration
-        # integration follow-up.
+        # Source-table-driven: workers register plugin metadata
+        # (``supports`` / ``requires_role`` / ``needs_browser`` /
+        # ``requires_residential_proxy``) on boot via
+        # ``POST /api/internal/sources/{name}``; backend filters
+        # :class:`Source` rows in pure SQL and dispatches via
+        # ``celery_app.send_task`` so we never need to import the
+        # workers' plugin registry (and the heavyweight scraper deps
+        # behind it).
+        #
+        # ``dispatcher`` is preserved as a test-only injection seam:
+        # production callers pass ``None`` so the real fan-out runs;
+        # the orchestration unit tests can still inject a recording
+        # stub to exercise the legacy single-payload path while we
+        # transition the test suite.
         #
         # NOTE: per-request jitter delay already lives in
         # ``ProxyClient._apply_request_delay`` (SCRAPE_*_DELAY_MS env vars).
-        # Fan-out should additionally **stagger dispatch across plugins**
-        # — e.g. small jitter between successive ``.delay(...)`` calls —
-        # so a single residential exit IP isn't hammered by N parallel
-        # task invocations for the same search. Per-request pacing inside
-        # one scraper does not cover the case of two scrapers firing
-        # concurrently against different domains from the same exit IP.
+        # The fan-out staggers dispatch across plugins via a small
+        # sleep between successive ``send_task`` calls so a single
+        # residential exit IP isn't hammered by N parallel task
+        # invocations for the same search.
         if dispatcher is not None:
             payload = _build_dispatch_payload(search, canonical_cpf, criterios)
             try:
@@ -326,6 +327,16 @@ def start_search(
                 )
                 # The Search row already exists — the ETL won't run, but
                 # the audit trail records that we tried.
+        else:
+            _fan_out_to_scrapers(
+                db,
+                search=search,
+                criteria=criteria_with_cpf,
+                role=role,
+                publisher=publisher,
+                ip=ip,
+                user_agent=user_agent,
+            )
 
         return search.id, in_flight
 
@@ -363,6 +374,225 @@ def _build_dispatch_payload(
         "raw_payload": raw_payload,
         "media": [],
     }
+
+
+# Stagger between successive ``send_task`` calls so a single residential
+# exit IP isn't hammered by N parallel task invocations from the same
+# search dispatch. Tunable via env so an operator can tighten the gap
+# under known-good network conditions or stretch it during a degraded
+# residential pool. Per-request pacing inside one scraper
+# (``ProxyClient._apply_request_delay``) does not cover the case of N
+# scrapers firing concurrently against different domains from the same
+# exit IP — this stagger does.
+_FANOUT_STAGGER_MS_DEFAULT = 75
+
+
+def _fanout_stagger_seconds() -> float:
+    raw = os.environ.get("ORCH_FANOUT_STAGGER_MS", str(_FANOUT_STAGGER_MS_DEFAULT))
+    try:
+        return max(0, int(raw)) / 1000.0
+    except (TypeError, ValueError):
+        return _FANOUT_STAGGER_MS_DEFAULT / 1000.0
+
+
+def _fan_out_to_scrapers(
+    db: Session,
+    *,
+    search: Search,
+    criteria: list[dict[str, Any]],
+    role: str,
+    publisher: KafkaEventPublisher | None,
+    ip: str | None,
+    user_agent: str | None,
+) -> None:
+    """Dispatch ``run_scraper_plugin`` per (criterion × matched Source) pair.
+
+    Source-table-driven fan-out (#197): filters ``Source`` rows by
+    intent + role (so CPF-capable plugins are dropped for INVESTIGATOR
+    callers — the LGPD warrant gate), routes browser plugins to the
+    ``scrapers-headed`` queue, and writes a per-dispatch
+    ``search.scraper_dispatched`` audit row so investigators can see
+    which plugins actually ran.
+
+    Multi-criterion fan-out (#229): a search with criteria
+    ``[CPF, email, phone]`` runs the source-selection filter per
+    criterion and emits one ``send_task`` per (matched-source, intent)
+    pair. A plugin matching N criterion types receives N tasks (one
+    per intent value) — that's the correct behavior because intent
+    values differ between criteria (CPF=123, email=joe@ex.com).
+
+    Stagger via Celery countdown (#230): instead of blocking the
+    request thread with ``time.sleep``, every successive task carries
+    a ``countdown=stagger_s * index`` so the broker holds them in the
+    queue with the right ETA. ``POST /api/searches`` returns in
+    constant time regardless of fan-out width.
+
+    Health-status gate (#231): Sources marked ``BROKEN`` (and
+    ``DEGRADED`` unless ``ORCH_FANOUT_INCLUDE_DEGRADED=true``) are
+    dropped at fan-out and audited per-source as
+    ``search.source_skipped_unhealthy`` so the operator dashboard can
+    spot known-down plugins without running the search.
+
+    Empty fan-out (no plugins matched ANY criterion's intent + role
+    after the health gate): close the search cleanly with status
+    ``completed``, audit ``search.no_plugins_matched``, and publish
+    ``SEARCH_COMPLETED`` so SSE subscribers don't hang waiting for
+    events that will never come.
+    """
+    from src.core.celery_app import app as celery_app  # noqa: PLC0415 - avoid circular at module load
+    from src.scrapers.service import (  # noqa: PLC0415
+        select_sources_for_query_with_health_audit,
+    )
+
+    # Per-criterion fan-out (#229): build the (Source, intent) pairs.
+    # Skipped-unhealthy sources are tracked across criteria so the
+    # audit doesn't double-count a source that matched multiple
+    # criteria — a plugin marked BROKEN for NAME is also BROKEN for
+    # EMAIL; one audit row per (search, source) is enough.
+    dispatched: list[tuple[Source, dict[str, Any], str]] = []
+    skipped_unhealthy_seen: dict[int, tuple[Source, list[str]]] = {}
+    intent_types_seen: list[str] = []
+    for criterion in criteria:
+        intent_type = (criterion.get("criterion_type") or "").upper()
+        if not intent_type:
+            continue
+        intent_value = criterion.get("criterion_value", "")
+        intent_types_seen.append(intent_type)
+        eligible, skipped_unhealthy = select_sources_for_query_with_health_audit(
+            db,
+            intent_type=intent_type,
+            caller_role=role,
+        )
+        for source in eligible:
+            intent: dict[str, Any] = {
+                "type": intent_type,
+                "value": intent_value,
+                "search_id": search.id,
+            }
+            dispatched.append((source, intent, intent_type))
+        for source in skipped_unhealthy:
+            entry = skipped_unhealthy_seen.get(source.id)
+            if entry is None:
+                skipped_unhealthy_seen[source.id] = (source, [intent_type])
+            elif intent_type not in entry[1]:
+                entry[1].append(intent_type)
+
+    # Health-skip audits (#231) — one row per (search, unhealthy
+    # source) regardless of how many criteria it matched. Carries the
+    # ``health_status`` so the dashboard can group by reason.
+    for source, intent_types in skipped_unhealthy_seen.values():
+        record_audit(
+            db,
+            actor=f"user:{search.created_by}" if search.created_by else "system:orchestrator",
+            action="search.source_skipped_unhealthy",
+            target_table="searches",
+            target_id=search.id,
+            user_id=search.created_by,
+            ip=ip,
+            user_agent=user_agent,
+            details={
+                "plugin_name": source.name,
+                "health_status": source.health_status,
+                "intent_types": sorted(set(intent_types)),
+            },
+        )
+
+    if not dispatched:
+        # No plugins matched any criterion's intent + role after the
+        # health gate. Don't leave the search hanging in ``dispatched``
+        # — flip to ``completed`` with zero results and audit the empty
+        # fan-out so an operator can spot a misconfigured registry.
+        # Keeps the existing status enum stable (no new
+        # ``completed_empty`` value).
+        search.status = "completed"
+        db.flush()
+        record_audit(
+            db,
+            actor=f"user:{search.created_by}" if search.created_by else "system:orchestrator",
+            action="search.no_plugins_matched",
+            target_table="searches",
+            target_id=search.id,
+            user_id=search.created_by,
+            ip=ip,
+            user_agent=user_agent,
+            details={"intent_types": sorted(set(intent_types_seen)), "role": role},
+        )
+        publish_event(
+            publisher,
+            event_type=EventType.SEARCH_COMPLETED,
+            search_id=search.id,
+            user_id=search.created_by,
+            details={
+                "reason": "no_plugins_matched",
+                "intent_types": sorted(set(intent_types_seen)),
+                "role": role,
+            },
+        )
+        logger.info(
+            "orchestrator_no_plugins_matched",
+            search_id=search.id,
+            intent_types=sorted(set(intent_types_seen)),
+            role=role,
+        )
+        return
+
+    stagger_s = _fanout_stagger_seconds()
+    for index, (source, intent, intent_type) in enumerate(dispatched):
+        queue_name = "scrapers-headed" if source.needs_browser else "scrapers"
+        # Countdown stagger (#230): the broker holds the task until
+        # its ETA so the orchestrator returns in O(1) regardless of
+        # fan-out width. First task fires immediately (countdown=0).
+        countdown = stagger_s * index
+        try:
+            celery_app.send_task(
+                "workers.scrapers.run_scraper_plugin",
+                args=[source.name, intent],
+                queue=queue_name,
+                countdown=countdown,
+            )
+        except Exception as exc:  # noqa: BLE001
+            # A broker-level failure should not poison the search row.
+            # Log + audit + continue — other plugins may still dispatch.
+            logger.error(
+                "orchestrator_send_task_failed",
+                search_id=search.id,
+                plugin_name=source.name,
+                error=str(exc),
+            )
+            record_audit(
+                db,
+                actor=f"user:{search.created_by}" if search.created_by else "system:orchestrator",
+                action="search.scraper_dispatch_failed",
+                target_table="searches",
+                target_id=search.id,
+                user_id=search.created_by,
+                ip=ip,
+                user_agent=user_agent,
+                details={
+                    "plugin_name": source.name,
+                    "intent_type": intent_type,
+                    "queue": queue_name,
+                    "error": str(exc)[:256],
+                },
+            )
+            continue
+
+        record_audit(
+            db,
+            actor=f"user:{search.created_by}" if search.created_by else "system:orchestrator",
+            action="search.scraper_dispatched",
+            target_table="searches",
+            target_id=search.id,
+            user_id=search.created_by,
+            ip=ip,
+            user_agent=user_agent,
+            details={
+                "plugin_name": source.name,
+                "intent_type": intent_type,
+                "queue": queue_name,
+                "countdown_s": countdown,
+            },
+        )
 
 
 # Redis key pattern used by the (eventual) scraper workers to publish

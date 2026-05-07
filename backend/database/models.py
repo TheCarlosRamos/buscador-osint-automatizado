@@ -25,6 +25,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -32,6 +33,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     true,
 )
 from sqlalchemy import Enum as SAEnum
@@ -150,10 +152,21 @@ class Evidence(Base):
     parent_evidence_id: Mapped[int | None] = mapped_column(
         ForeignKey("evidences.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # FK to the resolved Person this evidence contributed to (#222).
+    # Populated by the ETL load stage which links each new evidence row
+    # to the highest-confidence Person produced by the same scrape.
+    # ``ON DELETE SET NULL`` (not CASCADE) — chain-of-custody evidence
+    # must outlive a deleted person row, mirroring ``parent_evidence_id``
+    # above. Indexed for the dossier renderer's "evidence per person"
+    # query.
+    person_id: Mapped[int | None] = mapped_column(
+        ForeignKey("persons.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     read_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     search: Mapped[Search] = relationship("Search", back_populates="evidences")
+    person: Mapped[Person | None] = relationship("Person", foreign_keys=[person_id])
 
 
 class Person(Base):
@@ -209,6 +222,34 @@ class PersonLink(Base):
     inquiry_id: Mapped[int | None] = mapped_column(ForeignKey("inquiries.id"), nullable=True, index=True)
     similarity_score: Mapped[float] = mapped_column(Numeric(4, 3), nullable=False)
     algorithm: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class EvidencePerson(Base):
+    """M:N link between Evidence and Person rows (#232).
+
+    The denormalised primary anchor lives on ``Evidence.person_id`` (the
+    highest-confidence person from the same scrape, written by the ETL
+    load stage in #222). This join table additionally records every
+    Person × Evidence pair from the same scrape so a future renderer
+    can attribute one evidence item to multiple persons (a corporate
+    registry hit naming a company plus several directors, etc.).
+
+    ``ON DELETE CASCADE`` on both FKs: the link is incidental — chain-of-
+    custody on the Evidence row itself is what carries forensic weight,
+    and a deleted Person should drop dangling links rather than leave
+    orphan rows pointing to a missing primary key.
+
+    ``weight`` snapshots the Person's confidence at link time so a later
+    renderer can rank evidence per person without re-resolving the
+    Person row (whose confidence may have evolved since).
+    """
+
+    __tablename__ = "evidence_persons"
+
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("evidences.id", ondelete="CASCADE"), primary_key=True)
+    person_id: Mapped[int] = mapped_column(ForeignKey("persons.id", ondelete="CASCADE"), primary_key=True)
+    weight: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0.0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
@@ -469,6 +510,20 @@ class Source(Base):
     total_successes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Plugin-registry metadata (#197). Workers populate these fields via
+    # ``POST /api/internal/sources/{name}`` on boot from the
+    # ``@scraper_plugin`` class metadata. The orchestration fan-out
+    # filters Source rows in pure SQL using these columns so backend
+    # never imports ``workers.shared.registry`` (which would drag the
+    # scraper plugin deps into the backend image).
+    supports: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default="[]")
+    requires_role: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="INVESTIGATOR", server_default="INVESTIGATOR"
+    )
+    needs_browser: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    requires_residential_proxy: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 

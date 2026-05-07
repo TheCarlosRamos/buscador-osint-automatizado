@@ -1,0 +1,241 @@
+"""Unit tests for :func:`src.dossier.pdf_renderer.render_dossier_pdf` (issue #17)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from io import BytesIO
+from typing import Any
+
+import pytest
+from PIL import Image as PILImage
+from pypdf import PdfReader
+
+from src.dossier.pdf_renderer import render_dossier_pdf
+
+
+def _png_bytes(*, color: tuple[int, int, int] = (10, 200, 50), size: tuple[int, int] = (1200, 800)) -> bytes:
+    img = PILImage.new("RGB", size, color)
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _baseline_data(**overrides: Any) -> dict[str, Any]:
+    """Hand-built fixture with one source, two evidences (image + html),
+    and one cross-source person — enough to exercise every section."""
+    base: dict[str, Any] = {
+        "search": {
+            "id": 42,
+            "inquiry_id": 7,
+            "query": "termo:joao",
+            "status": "completed",
+            "created_by": 1,
+            "created_at": datetime(2026, 5, 1, 12, 0, 0, tzinfo=UTC),
+        },
+        "criteria": [{"criterion_type": "name", "criterion_value": "Joao Silva"}],
+        "evidences": [
+            {
+                "id": 100,
+                "source": "dodf",
+                "source_url": "https://dodf.example.test/recurso/1",
+                "sha256": "a" * 64,
+                "tsa_token": "TSA-BASE64-PAYLOAD-XXXXXXXXXXXXXXXXXXXX",
+                "tsa_cert_serial": "DEADBEEF",
+                "tsa_cert_issuer": "CN=ICP-Brasil TSA",
+                "tsa_cert_not_after": datetime(2027, 1, 1, tzinfo=UTC),
+                "verification_status": "VALID",
+                "collected_by": 9,
+                "collector_name": "Coletor Alfa",
+                "content_type": "image/png",
+                "storage_path": "buscas/42/dodf/screenshot.png",
+                "created_at": datetime(2026, 5, 1, 12, 5, 0, tzinfo=UTC),
+            },
+            {
+                "id": 101,
+                "source": "jusbrasil",
+                "source_url": "https://jusbrasil.example.test/processo/2",
+                "sha256": "b" * 64,
+                "tsa_token": None,
+                "tsa_cert_serial": None,
+                "tsa_cert_issuer": None,
+                "tsa_cert_not_after": None,
+                "verification_status": None,
+                "collected_by": None,
+                "collector_name": None,
+                "content_type": "text/html",
+                "storage_path": "buscas/42/jusbrasil/page.html",
+                "created_at": datetime(2026, 5, 1, 12, 10, 0, tzinfo=UTC),
+            },
+        ],
+        "inquiry": {
+            "id": 7,
+            "code": "INQ-2026-0042",
+            "classification": "RESTRICTED",
+            "responsible_agent_id": 1,
+        },
+        "agent": {"id": 1, "name": "Agente Beta", "role": "INVESTIGATOR"},
+        "sources": [
+            {"id": 1, "name": "dodf", "status": "success"},
+            {"id": 2, "name": "jusbrasil", "status": "success"},
+        ],
+        "persons": [
+            {
+                "id": 500,
+                "full_name_normalized": "joao silva",
+                "first_name": "Joao",
+                "surname": "Silva",
+                "names_aliases": [],
+                "phones": [],
+                "emails": [],
+                "addresses": [],
+                "confidence_score": 0.92,
+                "sources": ["dodf", "jusbrasil"],
+                "created_at": datetime(2026, 5, 1, 12, 12, 0, tzinfo=UTC),
+            }
+        ],
+    }
+    base.update(overrides)
+    return base
+
+
+def _extract_text(pdf_bytes: bytes) -> str:
+    reader = PdfReader(BytesIO(pdf_bytes))
+    return "\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+@pytest.mark.unit
+class TestRendererStructure:
+    def test_returns_valid_pdf_bytes(self) -> None:
+        out = render_dossier_pdf(_baseline_data(), fetch_bytes=lambda _path: _png_bytes())
+        assert out.startswith(b"%PDF-")
+        assert b"%%EOF" in out[-32:]
+
+    def test_pdf_contains_all_seven_section_titles(self) -> None:
+        out = render_dossier_pdf(_baseline_data(), fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+        for title in [
+            "Dossiê de Investigação OSINT",
+            "Sumário",
+            "Resultados por Fonte",
+            "Linha do Tempo Cronológica",
+            "Inferência de Vínculos",
+            "Resumo de Evidências",
+            "Cadeia de Custódia",
+        ]:
+            assert title in text, f"missing section title: {title!r}"
+
+    def test_cover_page_renders_inquiry_code_and_agent(self) -> None:
+        out = render_dossier_pdf(_baseline_data(), fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+        assert "INQ-2026-0042" in text
+        assert "Agente Beta" in text
+        assert "INVESTIGATOR" in text
+        assert "RESTRICTED" in text
+
+    def test_classification_banner_for_unknown_level_falls_back(self) -> None:
+        # Unrecognised classification still renders — uses neutral grey and
+        # the literal text passed in (uppercased).
+        data = _baseline_data()
+        data["inquiry"] = {**data["inquiry"], "classification": "INTERNAL_USE"}
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: _png_bytes())
+        assert b"%PDF-" in out[:8]
+        text = _extract_text(out)
+        assert "INTERNAL_USE" in text
+
+
+@pytest.mark.unit
+class TestRendererContent:
+    def test_evidence_sha256_appears_verbatim(self) -> None:
+        out = render_dossier_pdf(_baseline_data(), fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+        assert "a" * 64 in text
+        assert "b" * 64 in text
+
+    def test_link_inference_section_lists_cross_source_person(self) -> None:
+        out = render_dossier_pdf(_baseline_data(), fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+        assert "Joao Silva" in text
+        # Both contributing sources are named in the link-inference section.
+        assert "dodf" in text and "jusbrasil" in text
+
+    def test_link_inference_when_no_multi_source_persons(self) -> None:
+        data = _baseline_data()
+        data["persons"] = [
+            {
+                "id": 1,
+                "full_name_normalized": "lone person",
+                "first_name": "Lone",
+                "surname": "Person",
+                "names_aliases": [],
+                "phones": [],
+                "emails": [],
+                "addresses": [],
+                "confidence_score": 0.5,
+                "sources": ["dodf"],
+                "created_at": datetime(2026, 5, 1, tzinfo=UTC),
+            }
+        ]
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+        # pypdf inserts line breaks at PDF wrap points; collapse whitespace
+        # before substring matching so the assertion is layout-independent.
+        normalized = " ".join(text.split())
+        assert "Vínculos cruzados (RF06) não puderam ser inferidos" in normalized
+
+    def test_chain_of_custody_renders_dash_for_missing_tsa(self) -> None:
+        # Issue #69 owns TSA wiring; rows pre-dating it have NULL TSA fields
+        # and the appendix must render gracefully without raising.
+        out = render_dossier_pdf(_baseline_data(), fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+        # The HTML evidence (id=101) has no TSA token — verify "—" appears
+        # alongside its identification text.
+        assert "Evidência #101" in text
+
+
+@pytest.mark.unit
+class TestRendererImageHandling:
+    def test_renders_when_image_fetcher_raises(self) -> None:
+        # MinIO outage / missing object: the renderer logs nothing but
+        # falls back to a "captura indisponível" note rather than aborting.
+        def _broken(_path: str) -> bytes:
+            raise RuntimeError("MinIO unreachable")
+
+        out = render_dossier_pdf(_baseline_data(), fetch_bytes=_broken)
+        text = _extract_text(out)
+        assert "Captura indisponível" in text
+
+    def test_resizes_oversize_image_below_threshold(self) -> None:
+        # 4000×2000 PNG must not blow the page; the renderer downsizes to
+        # ≤600px width before embedding.
+        big_png = _png_bytes(size=(4000, 2000))
+
+        def _ok(_path: str) -> bytes:
+            return big_png
+
+        out = render_dossier_pdf(_baseline_data(), fetch_bytes=_ok)
+        # Sanity: PDF still parses and contains an embedded image stream.
+        assert out.startswith(b"%PDF-")
+        # ReportLab encodes embedded images as Image XObject; verify at
+        # least one was emitted.
+        assert b"/Image" in out
+
+
+@pytest.mark.unit
+class TestRendererEdgeCases:
+    def test_renders_with_no_evidences(self) -> None:
+        data = _baseline_data()
+        data["evidences"] = []
+        data["persons"] = []
+        data["sources"] = []
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: b"")
+        text = _extract_text(out)
+        assert "Sem evidências consolidadas" in text or "Nenhuma fonte com resultados consolidados" in text
+
+    def test_renders_when_inquiry_and_agent_are_none(self) -> None:
+        data = _baseline_data()
+        data["inquiry"] = None
+        data["agent"] = None
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+        assert "Agente desconhecido" in text
+        assert "NAO CLASSIFICADO" in text

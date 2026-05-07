@@ -18,9 +18,11 @@ from typing import Any
 import structlog
 from celery import chain
 from pydantic import ValidationError
+from sqlalchemy import insert, update
 from storage.services import fazer_upload_evidencia
 
 from database.connection import SessionLocal
+from database.models import Evidence, EvidencePerson
 from src.audit.service import record_audit
 from src.coleta.service import persist_evidencia
 from src.core.celery_app import app
@@ -30,6 +32,7 @@ from src.events import EventType, publish_event
 from src.events.kafka import KafkaEventPublisher
 from src.persons.service import process_person
 from src.queue.etl_base import BaseETLTask
+from src.queue.monitoring import EVIDENCE_PERSON_LINK_TOTAL
 
 logger = structlog.get_logger(__name__)
 
@@ -318,9 +321,69 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
 
         person_ids: list[int] = []
         source = state.get("source") or "default"
+        # Track which Person row in this run carries the highest
+        # confidence — that's the anchor for the evidence-link pass
+        # below (#222). ``process_person`` returns the upserted row;
+        # we read ``confidence_score`` off it (Decimal) for comparison.
+        link_target_id: int | None = None
+        link_target_confidence = -1.0
+        # Per-person confidence snapshot for the M:N join writes (#232)
+        # — the link weight is the Person's confidence at link time, so
+        # a renderer can rank evidence per person without re-resolving.
+        person_confidences: list[tuple[int, float]] = []
         for person in state.get("persons", []):
             row = process_person(session, search_id, person, source=source)
             person_ids.append(row.id)
+            row_confidence = float(row.confidence_score or 0.0)
+            person_confidences.append((row.id, row_confidence))
+            if row_confidence > link_target_confidence:
+                link_target_confidence = row_confidence
+                link_target_id = row.id
+
+        # Link this run's evidence to the chosen Person (#222). One
+        # ScraperResult typically yields 1..N persons + 0..M media; the
+        # FK is single-valued so we anchor every new evidence row to
+        # the highest-confidence person from the same scrape. Empty
+        # ``persons`` list -> evidence stays orphan (NULL person_id),
+        # tracked in the orphan counter for operator visibility.
+        evidence_total = len(evidence_ids)
+        if link_target_id is not None and evidence_ids:
+            session.execute(update(Evidence).where(Evidence.id.in_(evidence_ids)).values(person_id=link_target_id))
+            linked_count = evidence_total
+        else:
+            linked_count = 0
+        orphan_count = evidence_total - linked_count
+        if linked_count:
+            EVIDENCE_PERSON_LINK_TOTAL.labels(outcome="linked").inc(linked_count)
+        if orphan_count:
+            EVIDENCE_PERSON_LINK_TOTAL.labels(outcome="orphan").inc(orphan_count)
+
+        # M:N join rows (#232) — one (evidence, person) per pair from
+        # this scrape, with weight = Person's confidence snapshot. The
+        # denormalised ``Evidence.person_id`` above keeps existing
+        # consumers fast; this table lets a future renderer attribute
+        # one evidence to multiple persons (multi-person scrapes).
+        link_rows_count = 0
+        if evidence_ids and person_confidences:
+            session.execute(
+                insert(EvidencePerson),
+                [
+                    {"evidence_id": ev_id, "person_id": p_id, "weight": weight}
+                    for ev_id in evidence_ids
+                    for p_id, weight in person_confidences
+                ],
+            )
+            link_rows_count = len(evidence_ids) * len(person_confidences)
+
+        logger.info(
+            "evidence_person_linked",
+            search_id=search_id,
+            persons_linked=1 if linked_count else 0,
+            evidence_total=evidence_total,
+            evidence_orphan_count=orphan_count,
+            link_target_person_id=link_target_id,
+            link_rows_count=link_rows_count,
+        )
 
         for entry in state.get("stage_audit", []):
             record_audit(

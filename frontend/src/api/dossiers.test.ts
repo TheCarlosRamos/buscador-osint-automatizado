@@ -336,8 +336,10 @@ describe('getDossierById — real backend path (#153)', () => {
     expect(detail?.id).toBe('42');
     expect(detail?.inquiryNumber).toBe('INQ-2026-001');
     expect(detail?.createdByAgentName).toBe('Alice Investigator');
+    // Issue #232 — mapper defaults ``personIds`` to ``[]`` when the
+    // wire payload omits ``person_ids`` (pre-#232 backend builds).
     expect(detail?.evidenceItems).toEqual([
-      { id: '100', title: 'DODF', sha256: 'e'.repeat(64) },
+      { id: '100', title: 'DODF', sha256: 'e'.repeat(64), personIds: [] },
     ]);
     expect(detail?.sources).toEqual([
       {
@@ -348,6 +350,40 @@ describe('getDossierById — real backend path (#153)', () => {
       },
       { id: '2', name: 'DODF', status: 'failed', detail: undefined },
     ]);
+  });
+
+  it('maps evidence person_ids to camelCase personIds (#232)', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      data: {
+        id: 99,
+        search_id: 4271,
+        inquiry_number: 'INQ-2026-002',
+        search_terms: ['12345678901'],
+        status: 'completed',
+        classification: 'RESTRICTED',
+        sha256: 'a'.repeat(64),
+        size_bytes: 1024,
+        created_at: '2026-04-01T12:00:00Z',
+        created_by_agent_name: 'Alice',
+        evidence_items: [
+          {
+            id: 200,
+            title: 'DODF',
+            sha256: 'b'.repeat(64),
+            person_ids: [7001, 7002],
+          },
+        ],
+        sources: [],
+      },
+    });
+
+    const detail = await getDossierById('99');
+    expect(detail?.evidenceItems[0]).toEqual({
+      id: '200',
+      title: 'DODF',
+      sha256: 'b'.repeat(64),
+      personIds: ['7001', '7002'],
+    });
   });
 
   it('returns null on 404', async () => {

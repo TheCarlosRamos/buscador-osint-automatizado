@@ -235,6 +235,10 @@ interface BackendDossierEvidenceItem {
   id: number;
   title: string;
   sha256: string;
+  // Issue #232 — every Person id linked to this Evidence via the
+  // ``evidence_persons`` join table. Optional on the wire because
+  // pre-#232 backends don't surface it; the mapper defaults to ``[]``.
+  person_ids?: number[];
 }
 
 interface BackendDossierSourceItem {
@@ -301,6 +305,7 @@ function mapRealDetail(data: BackendDossierDetail): DossierDetail {
       id: String(e.id),
       title: e.title,
       sha256: e.sha256,
+      personIds: (e.person_ids ?? []).map(String),
     })),
     sources: data.sources.map((s) => ({
       id: String(s.id),

@@ -6,6 +6,15 @@ plain :class:`BaseScraper` subclass, and the returned shape conforms to
 ``backend/src/etl/schemas.py:ScraperResult`` so the existing ETL chain
 consumes them. Per-source HTML parsing is exercised at the smoke-test
 layer (``@pytest.mark.smoke``); CI runs only the unit tier.
+
+Issue #233 — tests that exercise real HTML parsing call
+``pytest.importorskip("bs4")`` at the top of the test body. CI installs
+``beautifulsoup4`` from ``workers/pyproject.toml`` so those tests run;
+local devs without the workers' venv set up see them skip cleanly
+rather than fail with ``ModuleNotFoundError``. The empty-value
+short-circuit test below (``test_empty_intent_value_returns_empty_for_all``)
+runs unconditionally — every scraper short-circuits before importing
+bs4 so the test passes even when bs4 isn't installed.
 """
 
 from __future__ import annotations
@@ -17,6 +26,8 @@ import pytest
 
 from workers.shared.proxy_client import ProxyResponse
 from workers.shared.registry import get_plugin
+
+_IMPORT_BS4_REASON = "install workers deps: cd workers && uv pip install -e '.[dev]'"
 
 
 def _make_response(status_code: int = 200, *, text: str = "", headers: dict | None = None) -> ProxyResponse:
@@ -112,6 +123,7 @@ def test_wikipedia_api_path_returns_scraper_results():
 
 @pytest.mark.unit
 def test_dou_demo_fallback_when_real_search_empty():
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
     _import_all_plugins()
     cls = get_plugin("dou")
     # Two failed real-search responses → demo fallback returns 2 entries.
@@ -125,6 +137,7 @@ def test_dou_demo_fallback_when_real_search_empty():
 
 @pytest.mark.unit
 def test_dodf_demo_fallback_when_real_search_empty():
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
     _import_all_plugins()
     cls = get_plugin("dodf")
     instance = cls(http_client=_http_client(_make_response(404)))
@@ -135,6 +148,7 @@ def test_dodf_demo_fallback_when_real_search_empty():
 
 @pytest.mark.unit
 def test_jusbrasil_extracts_relevant_links():
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
     _import_all_plugins()
     cls = get_plugin("jusbrasil")
     html = """<html><body>
@@ -195,6 +209,7 @@ def test_tiktok_only_returns_when_username_appears_in_body():
 
 @pytest.mark.unit
 def test_facebook_extracts_only_facebook_urls():
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
     _import_all_plugins()
     cls = get_plugin("facebook")
     html = """<html><body>
@@ -211,6 +226,7 @@ def test_facebook_extracts_only_facebook_urls():
 
 @pytest.mark.unit
 def test_google_demo_fallback_when_no_results():
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
     _import_all_plugins()
     cls = get_plugin("google")
     # Empty body → no parser hits → demo fallback returns 2 entries.

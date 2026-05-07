@@ -643,6 +643,9 @@ class TestGetDossierDetail:
         assert len(body["evidence_items"]) == 1
         assert body["evidence_items"][0]["sha256"] == "e" * 64
         assert body["evidence_items"][0]["title"] == "DODF"
+        # Issue #232 — per-evidence person attribution. Empty by default
+        # (this dossier seeded no persons + no join rows).
+        assert body["evidence_items"][0]["person_ids"] == []
         assert len(body["sources"]) == 1
         assert body["sources"][0]["name"] == "Receita Federal"
         assert body["sources"][0]["status"] == "consolidated"
@@ -718,6 +721,80 @@ class TestGetDossierDetail:
         assert top["emails"] == ["joao@example.com"]
         assert "sources" in top
         assert isinstance(top["sources"], list)
+
+    def test_detail_surfaces_per_evidence_person_attribution(self, app_client) -> None:
+        """Issue #232 — ``GET /api/dossiers/{id}`` exposes the M:N
+        ``evidence_persons`` linkage as ``person_ids`` per evidence
+        item. A future renderer (PDF #17 / frontend grouping) walks
+        this list to attribute one evidence to multiple persons —
+        especially useful for multi-person scrapes (a corporate
+        registry naming a company + several directors)."""
+        from database.models import EvidencePerson
+
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "ADMINISTRATOR"
+            s.commit()
+
+        dossier_id, search_id, _ = _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-DET-EV-PERSONS",
+            agent_name="Alice Investigator",
+            classification="RESTRICTED",
+            backend_status="FINAL",
+        )
+
+        with SessionLocal() as s:
+            ev = Evidence(
+                search_id=search_id,
+                source="DODF",
+                source_url="https://dodf.example/2",
+                storage_path="x",
+                sha256="b" * 64,
+                content_type="application/pdf",
+                read_only=True,
+            )
+            s.add(ev)
+            persons = [
+                Person(
+                    search_id=search_id,
+                    full_name_normalized="Joao Silva",
+                    name_dedup_key="joao-silva-2",
+                    confidence_score=0.94,
+                ),
+                Person(
+                    search_id=search_id,
+                    full_name_normalized="Maria Souza",
+                    name_dedup_key="maria-souza-2",
+                    confidence_score=0.62,
+                ),
+            ]
+            s.add_all(persons)
+            s.flush()
+            # Two persons linked to the same evidence — the M:N case
+            # the join table exists for.
+            s.add_all(
+                [
+                    EvidencePerson(evidence_id=ev.id, person_id=persons[0].id, weight=0.94),
+                    EvidencePerson(evidence_id=ev.id, person_id=persons[1].id, weight=0.62),
+                ]
+            )
+            s.commit()
+            ev_id = ev.id
+            joao_id = persons[0].id
+            maria_id = persons[1].id
+
+        resp = client.get(f"/api/dossiers/{dossier_id}")
+        assert resp.status_code == 200
+        evidence_items = resp.json()["evidence_items"]
+        assert len(evidence_items) == 1
+        item = evidence_items[0]
+        assert item["id"] == ev_id
+        # ``person_ids`` is sorted ascending so the wire shape is
+        # deterministic across requests (operator caches + CDN
+        # response-hashing rely on this).
+        assert item["person_ids"] == sorted([joao_id, maria_id])
 
     def test_404_for_unknown_dossier(self, app_client) -> None:
         client, *_ = app_client

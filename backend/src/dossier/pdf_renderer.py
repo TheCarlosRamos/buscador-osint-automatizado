@@ -1,0 +1,563 @@
+"""Real PDF dossier renderer — issue #17.
+
+Consumes the dict produced by
+:func:`src.dossier.service.preparar_dados_para_relatorio` and writes a
+7-section, evidence-grade PDF in Portuguese:
+
+    1. Capa (cover)
+    2. Sumário (table of contents)
+    3. Resultados por Fonte (per-source sections, embedded screenshots)
+    4. Linha do Tempo Cronológica (timeline)
+    5. Inferência de Vínculos (cross-source persons — RF06)
+    6. Resumo de Evidências (evidence summary with SHA-256)
+    7. Cadeia de Custódia (chain-of-custody appendix)
+
+Renderer keeps zero ORM coupling — the data dict is the only input and
+``fetch_bytes`` is injected so unit tests can stub MinIO. The default
+implementation imports :func:`storage.services.verify_and_get_evidencia`
+lazily so importing this module does not require boto3/credentials.
+
+Per-evidence SHA-256 hashes printed beneath each embedded screenshot.
+TSA fields render as ``"—"`` when ``None`` so a row that pre-dates #69
+TSA wiring still renders cleanly.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+from io import BytesIO
+from typing import Any
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import cm
+from reportlab.platypus import (
+    BaseDocTemplate,
+    Frame,
+    Image,
+    PageBreak,
+    PageTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+)
+from reportlab.platypus.tableofcontents import TableOfContents
+
+_PAGE_MARGIN = 2 * cm
+_MAX_IMAGE_WIDTH_PX = 600
+_MAX_IMAGE_PRINT_WIDTH = 14 * cm
+
+_CLASSIFICATION_COLORS: dict[str, colors.Color] = {
+    "PUBLIC": colors.HexColor("#4CAF50"),
+    "PUBLICO": colors.HexColor("#4CAF50"),
+    "RESTRICTED": colors.HexColor("#FFC107"),
+    "RESTRITO": colors.HexColor("#FFC107"),
+    "CONFIDENTIAL": colors.HexColor("#FF9800"),
+    "CONFIDENCIAL": colors.HexColor("#FF9800"),
+    "SECRET": colors.HexColor("#D32F2F"),
+    "SECRETO": colors.HexColor("#D32F2F"),
+}
+
+FetchBytes = Callable[[str], bytes]
+
+
+def _default_fetch_bytes(storage_path: str) -> bytes:
+    from storage.services import verify_and_get_evidencia  # noqa: PLC0415
+
+    return verify_and_get_evidencia(storage_path)
+
+
+def render_dossier_pdf(
+    data: dict[str, Any],
+    *,
+    fetch_bytes: FetchBytes | None = None,
+) -> bytes:
+    """Render the 7-section dossier PDF as bytes.
+
+    ``data`` must follow the schema documented on
+    :func:`src.dossier.service.preparar_dados_para_relatorio`.
+    """
+    fetcher: FetchBytes = fetch_bytes or _default_fetch_bytes
+
+    buffer = BytesIO()
+    inquiry = data.get("inquiry") or {}
+    classification = (inquiry.get("classification") or "").upper() or "NAO CLASSIFICADO"
+
+    styles = _build_styles()
+
+    doc = _DossierDoc(
+        buffer,
+        pagesize=A4,
+        leftMargin=_PAGE_MARGIN,
+        rightMargin=_PAGE_MARGIN,
+        topMargin=_PAGE_MARGIN + 1 * cm,
+        bottomMargin=_PAGE_MARGIN,
+        inquiry_code=inquiry.get("code") or "—",
+        classification=classification,
+    )
+
+    story: list[Any] = []
+    story.extend(_section_cover(data, styles))
+    story.append(PageBreak())
+    story.extend(_section_toc(styles))
+    story.append(PageBreak())
+    story.extend(_section_per_source(data, styles, fetcher))
+    story.append(PageBreak())
+    story.extend(_section_timeline(data, styles))
+    story.append(PageBreak())
+    story.extend(_section_link_inference(data, styles))
+    story.append(PageBreak())
+    story.extend(_section_evidence_summary(data, styles))
+    story.append(PageBreak())
+    story.extend(_section_chain_of_custody(data, styles))
+
+    doc.multiBuild(story)
+    return buffer.getvalue()
+
+
+class _DossierDoc(BaseDocTemplate):
+    """Document template that paints header/footer on every page and
+    routes ``TOCH1``-styled paragraphs into the TableOfContents flowable."""
+
+    def __init__(self, *args: Any, inquiry_code: str, classification: str, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._inquiry_code = inquiry_code
+        self._classification = classification
+        frame = Frame(
+            self.leftMargin,
+            self.bottomMargin,
+            self.width,
+            self.height,
+            id="content",
+        )
+        self.addPageTemplates([PageTemplate(id="default", frames=[frame], onPage=self._draw_chrome)])
+
+    def _draw_chrome(self, canvas: Any, _doc: Any) -> None:
+        canvas.saveState()
+        canvas.setFont("Helvetica", 9)
+        canvas.setFillColor(colors.grey)
+        header_left = f"Inquérito {self._inquiry_code}"
+        header_right = self._classification
+        canvas.drawString(self.leftMargin, A4[1] - 1.2 * cm, header_left)
+        canvas.drawRightString(A4[0] - self.rightMargin, A4[1] - 1.2 * cm, header_right)
+        canvas.setStrokeColor(colors.lightgrey)
+        canvas.line(
+            self.leftMargin,
+            A4[1] - 1.4 * cm,
+            A4[0] - self.rightMargin,
+            A4[1] - 1.4 * cm,
+        )
+        canvas.drawString(self.leftMargin, 1 * cm, _format_dt(datetime.utcnow()))
+        canvas.drawRightString(A4[0] - self.rightMargin, 1 * cm, f"Página {canvas.getPageNumber()}")
+        canvas.restoreState()
+
+    def afterFlowable(self, flowable: Any) -> None:  # noqa: N802 — ReportLab hook name
+        if isinstance(flowable, Paragraph) and flowable.style.name == "TOCH1":
+            self.notify("TOCEntry", (0, flowable.getPlainText(), self.page))
+
+
+def _build_styles() -> dict[str, ParagraphStyle]:
+    base = getSampleStyleSheet()
+    styles: dict[str, ParagraphStyle] = {
+        "title": ParagraphStyle("Title", parent=base["Title"], fontSize=22, leading=26, spaceAfter=18),
+        "h1": ParagraphStyle("TOCH1", parent=base["Heading1"], fontSize=16, leading=20, spaceBefore=12, spaceAfter=10),
+        "h2": ParagraphStyle("H2", parent=base["Heading2"], fontSize=13, leading=16, spaceBefore=8, spaceAfter=6),
+        "body": ParagraphStyle("Body", parent=base["BodyText"], fontSize=10, leading=13),
+        "mono": ParagraphStyle("Mono", parent=base["BodyText"], fontName="Courier", fontSize=8, leading=10),
+        "small": ParagraphStyle("Small", parent=base["BodyText"], fontSize=8, leading=10, textColor=colors.grey),
+        "banner": ParagraphStyle(
+            "Banner",
+            parent=base["Title"],
+            fontSize=18,
+            leading=22,
+            alignment=1,
+            textColor=colors.white,
+        ),
+    }
+    return styles
+
+
+def _section_cover(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
+    """Cover page — inquiry code, generation date, agent, classification banner."""
+    inquiry = data.get("inquiry") or {}
+    agent = data.get("agent") or {}
+    search = data.get("search") or {}
+
+    code = inquiry.get("code") or "—"
+    classification = (inquiry.get("classification") or "NAO CLASSIFICADO").upper()
+    banner_color = _CLASSIFICATION_COLORS.get(classification, colors.HexColor("#607D8B"))
+    agent_name = agent.get("name") or "Agente desconhecido"
+    agent_role = agent.get("role") or "—"
+    created_at = search.get("created_at")
+
+    flow: list[Any] = [
+        Spacer(1, 3 * cm),
+        Paragraph("Dossiê de Investigação OSINT", styles["title"]),
+        Spacer(1, 0.6 * cm),
+        Paragraph(
+            "Polícia Civil do Distrito Federal — Buscador OSINT Automatizado",
+            styles["body"],
+        ),
+        Spacer(1, 1.5 * cm),
+        _kv_table(
+            [
+                ("Inquérito", code),
+                ("Data de geração", _format_dt(datetime.utcnow())),
+                ("Data da busca", _format_dt(created_at)),
+                ("Agente gerador", f"{agent_name} ({agent_role})"),
+            ]
+        ),
+        Spacer(1, 2 * cm),
+        _classification_banner(classification, banner_color, styles),
+    ]
+    return flow
+
+
+def _section_toc(styles: dict[str, ParagraphStyle]) -> list[Any]:
+    """Table of contents — auto-populated from ``TOCH1`` paragraphs."""
+    toc = TableOfContents()
+    toc.levelStyles = [
+        ParagraphStyle("TOCEntry", fontName="Helvetica", fontSize=11, leftIndent=0, firstLineIndent=0, leading=18)
+    ]
+    return [Paragraph("Sumário", styles["h2"]), Spacer(1, 0.3 * cm), toc]
+
+
+def _section_per_source(
+    data: dict[str, Any],
+    styles: dict[str, ParagraphStyle],
+    fetcher: FetchBytes,
+) -> list[Any]:
+    """One subsection per source, with embedded screenshots when available."""
+    flow: list[Any] = [Paragraph("Resultados por Fonte", styles["h1"])]
+    sources = data.get("sources") or []
+    evidences = data.get("evidences") or []
+
+    if not sources and not evidences:
+        flow.append(Paragraph("Nenhuma fonte com resultados consolidados.", styles["body"]))
+        return flow
+
+    grouped = _group_evidences_by_source(evidences, sources)
+
+    if not grouped:
+        flow.append(Paragraph("Nenhuma evidência consolidada.", styles["body"]))
+        return flow
+
+    for source_name, source_status, source_evidences in grouped:
+        flow.append(Spacer(1, 0.4 * cm))
+        flow.append(Paragraph(f"Fonte: {source_name}", styles["h2"]))
+        flow.append(Paragraph(f"Status da coleta: {source_status or '—'}", styles["small"]))
+        if not source_evidences:
+            flow.append(Paragraph("Sem evidências consolidadas para esta fonte.", styles["body"]))
+            continue
+        for ev in source_evidences:
+            flow.extend(_render_evidence_block(ev, styles, fetcher))
+    return flow
+
+
+def _section_timeline(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
+    """Chronological table — every evidence row sorted by ``created_at``."""
+    flow: list[Any] = [Paragraph("Linha do Tempo Cronológica", styles["h1"])]
+    evidences = sorted(
+        data.get("evidences") or [],
+        key=lambda e: e.get("created_at") or datetime.min,
+    )
+    if not evidences:
+        flow.append(Paragraph("Sem eventos registrados.", styles["body"]))
+        return flow
+
+    rows = [["Data/Hora (UTC)", "Fonte", "SHA-256 (16)", "URL"]]
+    for ev in evidences:
+        rows.append(
+            [
+                _format_dt(ev.get("created_at")),
+                ev.get("source") or "—",
+                _short_sha(ev.get("sha256")),
+                _truncate(ev.get("source_url"), 60),
+            ]
+        )
+    flow.append(_data_table(rows, col_widths=[3.4 * cm, 3 * cm, 3 * cm, 7.6 * cm]))
+    return flow
+
+
+def _section_link_inference(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
+    """RF06 — persons whose ``sources`` length ≥ 2 (i.e. found by ≥2 scrapers)."""
+    flow: list[Any] = [Paragraph("Inferência de Vínculos", styles["h1"])]
+    persons = data.get("persons") or []
+
+    multi_source = [p for p in persons if len(p.get("sources") or []) >= 2]
+    single_source = [p for p in persons if len(p.get("sources") or []) < 2]
+
+    if not multi_source:
+        flow.append(
+            Paragraph(
+                "Nenhuma entidade foi identificada por mais de uma fonte. "
+                "Vínculos cruzados (RF06) não puderam ser inferidos.",
+                styles["body"],
+            )
+        )
+    else:
+        flow.append(
+            Paragraph(
+                "As entidades a seguir foram identificadas por múltiplas fontes "
+                "independentes, conforme requisito RF06:",
+                styles["body"],
+            )
+        )
+        for person in multi_source:
+            flow.append(Spacer(1, 0.3 * cm))
+            flow.append(Paragraph(_person_display_name(person), styles["h2"]))
+            flow.append(
+                Paragraph(
+                    f"Confiança: {float(person.get('confidence_score') or 0.0):.3f}",
+                    styles["small"],
+                )
+            )
+            sources = ", ".join(person.get("sources") or [])
+            flow.append(Paragraph(f"Fontes: {sources}", styles["body"]))
+
+    if single_source:
+        flow.append(Spacer(1, 0.6 * cm))
+        flow.append(Paragraph("Demais entidades", styles["h2"]))
+        flow.append(
+            Paragraph(
+                f"{len(single_source)} entidade(s) com fonte única registrada — "
+                "ver Resumo de Evidências para detalhes.",
+                styles["body"],
+            )
+        )
+    return flow
+
+
+def _section_evidence_summary(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
+    """Compact table over every evidence row."""
+    flow: list[Any] = [Paragraph("Resumo de Evidências", styles["h1"])]
+    evidences = data.get("evidences") or []
+    if not evidences:
+        flow.append(Paragraph("Sem evidências consolidadas.", styles["body"]))
+        return flow
+
+    rows = [["#", "Fonte", "Tipo", "SHA-256", "Coletada em"]]
+    for ev in evidences:
+        rows.append(
+            [
+                str(ev.get("id") or "—"),
+                ev.get("source") or "—",
+                ev.get("content_type") or "—",
+                ev.get("sha256") or "—",
+                _format_dt(ev.get("created_at")),
+            ]
+        )
+    flow.append(_data_table(rows, col_widths=[1 * cm, 2.4 * cm, 3 * cm, 7.6 * cm, 3 * cm]))
+    return flow
+
+
+def _section_chain_of_custody(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
+    """One detailed entry per evidence — TSA token, certificate, collector, hash."""
+    flow: list[Any] = [Paragraph("Cadeia de Custódia", styles["h1"])]
+    evidences = data.get("evidences") or []
+    if not evidences:
+        flow.append(Paragraph("Sem evidências consolidadas para registrar custódia.", styles["body"]))
+        return flow
+
+    for ev in evidences:
+        flow.append(Spacer(1, 0.3 * cm))
+        flow.append(Paragraph(f"Evidência #{ev.get('id') or '—'} — {ev.get('source') or '—'}", styles["h2"]))
+        flow.append(
+            _kv_table(
+                [
+                    ("SHA-256", ev.get("sha256") or "—"),
+                    ("Token TSA (RFC 3161)", _truncate_token(ev.get("tsa_token"))),
+                    ("TSA — serial do certificado", ev.get("tsa_cert_serial") or "—"),
+                    ("TSA — emissor", ev.get("tsa_cert_issuer") or "—"),
+                    ("TSA — válido até", _format_dt(ev.get("tsa_cert_not_after"))),
+                    ("Status de verificação", ev.get("verification_status") or "—"),
+                    ("Coletor", ev.get("collector_name") or "—"),
+                    ("Coletada em", _format_dt(ev.get("created_at"))),
+                    ("URL de origem", ev.get("source_url") or "—"),
+                    ("Caminho no armazenamento", ev.get("storage_path") or "—"),
+                ]
+            )
+        )
+    return flow
+
+
+def _render_evidence_block(
+    ev: dict[str, Any],
+    styles: dict[str, ParagraphStyle],
+    fetcher: FetchBytes,
+) -> list[Any]:
+    flow: list[Any] = []
+    title = f"Evidência #{ev.get('id') or '—'} — {ev.get('source_url') or '—'}"
+    flow.append(Paragraph(_truncate(title, 120), styles["body"]))
+    flow.append(Paragraph(f"SHA-256: {ev.get('sha256') or '—'}", styles["mono"]))
+
+    content_type = (ev.get("content_type") or "").lower()
+    if content_type.startswith("image/"):
+        image_flow = _try_embed_image(ev, fetcher)
+        if image_flow is not None:
+            flow.append(image_flow)
+        else:
+            flow.append(
+                Paragraph(
+                    "(Captura indisponível — conteúdo não pôde ser carregado do armazenamento.)",
+                    styles["small"],
+                )
+            )
+    flow.append(Spacer(1, 0.3 * cm))
+    return flow
+
+
+def _try_embed_image(ev: dict[str, Any], fetcher: FetchBytes) -> Image | None:
+    storage_path = ev.get("storage_path")
+    if not storage_path:
+        return None
+    try:
+        raw = fetcher(storage_path)
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        from PIL import Image as PILImage  # noqa: PLC0415
+
+        with PILImage.open(BytesIO(raw)) as pil:
+            pil.load()
+            if pil.mode not in ("RGB", "RGBA"):
+                pil = pil.convert("RGB")
+            width, height = pil.size
+            if width > _MAX_IMAGE_WIDTH_PX:
+                ratio = _MAX_IMAGE_WIDTH_PX / float(width)
+                pil = pil.resize((_MAX_IMAGE_WIDTH_PX, int(height * ratio)))
+            out = BytesIO()
+            pil.save(out, format="PNG")
+            out.seek(0)
+    except Exception:  # noqa: BLE001
+        return None
+
+    img = Image(out)
+    if img.imageWidth > _MAX_IMAGE_PRINT_WIDTH:
+        scale = _MAX_IMAGE_PRINT_WIDTH / img.imageWidth
+        img.drawWidth = _MAX_IMAGE_PRINT_WIDTH
+        img.drawHeight = img.imageHeight * scale
+    return img
+
+
+def _classification_banner(text: str, color: colors.Color, styles: dict[str, ParagraphStyle]) -> Table:
+    label = Paragraph(f"<b>CLASSIFICAÇÃO: {text}</b>", styles["banner"])
+    table = Table([[label]], colWidths=[16 * cm], rowHeights=[1.6 * cm])
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), color),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.black),
+            ]
+        )
+    )
+    return table
+
+
+def _kv_table(rows: list[tuple[str, str]]) -> Table:
+    table = Table([[k, v] for k, v in rows], colWidths=[5 * cm, 11 * cm])
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#ECEFF1")),
+                ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 9),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("BOX", (0, 0), (-1, -1), 0.25, colors.lightgrey),
+                ("INNERGRID", (0, 0), (-1, -1), 0.25, colors.lightgrey),
+            ]
+        )
+    )
+    return table
+
+
+def _data_table(rows: list[list[str]], col_widths: list[float]) -> Table:
+    table = Table(rows, colWidths=col_widths, repeatRows=1)
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#37474F")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ("GRID", (0, 0), (-1, -1), 0.25, colors.lightgrey),
+            ]
+        )
+    )
+    return table
+
+
+def _group_evidences_by_source(
+    evidences: list[dict[str, Any]],
+    sources: list[dict[str, Any]],
+) -> list[tuple[str, str | None, list[dict[str, Any]]]]:
+    by_source: dict[str, list[dict[str, Any]]] = {}
+    order: list[str] = []
+    for ev in evidences:
+        name = ev.get("source") or "(desconhecida)"
+        if name not in by_source:
+            by_source[name] = []
+            order.append(name)
+        by_source[name].append(ev)
+
+    status_lookup = {s.get("name"): s.get("status") for s in sources}
+    grouped: list[tuple[str, str | None, list[dict[str, Any]]]] = []
+    for name in order:
+        grouped.append((name, status_lookup.get(name), by_source[name]))
+    for s in sources:
+        name = s.get("name")
+        if name and name not in by_source:
+            grouped.append((name, s.get("status"), []))
+    return grouped
+
+
+def _person_display_name(person: dict[str, Any]) -> str:
+    first = person.get("first_name") or ""
+    surname = person.get("surname") or ""
+    composed = f"{first} {surname}".strip()
+    return composed or person.get("full_name_normalized") or "Entidade sem nome"
+
+
+def _format_dt(value: Any) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, datetime):
+        return value.strftime("%d/%m/%Y %H:%M:%S UTC")
+    return str(value)
+
+
+def _short_sha(value: Any) -> str:
+    if not value:
+        return "—"
+    text = str(value)
+    return text[:16] + "…" if len(text) > 16 else text
+
+
+def _truncate(value: Any, limit: int) -> str:
+    if not value:
+        return "—"
+    text = str(value)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _truncate_token(token: Any) -> str:
+    if not token:
+        return "—"
+    text = str(token)
+    if len(text) <= 64:
+        return text
+    return f"{text[:32]}…{text[-16:]}"
