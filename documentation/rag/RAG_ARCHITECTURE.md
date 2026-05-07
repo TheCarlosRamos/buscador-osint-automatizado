@@ -68,7 +68,7 @@ Uses `Pydantic Settings` to load environment variables. Key sections include:
 |---|---|---|
 | **Qdrant** | `QDRANT_HOST`, `QDRANT_PORT` | Connection to the Vector database |
 | **SeaweedFS** | `SEAWEEDFS_ENDPOINT_URL`, `SEAWEEDFS_BUCKET_NAME` | S3-compatible scrap storage |
-| **Ollama** | `OLLAMA_BASE_URL`, `LLM_MODEL_NAME` | Connection to the local LLM instance |
+| **Ollama** | `OLLAMA_BASE_URL`, `LLM_MODEL_NAME`, `LLM_TIMEOUT_SECONDS`, `LLM_NUM_PREDICT`, `LLM_POST_EXPLANATION_LIMIT` | Connection to the local LLM instance |
 | **Models** | `EMBEDDING_MODEL_NAME` | MiniLM model for semantic search |
 
 ### Ingestion & Extraction (`services/ingestion/`, `services/extraction/`)
@@ -91,7 +91,7 @@ Uses `Pydantic Settings` to load environment variables. Key sections include:
 
 ### API & Dossier (`api/v1/`, `services/dossie/`)
 
-- **`/dossie/{alvo_id}`:** Compiles all findings into a structured Pydantic object containing the target info, related entities, timeline, and link explanations.
+- **`/dossie/{alvo_id}`:** Compiles all findings into a structured Pydantic object containing the target info, related entities, timeline, link explanations, and LLM explanations for scraped post contents.
 - **`/health`:** Active probe of dependent services (SeaweedFS, Qdrant, Redis, Ollama).
 
 ---
