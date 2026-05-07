@@ -60,11 +60,13 @@ class LinkedInScraper(BaseScraper):
     BASE_URL = "https://www.linkedin.com/in/{username}"
 
     def search(self, intent: dict[str, Any]) -> list[dict[str, Any]]:
-        from bs4 import BeautifulSoup  # noqa: PLC0415
-
         value = str(intent.get("value", "")).strip()
         if not value:
             return []
+        # bs4 is a heavy import — defer until we know the call is going
+        # to do real work so an empty-value invocation can return [] in
+        # an environment without bs4 installed (issue #233).
+        from bs4 import BeautifulSoup  # noqa: PLC0415
 
         results: list[dict[str, Any]] = []
         for username in _username_candidates(value):

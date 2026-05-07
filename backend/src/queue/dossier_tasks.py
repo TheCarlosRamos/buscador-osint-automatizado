@@ -3,8 +3,8 @@
 Runs the heavy half of the ``POST /api/dossiers`` flow out of the request
 path. The HTTP endpoint already audited the request and published
 ``DOSSIER_GENERATION_STARTED``; this task consumes the data via
-:func:`src.dossier.service.preparar_dados_para_relatorio`, asks the (still
-stubbed — #17) PDF renderer for bytes, persists the row via
+:func:`src.dossier.service.preparar_dados_para_relatorio`, hands it to
+:func:`src.dossier.pdf_renderer.render_dossier_pdf`, persists the row via
 :func:`src.dossier.service.create_dossier`, and emits the matching
 ``DOSSIER_GENERATION_COMPLETED`` / ``DOSSIER_GENERATION_FAILED`` event.
 
@@ -12,11 +12,6 @@ Failure-event semantics: any exception inside the task path publishes
 ``DOSSIER_GENERATION_FAILED`` *before* the exception is re-raised, so SSE
 subscribers see a terminal event regardless of whether the worker retries.
 The audit trail is the source of truth — events are opportunistic.
-
-Until #17 lands the real renderer, :func:`_render_placeholder_pdf` returns
-a minimal RFC 1.4 PDF document with the dossier metadata as the only
-content. Marked with a ``TODO(issue-#17)`` so a grep on issue # surfaces
-the exact line to swap.
 """
 
 from __future__ import annotations
@@ -27,6 +22,7 @@ import structlog
 
 from database.connection import SessionLocal
 from src.core.celery_app import app
+from src.dossier.pdf_renderer import render_dossier_pdf
 from src.dossier.service import (
     DossierAlreadyExistsError,
     DossierError,
@@ -58,26 +54,6 @@ def _get_publisher() -> KafkaEventPublisher | None:
     return _publisher
 
 
-def _render_placeholder_pdf(data: dict[str, Any]) -> bytes:
-    """Return a minimal valid PDF document carrying the search id.
-
-    TODO(issue-#17): replace with the real PDF renderer that consumes
-    the full ``preparar_dados_para_relatorio`` payload. Keeping the byte
-    output deterministic for tests means the SHA-256 in the persisted
-    row is reproducible across runs.
-    """
-    search_id = data["search"]["id"]
-    body = (
-        b"%PDF-1.4\n"
-        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
-        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
-        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj\n"
-        + f"4 0 obj << /SearchId {search_id} >> endobj\n".encode()
-        + b"trailer << /Root 1 0 R >>\n%%EOF\n"
-    )
-    return body
-
-
 @app.task(
     name="src.queue.dossier.generate_dossier",
     bind=True,
@@ -99,7 +75,7 @@ def generate_dossier(
     session = SessionLocal()
     try:
         data = preparar_dados_para_relatorio(session, search_id)
-        pdf_bytes = _render_placeholder_pdf(data)
+        pdf_bytes = render_dossier_pdf(data)
 
         dossier = create_dossier(
             session,

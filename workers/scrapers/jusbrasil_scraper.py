@@ -29,11 +29,13 @@ _SELECTORS = (
 @scraper_plugin(name="jusbrasil", supports=["NAME", "CPF"], requires_role="SUPERVISOR")
 class JusbrasilScraper(BaseScraper):
     def search(self, intent: dict[str, Any]) -> list[dict[str, Any]]:
-        from bs4 import BeautifulSoup  # noqa: PLC0415
-
         value = str(intent.get("value", "")).strip()
         if not value:
             return []
+        # bs4 is a heavy import — defer until we know the call is going
+        # to do real work so an empty-value invocation can return [] in
+        # an environment without bs4 installed (issue #233).
+        from bs4 import BeautifulSoup  # noqa: PLC0415
 
         try:
             response = self.http_client.get(

@@ -38,6 +38,8 @@ dependencies = [
     "langchain-text-splitters>=1.1.2,<2.0.0",
     "python-dotenv>=1.2.2,<2.0.0",
     "httpx>=0.28.1,<0.29.0",
+    "reportlab>=4.2",
+    "pillow>=10.4",
 ]
 
 [project.optional-dependencies]
@@ -50,6 +52,7 @@ dev = [
     "bandit>=1.8.0",
     "safety>=3.0.0",
     "uvicorn[standard]>=0.30.0",
+    "pypdf>=4.3",
 ]
 
 [build-system]

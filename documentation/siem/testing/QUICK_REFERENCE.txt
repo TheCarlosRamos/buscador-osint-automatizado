@@ -1,0 +1,179 @@
+================================================================================
+                  WAZUH WORKER AGENTS — QUICK REFERENCE CARD
+                             Issue #97 / Epic 7
+================================================================================
+
+🚀 QUICK START (5 minutes)
+
+  export SIEM_TRANSPORT=grpc
+  docker compose --profile siem up -d
+  sleep 60
+  bash infra/wazuh/tests/test_worker_agents.sh
+  echo $?  # 0 = success, 1 = failure
+
+================================================================================
+
+📋 AGENT NAMES
+
+  Worker 1:     worker-1       (env: WAZUH_AGENT_NAME_WORKER_1)
+  Worker 2:     worker-2       (env: WAZUH_AGENT_NAME_WORKER_2)
+  Backend:      backend-agent  (env: WAZUH_AGENT_NAME)
+
+================================================================================
+
+🔌 PORTS & ENDPOINTS
+
+  Wazuh Manager (events):  1514/UDP      → agent sends events
+  Wazuh Enrollment:        1515/TCP      → agent enrolls
+  Wazuh API:               55000/TCP     → management
+  Wazuh Dashboard:         5601/TCP      → web UI (localhost:5601)
+  Redis:                   6379/TCP      → task queue
+  PostgreSQL:              5432/TCP      → metadata
+
+================================================================================
+
+📡 VERIFY AGENTS ARE ENROLLED
+
+  curl -u admin:SecretPassword http://localhost:55000/api/agents | \
+    jq '.data.items[] | {name: .name, status: .status}'
+
+  Expected: 3 agents (worker-1, worker-2, backend-agent) with status "active"
+
+================================================================================
+
+✅ VERIFY RULES LOADED
+
+  curl -u admin:SecretPassword http://localhost:55000/api/rules?limit=10000 | \
+    jq '.data.items[] | select(.id == 100003 or .id >= 100007) | {id: .id, description: .description}'
+
+  Expected: 3 rules (100003, 100007, 100008)
+  Legacy: Rules 100001-100005 should also exist
+
+================================================================================
+
+📊 RULE DEFINITIONS
+
+  Rule 100007 (Level 3):  Celery worker startup detected
+  Rule 100008 (Level 7):  Celery task execution failure
+  Rule 100003 (Level 14): Worker unauthorized network access
+
+  Source: infra/wazuh/rules/osint_rules.xml
+
+================================================================================
+
+🧪 RUN AUTOMATED TESTS
+
+  bash infra/wazuh/tests/test_worker_agents.sh
+
+  This script:
+    1. Waits for agents to enroll (120s timeout)
+    2. Validates rules are loaded
+    3. Generates synthetic events
+    4. Verifies rules fire correctly
+    5. Returns exit code: 0 (pass) or 1 (fail)
+
+================================================================================
+
+📜 VIEW ALERTS IN REAL-TIME
+
+  docker compose exec wazuh tail -f /var/ossec/logs/alerts/alerts.json | jq .
+
+  Example alert:
+    {
+      "timestamp": "2026-05-03T12:34:56+0000",
+      "rule": {
+        "id": "100007",
+        "description": "Celery worker startup detected",
+        "level": 3
+      },
+      "agent": {"id": "001", "name": "worker-1"},
+      "full_log": "..."
+    }
+
+================================================================================
+
+🔍 TROUBLESHOOTING
+
+  Problem: Agents don't enroll
+    → Check manager: docker compose logs wazuh | grep -i error
+    → Check worker: docker compose logs web_crawler_worker_1 | grep -i wazuh
+    → Ping test: docker compose exec web_crawler_worker_1 ping wazuh
+
+  Problem: Rules don't load
+    → Reload rules: curl -u admin:SecretPassword -X PUT \
+        http://localhost:55000/api/manager/configuration/reload
+    → Check file: docker compose exec wazuh ls -la /var/ossec/ruleset/rules/
+
+  Problem: Events don't fire
+    → Generate manual event: docker compose exec web_crawler_worker_1 \
+        logger -t osint "celery_task_failure: test"
+    → Check alerts: docker compose exec wazuh tail -f /var/ossec/logs/alerts/alerts.json
+
+  Problem: Connection refused on port 55000
+    → Wait more time: sleep 120 (API takes 2+ minutes to start)
+    → Check if running: docker compose ps | grep wazuh
+
+================================================================================
+
+🛑 STOP & CLEANUP
+
+  Stop (keep volumes):     docker compose --profile siem stop
+  Down (remove containers): docker compose --profile siem down
+  Full cleanup (remove data): docker compose --profile siem down -v
+
+================================================================================
+
+📖 DETAILED DOCUMENTATION
+
+  README.md              → Overview and navigation
+  TESTING_GUIDE.md       → Complete 9-part testing procedure
+  FINAL_SUMMARY.md       → Technical implementation details
+
+  ../agent-deployment.md → Full architecture and worker design
+  ../custom-rules.md     → Rule definitions and MITRE ATT&CK mappings
+
+================================================================================
+
+🔧 ENVIRONMENT VARIABLES
+
+  SIEM_TRANSPORT=grpc    → Enable agents (default: noop = disabled)
+  WAZUH_AGENT_NAME       → Backend agent name (default: backend-agent)
+  WAZUH_AGENT_NAME_WORKER_1 → Worker 1 name (default: worker-1)
+  WAZUH_AGENT_NAME_WORKER_2 → Worker 2 name (default: worker-2)
+  WAZUH_MANAGER_IP       → Manager IP (default: wazuh, resolve to 127.0.0.1)
+  WAZUH_ENROLLMENT_PORT  → Enrollment port (default: 1515)
+  WAZUH_EVENT_PORT       → Event port (default: 1514)
+
+================================================================================
+
+🚨 KEY REMINDERS
+
+  • Agents must have UNIQUE names (worker-1, worker-2, backend-agent)
+  • Default SIEM_TRANSPORT=noop keeps agents DISABLED
+  • Set SIEM_TRANSPORT=grpc to ENABLE agent communication
+  • Agents take 30-60 seconds to initialize and enroll
+  • Rules 100001-100005 (issue #30) must continue to work
+  • No breaking changes to existing backend agent
+  • Test harness validates complete E2E workflow
+
+================================================================================
+
+✨ IMPLEMENTATION STATUS
+
+  ✅ Dockerfile.worker created
+  ✅ entrypoint.worker.sh created
+  ✅ docker-compose.yml updated with 2 workers
+  ✅ .env.example updated with worker env vars
+  ✅ Wazuh rules 100003, 100007, 100008 added
+  ✅ Documentation updated (agent-deployment.md, custom-rules.md)
+  ✅ Test harness created (test_worker_agents.sh)
+  ✅ All versions consistent (Wazuh 4.9.2, agent 4.9.2-1)
+  ✅ No breaking changes to backend agent
+
+================================================================================
+
+Need more help? See the full TESTING_GUIDE.md or reach out to the team.
+
+Issue: #97 — Wazuh Agents on Celery Workers
+Epic:  7 — SIEM/Wazuh Integration
+Status: ✅ Complete & Ready for Testing

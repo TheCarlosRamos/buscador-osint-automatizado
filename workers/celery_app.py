@@ -78,4 +78,14 @@ def _bootstrap_plugins(**_: object) -> None:
     )
 
     for name in sorted(active):
-        ensure_source_registered(source_name=name)
+        cls = active[name]
+        # Mirror the plugin's ``@scraper_plugin`` class metadata onto
+        # the backend's ``Source`` row (#197) so the orchestration
+        # fan-out can filter sources in pure SQL.
+        ensure_source_registered(
+            source_name=name,
+            supports=list(cls.supports),
+            requires_role=cls.requires_role,
+            needs_browser=cls.needs_browser,
+            requires_residential_proxy=cls.requires_residential_proxy,
+        )

@@ -71,12 +71,29 @@ def ensure_source_registered(
     source_name: str,
     type_: str = "engine",
     priority: int = 0,
+    supports: list[str] | None = None,
+    requires_role: str = "INVESTIGATOR",
+    needs_browser: bool = False,
+    requires_residential_proxy: bool = False,
     timeout: float = _DEFAULT_TIMEOUT_S,
 ) -> bool:
-    """Idempotent boot-time POST. Returns ``True`` on 2xx (created or exists)."""
+    """Idempotent boot-time POST. Returns ``True`` on 2xx (created or exists).
+
+    Plugin-registry metadata fields (``supports``, ``requires_role``,
+    ``needs_browser``, ``requires_residential_proxy``) are #197's
+    addition — they let the orchestration fan-out filter Source rows
+    in pure SQL without backend importing the workers' registry.
+    """
     url = f"{_backend_url()}/api/internal/sources/{source_name}"
     headers = {"X-Worker-Key": _worker_api_key()}
-    payload = {"type": type_, "priority": priority}
+    payload: dict[str, Any] = {
+        "type": type_,
+        "priority": priority,
+        "supports": list(supports or []),
+        "requires_role": requires_role,
+        "needs_browser": needs_browser,
+        "requires_residential_proxy": requires_residential_proxy,
+    }
     try:
         response = httpx.post(url, json=payload, headers=headers, timeout=timeout)
         if 200 <= response.status_code < 300:

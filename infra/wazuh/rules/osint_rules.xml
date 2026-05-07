@@ -72,7 +72,6 @@
     <group>authentication_failures,osint_compliance,lgpd_audit,</group>
   </rule>
 
-  <!--
     Rule 100006: Sustained Celery queue-depth growth
     Emitted by the FastAPI Beat task src.queue.tasks.monitor_queue_depth_growth
     (see backend/src/observability/wazuh.py::emit_queue_depth_growth) when a
@@ -86,6 +85,39 @@
     <field name="event">queue_depth_growth</field>
     <description>OSINT: Celery queue depth growing past threshold for $(ticks_above_threshold) ticks (queue=$(queue_name), depth=$(depth))</description>
     <group>osint,queue_saturation,sla,</group>
+  </rule>
+
+  <!--
+    Rule 100007: Worker startup notification
+    Emitted by Celery worker containers (see backend/entrypoint.worker.sh) when
+    they initialize and connect to broker/backend services. Provides audit trail
+    for worker lifecycle events. Level 3 (informational) — no active response.
+    Issue #97.
+  -->
+  <rule id="100007" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="event">worker_startup</field>
+    <description>OSINT: Celery worker started and ready to process tasks</description>
+    <group>celery_lifecycle,osint_compliance,</group>
+  </rule>
+
+  <!--
+    Rule 100008: Celery task execution failure
+    Emitted by worker task handlers when a scraper or evidence-processing task
+    fails with an exception. Used for debugging, LGPD audit trail, and monitoring
+    scraper reliability. Level 7 (medium) — logged and notified to operators.
+    Issue #97.
+
+    Note: an earlier draft of this PR also defined a rule for unauthorized
+    worker outbound connections to PCDF internal ranges; that detection is
+    already covered by rule 100003 (issue #30) with identical match logic, so
+    no separate rule is added here to avoid duplicate alerts.
+  -->
+  <rule id="100008" level="7">
+    <decoded_as>json</decoded_as>
+    <field name="event">task_failed</field>
+    <description>OSINT: Celery task execution failed with exception</description>
+    <group>celery_failures,osint_compliance,lgpd_audit,</group>
   </rule>
 
 </group>

@@ -41,6 +41,10 @@ router = APIRouter(tags=["internal"])
 
 _DEFAULT_TYPE = "engine"
 _VALID_TYPES = {"engine", "social", "registry", "api"}
+# Mirrors ``ROLE_HIERARCHY`` from ``workers/shared/registry.py``.
+# Duplicated here (one-time copy of a stable enum) so backend can
+# validate the field without importing from workers/.
+_VALID_ROLES = {"INVESTIGATOR", "SUPERVISOR", "ADMINISTRATOR"}
 
 
 class TelemetryRequest(BaseModel):
@@ -52,10 +56,22 @@ class TelemetryRequest(BaseModel):
 
 
 class SourceUpsertRequest(BaseModel):
-    """Payload posted at worker boot to register a plugin name."""
+    """Payload posted at worker boot to register a plugin name.
+
+    Plugin-registry metadata fields (``supports``, ``requires_role``,
+    ``needs_browser``, ``requires_residential_proxy``) are #197's
+    addition — they let the orchestration fan-out filter Source rows in
+    pure SQL without importing ``workers.shared.registry``. All four
+    are optional with conservative defaults so existing callers
+    (pre-#197 worker images) keep working.
+    """
 
     type: str = _DEFAULT_TYPE
     priority: int = 0
+    supports: list[str] = Field(default_factory=list)
+    requires_role: str = "INVESTIGATOR"
+    needs_browser: bool = False
+    requires_residential_proxy: bool = False
 
 
 def _resolve_worker_api_key() -> str:
@@ -112,9 +128,44 @@ def upsert_source(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"invalid_type:{payload.type}",
         )
+    if payload.requires_role not in _VALID_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"invalid_requires_role:{payload.requires_role}",
+        )
 
     existing = db.query(Source).filter(Source.name == name).one_or_none()
     if existing is not None:
+        # Refresh plugin metadata even when the row already exists so a
+        # worker reboot can correct stale ``supports`` / ``requires_role``
+        # / ``needs_browser`` / ``requires_residential_proxy`` values
+        # after a plugin's class metadata changes (#197). Health
+        # telemetry stays untouched — this endpoint only owns the
+        # registration metadata.
+        existing.type = payload.type
+        existing.priority = payload.priority
+        existing.supports = list(payload.supports)
+        existing.requires_role = payload.requires_role
+        existing.needs_browser = payload.needs_browser
+        existing.requires_residential_proxy = payload.requires_residential_proxy
+        record_audit(
+            db,
+            actor=f"system:worker:{name}",
+            action="source.metadata_updated",
+            target_table="sources",
+            target_id=existing.id,
+            ip=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            details={
+                "type": payload.type,
+                "priority": payload.priority,
+                "supports": list(payload.supports),
+                "requires_role": payload.requires_role,
+                "needs_browser": payload.needs_browser,
+                "requires_residential_proxy": payload.requires_residential_proxy,
+            },
+        )
+        db.commit()
         return {"id": existing.id, "name": existing.name, "status": "exists"}
 
     row = Source(
@@ -123,6 +174,10 @@ def upsert_source(
         priority=payload.priority,
         is_active=True,
         health_status="UNKNOWN",
+        supports=list(payload.supports),
+        requires_role=payload.requires_role,
+        needs_browser=payload.needs_browser,
+        requires_residential_proxy=payload.requires_residential_proxy,
     )
     db.add(row)
     try:
@@ -144,7 +199,14 @@ def upsert_source(
         target_id=row.id,
         ip=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
-        details={"type": payload.type, "priority": payload.priority},
+        details={
+            "type": payload.type,
+            "priority": payload.priority,
+            "supports": list(payload.supports),
+            "requires_role": payload.requires_role,
+            "needs_browser": payload.needs_browser,
+            "requires_residential_proxy": payload.requires_residential_proxy,
+        },
     )
     db.commit()
     return {"id": row.id, "name": row.name, "status": "created"}
