@@ -11,11 +11,15 @@ nodes:
           kubeletExtraArgs:
             node-labels: "ingress-ready=true"
     extraPortMappings:
+      # Mapeado pra 8080/8443 no host porque 80/443 podem estar ocupados por
+      # outros stacks (Docker, nginx local). Acesso fica em
+      # http://osint.local:8080 — o ingress-nginx dentro do cluster continua
+      # ouvindo nas suas portas padrão (80/443).
       - containerPort: 80
-        hostPort: 80
+        hostPort: 8080
         protocol: TCP
       - containerPort: 443
-        hostPort: 443
+        hostPort: 8443
         protocol: TCP
   - role: worker
   - role: worker
