@@ -1,0 +1,83 @@
+# Worker headed — fila `scrapers-headed`. Plugins que precisam de browser
+# (Playwright + Chromium): Google, Instagram, TikTok, Facebook. Imagem maior,
+# concurrency menor, gracePeriod maior (browser leva ~10-30s pra fechar).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workers-headed
+  labels:
+    app: workers-headed
+    app.kubernetes.io/component: worker
+    queue: scrapers-headed
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: workers-headed
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: workers-headed
+        app.kubernetes.io/component: worker
+        queue: scrapers-headed
+    spec:
+      terminationGracePeriodSeconds: 120
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: workers-headed
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: worker
+          image: osint/workers-headed:dev
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: osint-config
+          env:
+            - name: WORKER_QUEUES
+              value: "scrapers-headed"
+            - name: WORKER_CONCURRENCY
+              value: "2"
+            - name: WORKER_API_KEY
+              valueFrom: { secretKeyRef: { name: osint-secrets, key: WORKER_API_KEY } }
+            - name: VAULT_TOKEN
+              valueFrom: { secretKeyRef: { name: osint-secrets, key: VAULT_TOKEN } }
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - "celery -A workers.celery_app inspect ping -d celery@$HOSTNAME -t 5"
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 8
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - "celery -A workers.celery_app inspect ping -d celery@$HOSTNAME -t 15"
+            initialDelaySeconds: 90
+            periodSeconds: 45
+            timeoutSeconds: 18
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: "300m"
+              memory: "768Mi"
+            limits:
+              cpu: "1500m"
+              memory: "2Gi"

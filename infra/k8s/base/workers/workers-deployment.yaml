@@ -1,0 +1,87 @@
+# Worker slim — fila `scrapers`. Plugins HTTP-puros (Wikipedia, DOU, DODF,
+# Jusbrasil, Kwai, LinkedIn). Dispatcher do celery_app.py decide pela
+# convenção `*headed*` se vai pra cá ou pra workers-headed.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workers
+  labels:
+    app: workers
+    app.kubernetes.io/component: worker
+    queue: scrapers
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: workers
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: workers
+        app.kubernetes.io/component: worker
+        queue: scrapers
+    spec:
+      # Celery 5 trata SIGTERM como warm shutdown — termina tasks em voo antes
+      # de sair. Margem confortável pra scrapers HTTP curtos.
+      terminationGracePeriodSeconds: 60
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: workers
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: worker
+          image: osint/workers:dev
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: osint-config
+          env:
+            - name: WORKER_QUEUES
+              value: "scrapers"
+            - name: WORKER_CONCURRENCY
+              value: "4"
+            - name: WORKER_API_KEY
+              valueFrom: { secretKeyRef: { name: osint-secrets, key: WORKER_API_KEY } }
+            - name: VAULT_TOKEN
+              valueFrom: { secretKeyRef: { name: osint-secrets, key: VAULT_TOKEN } }
+          # Readiness/liveness via celery inspect ping no broker. Tolerante:
+          # scraper que demora não pode ser confundido com worker morto.
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - "celery -A workers.celery_app inspect ping -d celery@$HOSTNAME -t 5"
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 8
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - "celery -A workers.celery_app inspect ping -d celery@$HOSTNAME -t 10"
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 12
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "768Mi"
