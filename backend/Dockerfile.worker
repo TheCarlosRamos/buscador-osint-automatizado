@@ -70,4 +70,4 @@ ENV WAZUH_MANAGER=wazuh.manager \
     SIEM_TRANSPORT=noop
 
 ENTRYPOINT ["/app/entrypoint.worker.sh"]
-CMD ["celery", "-A", "src.core.celery_app", "worker", "--queues", "scrapers,evidence,etl", "--loglevel", "info"]
+CMD ["celery", "-A", "src.core.celery_app", "worker", "--queues", "scrapers,evidence,etl,rag", "--loglevel", "info"]

@@ -190,3 +190,136 @@ def mock_large_scrap():
         "data": "2024-01-01",
         "text": "Conteúdo repetitivo " * 100,  # ~1800 caracteres
     }
+
+
+# ─────────────────────────────────────────────────────────────────────
+# ETL → RAG integration fixtures
+# ─────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def etl_state_fixture():
+    """Canonical post-ETL state dict with persons + raw_payload.
+
+    Mirrors the shape produced by ``etl_tasks.load`` that
+    ``trigger_rag_ingestion`` and the adapter receive.
+    """
+    return {
+        "search_id": 1,
+        "inquiry_id": 1,
+        "source": "instagram",
+        "source_url": "https://instagram.example/@fulano/p/1",
+        "scraped_at": "2026-04-20T12:00:00+00:00",
+        "raw_payload": {
+            "title": "Post de Fulano",
+            "text": "João Silva se reuniu com Maria Souza na sede da Empresa X em Brasília.",
+            "username": "fulano",
+            "profile": "https://instagram.example/@fulano",
+        },
+        "persons": [
+            {
+                "full_name": "João Silva",
+                "name_dedup_key": "joao silva",
+                "aliases": ["JS"],
+                "phones": ["+5561987654321"],
+                "emails": ["joao@example.com"],
+                "addresses": ["SQN 123 Brasília"],
+                "extras": {"organizations": ["Empresa X"]},
+            }
+        ],
+    }
+
+
+class _FakeEmbeddingModel:
+    """Deterministic embedding model for tests — no download required."""
+
+    def __init__(self, vector_size: int = 8):
+        self._vector_size = vector_size
+
+    def encode(self, texts, show_progress_bar=False):
+        import numpy as np
+
+        if isinstance(texts, str):
+            texts = [texts]
+        vectors = []
+        for text in texts:
+            # Deterministic: hash the text to produce reproducible floats
+            import hashlib
+
+            digest = hashlib.sha256(text.encode("utf-8")).digest()
+            vec = [float(b) / 255.0 for b in digest[: self._vector_size]]
+            vectors.append(vec)
+        return np.array(vectors, dtype=np.float32)
+
+    def get_embedding_dimension(self):
+        return self._vector_size
+
+
+class FakeEmbedder:
+    """Drop-in replacement for src.rag.services.ingestion.embedder.Embedder."""
+
+    def __init__(self, vector_size: int = 8):
+        self.model = _FakeEmbeddingModel(vector_size)
+
+    @property
+    def vector_size(self):
+        return self.model.get_embedding_dimension()
+
+    def generate_embeddings(self, chunks):
+        if not chunks:
+            return []
+        texts = [chunk.get("rag_text") or chunk["text"] for chunk in chunks]
+        embeddings = self.model.encode(texts)
+        for i, chunk in enumerate(chunks):
+            chunk["embedding"] = embeddings[i].tolist()
+        return chunks
+
+
+@pytest.fixture
+def fake_embedder():
+    """Embedder with deterministic vectors (no model download)."""
+    return FakeEmbedder(vector_size=8)
+
+
+@pytest.fixture
+def inmemory_qdrant_client():
+    """Qdrant client using in-memory storage — no external service."""
+    return QdrantClient(":memory:")
+
+
+@pytest.fixture
+def test_nlp_with_entity_ruler():
+    """spaCy blank('pt') with entity_ruler for deterministic NER."""
+    import spacy
+
+    nlp = spacy.blank("pt")
+    ruler = nlp.add_pipe("entity_ruler")
+    ruler.add_patterns(
+        [
+            {"label": "PER", "pattern": [{"LOWER": "joão"}, {"LOWER": "silva"}]},
+            {"label": "PER", "pattern": [{"LOWER": "maria"}, {"LOWER": "souza"}]},
+            {"label": "PER", "pattern": [{"LOWER": "pedro"}, {"LOWER": "costa"}]},
+            {"label": "PER", "pattern": [{"LOWER": "ana"}, {"LOWER": "beatriz"}]},
+            {"label": "ORG", "pattern": [{"LOWER": "empresa"}, {"TEXT": "X"}]},
+            {"label": "LOC", "pattern": [{"LOWER": "brasília"}]},
+        ]
+    )
+    return nlp
+
+
+@pytest.fixture
+def etl_rag_pipeline_components(inmemory_qdrant_client, fake_embedder, test_nlp_with_entity_ruler):
+    """All ETL→RAG pipeline components with in-memory deps."""
+    from src.rag.services.extraction.ner_spacy import EntityExtractor
+    from src.rag.services.ingestion.qdrant_indexer import QdrantIndexer
+
+    indexer = QdrantIndexer()
+    indexer.client = inmemory_qdrant_client
+
+    return {
+        "chunker": SemanticChunker(chunk_size=256, chunk_overlap=0),
+        "extractor": EntityExtractor(nlp=test_nlp_with_entity_ruler),
+        "embedder": fake_embedder,
+        "indexer": indexer,
+        "qdrant_client": inmemory_qdrant_client,
+    }

@@ -10,6 +10,7 @@ from database.models import User
 from src.auth.dependencies import get_db
 from src.rag.api.access import ensure_inquiry_access
 from src.rag.api.deps import get_current_user, require_role
+from src.rag.api.v1.schemas import TimelineEvent
 from src.rag.services.dossie.compiler import MAX_TIMELINE_EVENTS, QdrantDossieRepository, TimelineBuilder
 from src.rag.services.inference.engine import MAX_CHUNKS_PER_INFERENCE
 
@@ -22,20 +23,6 @@ def get_repository() -> QdrantDossieRepository:
 
 def get_timeline_builder() -> TimelineBuilder:
     return TimelineBuilder()
-
-
-class TimelineEvent(BaseModel):
-    event_id: str
-    data: str | None = None
-    fonte: str | None = None
-    source_id: str | None = None
-    source_type: str | None = None
-    url: str | None = None
-    titulo: str | None = None
-    descricao: str
-    chunk_ids: list[str] = Field(default_factory=list)
-    trechos: list[str] = Field(default_factory=list)
-    entidades: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class TimelineResponse(BaseModel):

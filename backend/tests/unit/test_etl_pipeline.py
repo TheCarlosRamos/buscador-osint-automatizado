@@ -388,6 +388,111 @@ def test_pipeline_publishes_etl_started_and_completed_events(sqlite_session, eag
 
 
 @pytest.mark.unit
+def test_pipeline_builds_rag_payload_and_skips_auto_ingestion_in_eager_mode(
+    sqlite_session,
+    eager_celery,
+    mock_minio,
+):
+    """The normal ETL chain now prepares the RAG input automatically.
+
+    Eager Celery is test-only, so the trigger task records a skip instead of
+    loading embedding models/Qdrant inline.
+    """
+    from src.queue.etl_tasks import run_pipeline
+    from src.rag.services.ingestion.etl_adapter import build_rag_scrap_from_etl_state
+
+    result = ScraperResult(
+        search_id=1,
+        inquiry_id=1,
+        source="wikipedia",
+        source_url="https://example.test/wiki/ana",
+        scraped_at=datetime.now(UTC),
+        raw_payload={
+            "title": "Ana Silva",
+            "snippet": "Ana Silva aparece ligada a Empresa X.",
+            "cpf": "12345678909",
+            "intent": {"type": "CPF", "value": "12345678909"},
+        },
+        media=[],
+    )
+
+    state = {
+        "search_id": 1,
+        "inquiry_id": 1,
+        "source": "wikipedia",
+        "source_url": "https://example.test/wiki/ana",
+        "scraped_at": result.scraped_at.isoformat(),
+        "raw_payload": result.raw_payload,
+        "persons": [],
+    }
+    rag_scrap = build_rag_scrap_from_etl_state(state, evidence_ids=[], person_ids=[])
+    assert rag_scrap is not None
+    assert "title: Ana Silva" in rag_scrap["text"]
+    assert "snippet: Ana Silva aparece ligada a Empresa X." in rag_scrap["text"]
+    assert "12345678909" not in rag_scrap["text"]
+
+    summary = run_pipeline(result.model_dump(mode="json")).get()
+
+    assert summary["rag_alvo_id"] == "search_1"
+    assert summary["rag_ingestion"]["reason"] == "celery_eager_mode"
+    assert summary["rag_scrap_count"] == 1
+    assert "rag_scraps" not in summary
+
+
+@pytest.mark.unit
+def test_trigger_rag_ingestion_dispatches_internal_rag_task(sqlite_session, monkeypatch):
+    from database.models import AuditLog
+    from src.queue import etl_tasks as etl_tasks_mod
+
+    dispatched: list[dict] = []
+
+    class _AsyncResult:
+        id = "rag-job-1"
+
+    def _fake_enqueue(*, alvo_id, scraps, inquiry_id, search_id):
+        dispatched.append(
+            {
+                "alvo_id": alvo_id,
+                "scraps": scraps,
+                "inquiry_id": inquiry_id,
+                "search_id": search_id,
+            }
+        )
+        return _AsyncResult()
+
+    monkeypatch.setattr(etl_tasks_mod, "_enqueue_rag_ingestion", _fake_enqueue)
+    monkeypatch.setattr(etl_tasks_mod, "_get_publisher", lambda: None)
+
+    result = etl_tasks_mod.trigger_rag_ingestion(
+        {
+            "search_id": 1,
+            "inquiry_id": 1,
+            "rag_alvo_id": "search_1",
+            "rag_scraps": [{"id": "s1", "text": "Ana Silva"}],
+        }
+    )
+
+    assert result["rag_ingestion"]["status"] == "dispatched"
+    assert result["rag_ingestion"]["job_id"] == "rag-job-1"
+    assert dispatched == [
+        {
+            "alvo_id": "search_1",
+            "scraps": [{"id": "s1", "text": "Ana Silva"}],
+            "inquiry_id": "1",
+            "search_id": 1,
+        }
+    ]
+
+    session = sqlite_session()
+    try:
+        audit = session.query(AuditLog).filter(AuditLog.action == "rag.ingestion_dispatched").one()
+        assert audit.entity_id == "1"
+        assert audit.payload["job_id"] == "rag-job-1"
+    finally:
+        session.close()
+
+
+@pytest.mark.unit
 def test_pipeline_persists_ner_entities_under_person_extras(sqlite_session, eager_celery, mock_minio, monkeypatch):
     """spaCy NER (#53): organisations/locations/persons_mentioned the
     model surfaces in raw_payload land in ``Person.extras`` so the

@@ -11,11 +11,11 @@ from src.rag.config import settings
 from src.rag.db.qdrant_client import get_qdrant_client
 from src.rag.services.inference.engine import MAX_CHUNKS_PER_INFERENCE, LinkInferenceEngine
 from src.rag.services.llm import DEFAULT_PROJECT_OBJECTIVE, OllamaExplainer
+from src.rag.services.utils import first_present, source_attribution as build_source_attribution
 
 logger = structlog.get_logger(__name__)
 
 MAX_TIMELINE_EVENTS = 200
-SOCIAL_SOURCES = {"instagram", "facebook", "x", "twitter", "tiktok", "linkedin"}
 
 
 class QdrantDossieRepository:
@@ -40,7 +40,7 @@ class QdrantDossieRepository:
             payload = dict(point.payload or {})
             metadata = payload.get("metadata") or {}
             source_id = payload.get("source_id") or metadata.get("source_id") or metadata.get("scrap_id")
-            date_value = _first_present(
+            date_value = first_present(
                 payload.get("data_criacao"),
                 payload.get("timestamp"),
                 metadata.get("data"),
@@ -89,7 +89,7 @@ class TimelineBuilder:
         metadata = chunk.get("metadata") or {}
         source_id = chunk.get("source_id")
         data = _normalize_date(chunk.get("data_criacao"))
-        title = _first_present(
+        title = first_present(
             metadata.get("title"),
             metadata.get("titulo"),
             metadata.get("profile"),
@@ -112,7 +112,7 @@ class TimelineBuilder:
             "fonte": chunk.get("fonte"),
             "source_id": source_id,
             "source_type": chunk.get("source_type"),
-            "url": _first_present(metadata.get("url"), metadata.get("source_url"), metadata.get("link")),
+            "url": first_present(metadata.get("url"), metadata.get("source_url"), metadata.get("link")),
             "titulo": title,
             "descricao": text[:500],
             "chunk_ids": [chunk.get("chunk_id")] if chunk.get("chunk_id") else [],
@@ -240,7 +240,7 @@ class DossieCompiler:
                     if evidence.get("chunk_id")
                 ],
                 "error": exc.__class__.__name__,
-        }
+            }
         return enriched
 
     async def _build_postagens(
@@ -276,7 +276,7 @@ class DossieCompiler:
     def _postagem_from_chunk(self, chunk: dict[str, Any]) -> dict[str, Any]:
         metadata = chunk.get("metadata") or {}
         text = _compact_text(chunk.get("text") or "")
-        source_attribution = _source_attribution(chunk)
+        source_attribution = build_source_attribution(chunk)
         return {
             "chunk_id": chunk.get("chunk_id"),
             "source_id": chunk.get("source_id"),
@@ -284,8 +284,8 @@ class DossieCompiler:
             "fonte": chunk.get("fonte"),
             "usuario_rede_social": source_attribution["usuario"],
             "data": _normalize_date(chunk.get("data_criacao")),
-            "url": _first_present(metadata.get("url"), metadata.get("source_url"), metadata.get("link")),
-            "titulo": _first_present(metadata.get("title"), metadata.get("titulo"), metadata.get("profile")),
+            "url": first_present(metadata.get("url"), metadata.get("source_url"), metadata.get("link")),
+            "titulo": first_present(metadata.get("title"), metadata.get("titulo"), metadata.get("profile")),
             "texto": text,
             "entidades": _serialize_entities(chunk.get("entities", [])),
             "source_attribution": source_attribution,
@@ -311,7 +311,7 @@ class DossieCompiler:
                     "consulte o texto coletado e seus metadados."
                 ),
                 "source_chunk_ids": [chunk.get("chunk_id")] if chunk.get("chunk_id") else [],
-                "source_attribution": chunk.get("source_attribution") or _source_attribution(chunk),
+                "source_attribution": chunk.get("source_attribution") or build_source_attribution(chunk),
                 "error": exc.__class__.__name__,
             }
 
@@ -342,56 +342,6 @@ class DossieCompiler:
             "nome": target_name or (names[0] if names else None),
             "aliases": names[1:],
         }
-
-
-def _first_present(*values: Any) -> Any:
-    for value in values:
-        if value not in (None, ""):
-            return value
-    return None
-
-
-def _source_attribution(chunk: dict[str, Any]) -> dict[str, Any]:
-    metadata = chunk.get("metadata") or {}
-    fonte = str(chunk.get("fonte") or metadata.get("fonte") or metadata.get("source") or "fonte desconhecida")
-    usuario = _first_present(
-        chunk.get("usuario_rede_social"),
-        metadata.get("usuario_rede_social"),
-        metadata.get("username"),
-        metadata.get("handle"),
-        metadata.get("user"),
-        metadata.get("author_username"),
-        metadata.get("screen_name"),
-        metadata.get("profile"),
-        metadata.get("author"),
-    )
-    usuario = _normalize_social_user(usuario, fonte)
-    url = _first_present(
-        metadata.get("url"),
-        metadata.get("source_url"),
-        metadata.get("link"),
-        metadata.get("profile_url"),
-    )
-    descricao = f"usuario {usuario} do {fonte}" if usuario else f"fonte {fonte}"
-    return {
-        "fonte": fonte,
-        "usuario": usuario,
-        "url": url,
-        "source_id": chunk.get("source_id") or metadata.get("source_id") or metadata.get("scrap_id"),
-        "chunk_id": chunk.get("chunk_id") or metadata.get("chunk_id"),
-        "descricao": descricao,
-    }
-
-
-def _normalize_social_user(value: Any, fonte: str) -> str | None:
-    if value in (None, ""):
-        return None
-    user = str(value).strip()
-    if user.startswith(("http://", "https://")):
-        user = user.rstrip("/").split("/")[-1]
-    if fonte.lower() in SOCIAL_SOURCES and user and not user.startswith("@"):
-        return f"@{user}"
-    return user
 
 
 def _normalize_date(value: Any) -> str | None:

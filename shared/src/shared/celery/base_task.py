@@ -89,32 +89,40 @@ def _record_task_audit(
         )
 
 
-def _dispatch_evidence_pipeline(*, task_name: str, task_id: str, retval: dict[str, Any]) -> None:
-    """Validate ``retval`` as a :class:`ScraperResult` and enqueue the ETL chain.
+def _dispatch_evidence_pipeline(*, task_name: str, task_id: str, retval: Any) -> None:
+    """Validate scraper result payloads and enqueue the ETL chain.
 
-    A ValidationError means the task isn't a scraper — silently skip, those
-    are common (health checks, retention purges, etc.). Any other failure
-    warns to structlog so real outages don't go unnoticed. In a workers
-    process the imports fail (backend not on path) — caught here.
+    Scraper plugins may return either a single ``ScraperResult``-shaped dict
+    or a list of them. A ValidationError means the item isn't a scraper result
+    — silently skip, those are common (health checks, retention purges, etc.).
+    Any other failure warns to structlog so real outages don't go unnoticed. In
+    a workers process the imports fail (backend not on path) — caught here.
     """
     try:
         from pydantic import ValidationError  # noqa: PLC0415
-
         from src.etl.schemas import ScraperResult  # noqa: PLC0415
         from src.queue.etl_tasks import run_pipeline  # noqa: PLC0415
 
-        try:
-            ScraperResult.model_validate(retval)
-        except ValidationError:
+        if isinstance(retval, dict):
+            candidates = [retval]
+        elif isinstance(retval, list):
+            candidates = [item for item in retval if isinstance(item, dict)]
+        else:
             return
 
-        async_result = run_pipeline(retval)
-        _record_task_audit(
-            task_name=task_name,
-            task_id=task_id,
-            action="task.evidence_pipeline_dispatched",
-            details={"etl_chain_id": async_result.id, "source": retval.get("source")},
-        )
+        for candidate in candidates:
+            try:
+                ScraperResult.model_validate(candidate)
+            except ValidationError:
+                continue
+
+            async_result = run_pipeline(candidate)
+            _record_task_audit(
+                task_name=task_name,
+                task_id=task_id,
+                action="task.evidence_pipeline_dispatched",
+                details={"etl_chain_id": async_result.id, "source": candidate.get("source")},
+            )
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "evidence_pipeline_dispatch_failed",
@@ -201,7 +209,7 @@ class BaseScraperTask(Task):
             details={"status": status, "elapsed_seconds": elapsed_rounded},
         )
 
-        if status == "SUCCESS" and isinstance(retval, dict):
+        if status == "SUCCESS":
             _dispatch_evidence_pipeline(task_name=self.name, task_id=task_id, retval=retval)
 
     def on_retry(self, exc: Exception, task_id: str, args: tuple, kwargs: dict, einfo: Any) -> None:

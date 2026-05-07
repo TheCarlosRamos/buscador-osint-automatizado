@@ -206,6 +206,31 @@ class TestEvidencePipelineHook:
         assert dispatched.kwargs["details"]["etl_chain_id"] == "etl-chain-id-1"
         assert dispatched.kwargs["details"]["source"] == "test_source"
 
+    def test_dispatches_each_scraper_result_when_retval_is_list(self, app_with_task, patched_record_audit):
+        celery_app, _ = app_with_task
+
+        @celery_app.task(base=BaseScraperTask, bind=True, name="scraper_returning_result_list")
+        def scraper(self):
+            return [
+                _scraper_result_dict(source="alpha"),
+                _scraper_result_dict(source="beta", source_url="https://example.test/beta"),
+            ]
+
+        async_result_mock = MagicMock(id="etl-chain-id-list")
+        with patch("src.queue.etl_tasks.run_pipeline", return_value=async_result_mock) as run_pipeline:
+            result = scraper.apply()
+            assert result.status == "SUCCESS"
+
+            assert run_pipeline.call_count == 2
+            assert [call.args[0]["source"] for call in run_pipeline.call_args_list] == ["alpha", "beta"]
+
+        dispatched = [
+            c
+            for c in patched_record_audit.call_args_list
+            if c.kwargs["action"] == "task.evidence_pipeline_dispatched"
+        ]
+        assert [c.kwargs["details"]["source"] for c in dispatched] == ["alpha", "beta"]
+
     def test_no_dispatch_for_non_scraper_retval(self, app_with_task, patched_record_audit):
         """Non-scraper tasks (health checks, retention purges) must NOT dispatch."""
         _, task = app_with_task  # returns {"ok": True}
