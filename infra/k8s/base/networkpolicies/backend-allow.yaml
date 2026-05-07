@@ -1,0 +1,106 @@
+# Allow-list complementar ao default-deny — libera os caminhos legítimos
+# do backend, frontend e infra. Tudo que não está aqui (ou em
+# workers-egress.yaml) continua bloqueado.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-backend
+spec:
+  podSelector:
+    matchLabels:
+      app: backend
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: frontend } }
+        - podSelector: { matchLabels: { app: workers } }
+        - podSelector: { matchLabels: { app: workers-headed } }
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-frontend
+spec:
+  podSelector:
+    matchLabels:
+      app: frontend
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backend-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: backend
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector: { matchLabels: { app: postgres } }
+      ports: [{ protocol: TCP, port: 5432 }]
+    - to:
+        - podSelector: { matchLabels: { app: redis } }
+      ports: [{ protocol: TCP, port: 6379 }]
+    - to:
+        - podSelector: { matchLabels: { app: vault } }
+      ports: [{ protocol: TCP, port: 8200 }]
+    - to:
+        - podSelector: { matchLabels: { app: kafka } }
+      ports: [{ protocol: TCP, port: 9092 }, { protocol: TCP, port: 29092 }]
+    - to:
+        - podSelector: { matchLabels: { app: seaweedfs } }
+      ports: [{ protocol: TCP, port: 8333 }, { protocol: TCP, port: 9333 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-infra-internal
+spec:
+  # Postgres/Redis/Vault/Kafka/SeaweedFS aceitam ingress de quem precisar
+  # (regras específicas em backend-egress acima). Esta libera DNS pra elas
+  # próprias.
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [postgres, redis, vault, kafka, seaweedfs]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # Permite intra-app gossip (ex: kafka KRaft falando com ele mesmo)
+    - to:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [postgres, redis, vault, kafka, seaweedfs]
