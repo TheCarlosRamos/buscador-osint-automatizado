@@ -1,0 +1,23 @@
+# Mesmo redis.conf usado no docker-compose (infra/redis/redis.conf), montado
+# como ConfigMap em /usr/local/etc/redis/redis.conf.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-config
+data:
+  redis.conf: |
+    # Persistence: AOF (primary)
+    appendonly yes
+    appendfsync everysec
+    auto-aof-rewrite-percentage 100
+    auto-aof-rewrite-min-size 64mb
+    no-appendfsync-on-rewrite no
+    aof-use-rdb-preamble yes
+    # Persistence: RDB (supplementary)
+    save 60 1000
+    # Memory
+    maxmemory 512mb
+    maxmemory-policy allkeys-lru
+    # Networking
+    bind 0.0.0.0
+    protected-mode no

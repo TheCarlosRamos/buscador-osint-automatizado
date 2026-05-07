@@ -1,0 +1,49 @@
+# Job idempotente que cria os tópicos esperados pelo backend (mesma lista do
+# kafka-init no docker-compose). backoffLimit alto e initContainer wait-for
+# pra Kafka ficar healthy.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-init
+  labels:
+    app: kafka-init
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: kafka-init
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: kafka-init
+          image: apache/kafka:3.8.0
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              BS="kafka:29092"
+              # Espera o broker responder
+              until /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BS" --list >/dev/null 2>&1; do
+                echo "[kafka-init] waiting for kafka..."
+                sleep 3
+              done
+
+              create_topic() {
+                topic="$1"; partitions="$2"; retention_ms="$3"
+                /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BS" \
+                  --create --if-not-exists --topic "$topic" \
+                  --partitions "$partitions" --replication-factor 1 \
+                  --config cleanup.policy=delete --config retention.ms="$retention_ms"
+                /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$BS" \
+                  --alter --entity-type topics --entity-name "$topic" \
+                  --add-config cleanup.policy=delete,retention.ms="$retention_ms"
+              }
+
+              create_topic dossier.events 3 604800000
+              create_topic search.events  6 259200000
+              create_topic system.alerts  1 2592000000
+              create_topic events.dead-letter 3 2592000000
+
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BS" --list
