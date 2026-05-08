@@ -167,7 +167,17 @@ def update_telemetria_fonte(
     if tempo_ms < 0:
         raise FonteServiceError(f"source.negative_latency:{tempo_ms}")
 
-    row = db.get(Source, id_fonte)
+    # SELECT ... FOR UPDATE serialises concurrent telemetry writes for
+    # the same source. Without it, two workers reporting failure at the
+    # same time both read consecutive_failures=N, both compute N+1, and
+    # one increment is lost — which would silently break the literal
+    # "3 consecutive failures → BROKEN" trip from issue #23 (the other
+    # running counters drift too, but only consecutive_failures has a
+    # small-integer threshold where a single lost increment matters).
+    # The lock is released when the caller commits the transaction.
+    # SQLite (used in unit tests) ignores FOR UPDATE silently — that's
+    # fine, the unit suite is single-threaded; PostgreSQL enforces it.
+    row = db.execute(select(Source).where(Source.id == id_fonte).with_for_update()).scalar_one_or_none()
     if row is None:
         raise SourceNotFoundError(f"source.not_found:{id_fonte}")
 
