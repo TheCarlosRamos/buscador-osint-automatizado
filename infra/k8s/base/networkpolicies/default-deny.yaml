@@ -1,0 +1,12 @@
+# Zero-trust default no namespace osint: tudo é negado, e cada policy
+# adicional vai liberando o que é legítimo. Match-all selector + sem rules
+# = drop both ingress e egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

@@ -49,6 +49,8 @@ RUN apt-get update \
         curl \
         libpq5 \
         gnupg \
+        gosu \
+        lsb-release \
  && curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_amd64.deb" \
         -o /tmp/wazuh-agent.deb \
  && WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='fastapi' \
@@ -64,6 +66,10 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 
 COPY --chown=osint:osint backend/src ./src
 COPY --chown=osint:osint backend/database ./database
+# storage/ é importado como pacote top-level (`from storage.services import ...`)
+# por src/dossier/service.py, src/evidence/service.py, src/coleta/service.py e
+# src/queue/{tasks,etl_tasks}.py. Sem este COPY, o backend não levanta.
+COPY --chown=osint:osint backend/storage ./storage
 COPY --chown=osint:osint backend/migrations ./migrations
 COPY --chown=osint:osint backend/alembic.ini ./alembic.ini
 COPY --chown=osint:osint backend/entrypoint.sh ./entrypoint.sh

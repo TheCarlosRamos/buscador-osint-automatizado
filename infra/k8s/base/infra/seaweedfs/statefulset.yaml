@@ -1,0 +1,62 @@
+# SeaweedFS modo "server" (master + volume + filer + s3) — equivalente ao
+# `chrislusf/seaweedfs server -s3` do compose. Single-node em kind; em prod,
+# separar master/volume/filer em múltiplas réplicas.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: seaweedfs
+  labels:
+    app: seaweedfs
+    app.kubernetes.io/component: object-storage
+spec:
+  serviceName: seaweedfs
+  replicas: 1
+  selector:
+    matchLabels:
+      app: seaweedfs
+  template:
+    metadata:
+      labels:
+        app: seaweedfs
+        app.kubernetes.io/component: object-storage
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs:3.71
+          args: ["server", "-dir=/data", "-s3"]
+          ports:
+            - name: master
+              containerPort: 9333
+            - name: s3
+              containerPort: 8333
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /cluster/healthz
+              port: 9333
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /cluster/healthz
+              port: 9333
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi

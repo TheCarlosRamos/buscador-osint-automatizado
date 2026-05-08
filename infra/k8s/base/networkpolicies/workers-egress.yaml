@@ -1,0 +1,64 @@
+# Equivalente em k8s ao `scraper-net` do compose (issue #24, RNF01).
+# Workers só podem falar com:
+#   - redis (broker/result_backend)
+#   - vault (secret pulls)
+#   - backend:8000 (telemetria interna, gated por X-Worker-Key)
+#   - DNS interno (kube-dns)
+#   - internet via egress (proxy externo proxy-cheap)
+# Bloqueado: postgres, seaweedfs, kafka — workers NÃO falam direto com eles.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: workers-egress
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [workers, workers-headed]
+  policyTypes:
+    - Egress
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Redis broker
+    - to:
+        - podSelector: { matchLabels: { app: redis } }
+      ports:
+        - protocol: TCP
+          port: 6379
+    # Vault
+    - to:
+        - podSelector: { matchLabels: { app: vault } }
+      ports:
+        - protocol: TCP
+          port: 8200
+    # Backend (telemetria)
+    - to:
+        - podSelector: { matchLabels: { app: backend } }
+      ports:
+        - protocol: TCP
+          port: 8000
+    # Internet externa (proxy residencial / sites scraped). 0.0.0.0/0 menos
+    # CIDRs do cluster — ajuste se seu kind tiver outro pod CIDR.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80

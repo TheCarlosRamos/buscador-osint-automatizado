@@ -32,8 +32,13 @@ fi
 
 # Drop privileges before running uvicorn. The Wazuh agent (if started above)
 # runs under its own `wazuh` user, registered by the .deb postinstall.
+#
+# Anteriormente usávamos `su -s /bin/sh osint -c "$(printf '%q ' "$@")"` —
+# `%q` é bash-ism, e o /bin/sh do python:3.12-slim é dash, que imprime `%q`
+# literal e quebra o boot (issue da PR k8s). `gosu` faz o mesmo drop sem
+# precisar reconstruir argv: troca de UID e exec direto, sem subshell.
 if id osint >/dev/null 2>&1; then
-    exec su -s /bin/sh osint -c "$(printf '%q ' "$@")"
+    exec gosu osint "$@"
 fi
 
 exec "$@"

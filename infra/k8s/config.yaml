@@ -1,0 +1,31 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  ipFamily: ipv4
+  # kindnet (CNI default do kind) NÃO aplica NetworkPolicy — ele apenas
+  # roteia. Desabilitamos pra instalar Cilium no bootstrap (ver README), que
+  # de fato enforce o default-deny + allow-list deste repo. Sem isso, todas
+  # as NetworkPolicies do base/networkpolicies/ ficam decorativas.
+  disableDefaultCNI: true
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
+    extraPortMappings:
+      # Mapeado pra 8080/8443 no host porque 80/443 podem estar ocupados por
+      # outros stacks (Docker, nginx local). Acesso fica em
+      # http://osint.local:8080 — o ingress-nginx dentro do cluster continua
+      # ouvindo nas suas portas padrão (80/443).
+      - containerPort: 80
+        hostPort: 8080
+        protocol: TCP
+      - containerPort: 443
+        hostPort: 8443
+        protocol: TCP
+  - role: worker
+  - role: worker
+  - role: worker
