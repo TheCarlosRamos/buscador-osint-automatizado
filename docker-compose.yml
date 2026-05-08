@@ -164,6 +164,7 @@ services:
       RESIDENTIAL_PROXY_ENABLED: ${RESIDENTIAL_PROXY_ENABLED:-false}
       SCRAPE_MIN_DELAY_MS: ${SCRAPE_MIN_DELAY_MS:-1500}
       SCRAPE_MAX_DELAY_MS: ${SCRAPE_MAX_DELAY_MS:-4500}
+      SCRAPE_DOMAIN_MULTIPLIERS: ${SCRAPE_DOMAIN_MULTIPLIERS:-}
     networks: [scraper-net]
 
   # Browser-fallback workers (Playwright + Chromium). Opt in via:
@@ -194,6 +195,7 @@ services:
       RESIDENTIAL_PROXY_ENABLED: ${RESIDENTIAL_PROXY_ENABLED:-false}
       SCRAPE_MIN_DELAY_MS: ${SCRAPE_MIN_DELAY_MS:-1500}
       SCRAPE_MAX_DELAY_MS: ${SCRAPE_MAX_DELAY_MS:-4500}
+      SCRAPE_DOMAIN_MULTIPLIERS: ${SCRAPE_DOMAIN_MULTIPLIERS:-}
     networks: [scraper-net]
 
   kafka:
