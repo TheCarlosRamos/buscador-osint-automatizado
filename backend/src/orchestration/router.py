@@ -13,7 +13,6 @@ Exposes the writer + reader sides of the search lifecycle:
 
 from __future__ import annotations
 
-import os
 from datetime import datetime
 from typing import Annotated
 
@@ -79,16 +78,12 @@ def get_rate_limiter() -> ConcurrencyRateLimiter:
 def get_dispatcher() -> object | None:
     """FastAPI dependency: resolve the Celery dispatcher.
 
-    In production this is :func:`src.queue.etl_tasks.run_pipeline`.
-    Tests override this dep with a recording stub to avoid Celery.
-    Returns ``None`` if the env var ``ORCHESTRATION_DISPATCH_DISABLED``
-    is set (smoke tests).
+    Returns ``None`` so :func:`src.orchestration.service._fan_out_to_scrapers`
+    runs in production. Tests inject a recording stub via
+    ``app.dependency_overrides[get_dispatcher]`` when they need the legacy
+    single-payload path. See #256 for the prior inverted default.
     """
-    if os.environ.get("ORCHESTRATION_DISPATCH_DISABLED") == "1":
-        return None
-    from src.queue.etl_tasks import run_pipeline  # noqa: PLC0415
-
-    return run_pipeline
+    return None
 
 
 @router.post(
