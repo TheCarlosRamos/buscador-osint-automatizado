@@ -10,6 +10,7 @@ from database.models import User
 from src.auth.dependencies import get_db
 from src.rag.api.access import ensure_inquiry_access
 from src.rag.api.deps import get_current_user, require_role
+from src.rag.api.v1.schemas import LLMExplanation, TimelineEvent
 from src.rag.config import settings
 from src.rag.services.dossie import DossieCompiler
 from src.rag.services.inference.engine import MAX_CHUNKS_PER_INFERENCE
@@ -20,32 +21,6 @@ router = APIRouter(prefix="/dossie", tags=["rag-dossie"])
 
 def get_compiler() -> DossieCompiler:
     return DossieCompiler()
-
-
-class LLMExplanation(BaseModel):
-    status: str
-    generated_by: str | None = None
-    model: str | None = None
-    prompt_version: str | None = None
-    is_ai_generated: bool = True
-    text: str
-    source_chunk_ids: list[str] = Field(default_factory=list)
-    source_attribution: dict[str, Any] | None = None
-    error: str | None = None
-
-
-class TimelineEvent(BaseModel):
-    event_id: str
-    data: str | None = None
-    fonte: str | None = None
-    source_id: str | None = None
-    source_type: str | None = None
-    url: str | None = None
-    titulo: str | None = None
-    descricao: str
-    chunk_ids: list[str] = Field(default_factory=list)
-    trechos: list[str] = Field(default_factory=list)
-    entidades: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ScrapedPost(BaseModel):

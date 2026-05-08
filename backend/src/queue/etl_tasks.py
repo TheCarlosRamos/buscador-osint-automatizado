@@ -2,6 +2,7 @@
 
 Pipeline: extract → transform_normalize → transform_entities → transform_dedupe
          → transform_minimize → transform_confidence → load
+         → build_person_graph → trigger_rag_ingestion
 
 State is a JSON-serializable dict passed from stage to stage. Only `load`
 touches the database — transforms are pure, so they're trivially testable
@@ -12,6 +13,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import os
+import sys
 from datetime import UTC, datetime
 from typing import Any
 
@@ -19,7 +22,6 @@ import structlog
 from celery import chain
 from pydantic import ValidationError
 from sqlalchemy import insert, update
-from storage.services import fazer_upload_evidencia
 
 from database.connection import SessionLocal
 from database.models import Evidence, EvidencePerson
@@ -33,6 +35,8 @@ from src.events.kafka import KafkaEventPublisher
 from src.persons.service import process_person
 from src.queue.etl_base import BaseETLTask
 from src.queue.monitoring import EVIDENCE_PERSON_LINK_TOTAL
+from src.rag.services.ingestion.etl_adapter import build_rag_scrap_from_etl_state, rag_alvo_id
+from storage.services import fazer_upload_evidencia
 
 logger = structlog.get_logger(__name__)
 
@@ -150,6 +154,7 @@ def extract(self, scraper_result_dict: dict[str, Any]) -> dict[str, Any]:
         "inquiry_id": result.inquiry_id,
         "source": result.source,
         "source_url": result.source_url,
+        "scraped_at": result.scraped_at.isoformat(),
         "raw_payload": result.raw_payload,
         "evidence_refs": evidence_refs,
         "persons": seed_persons,
@@ -406,6 +411,8 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
             user_agent=None,
             details={"evidence_ids": evidence_ids, "person_ids": person_ids},
         )
+        rag_scrap = build_rag_scrap_from_etl_state(state, evidence_ids=evidence_ids, person_ids=person_ids)
+        rag_scraps = [rag_scrap] if rag_scrap is not None else []
         session.commit()
         publish_event(
             _get_publisher(),
@@ -418,8 +425,11 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
         )
         return {
             "search_id": search_id,
+            "inquiry_id": state.get("inquiry_id"),
             "evidence_ids": evidence_ids,
             "person_ids": person_ids,
+            "rag_alvo_id": rag_alvo_id(search_id),
+            "rag_scraps": rag_scraps,
         }
     except Exception as exc:
         session.rollback()
@@ -473,6 +483,149 @@ def build_person_graph(self, load_result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _enqueue_rag_ingestion(
+    *,
+    alvo_id: str,
+    scraps: list[dict[str, Any]],
+    inquiry_id: str,
+    search_id: int,
+):
+    from src.rag.workers.tasks import process_etl_scraps  # noqa: PLC0415
+
+    return process_etl_scraps.apply_async(
+        args=[alvo_id, scraps, inquiry_id, search_id],
+        queue="rag",
+    )
+
+
+def _record_rag_trigger_audit(search_id: int, action: str, details: dict[str, Any]) -> None:
+    """Record audit logs for RAG ingestion triggers.
+
+    Note: This opens a fresh SessionLocal() per call, which is appropriate
+    because the trigger runs once at the end of the ETL chain. If this is
+    ever repurposed to run inside a loop, it should accept a session object
+    instead to avoid connection churn.
+    """
+    session = SessionLocal()
+    try:
+        record_audit(
+            session,
+            actor="system:etl",
+            action=action,
+            target_table="searches",
+            target_id=search_id,
+            ip=None,
+            user_agent=None,
+            details=details,
+        )
+        session.commit()
+    except Exception as exc:  # noqa: BLE001
+        session.rollback()
+        logger.warning("rag_trigger_audit_failed", search_id=search_id, action=action, error=str(exc))
+    finally:
+        session.close()
+
+
+def _rag_trigger_output(
+    load_result: dict[str, Any],
+    *,
+    rag_scrap_count: int,
+    rag_ingestion: dict[str, Any],
+) -> dict[str, Any]:
+    output = dict(load_result)
+    output.pop("rag_scraps", None)
+    output["rag_scrap_count"] = rag_scrap_count
+    output["rag_ingestion"] = rag_ingestion
+    return output
+
+
+@app.task(base=BaseETLTask, name="src.queue.etl.trigger_rag_ingestion", bind=True)
+def trigger_rag_ingestion(self, load_result: dict[str, Any]) -> dict[str, Any]:
+    """Dispatch automatic RAG ingestion after the ETL chain has loaded data.
+
+    This task is intentionally best-effort: Qdrant/Ollama/embedding outages
+    must not undo the ETL load or the chain-of-custody records that already
+    committed. Operators get an audit row either way.
+
+    Any errors encountered during dispatch are truncated to 512 characters
+    in the audit payload to prevent unbounded storage usage on stack traces.
+    """
+    search_id = load_result.get("search_id")
+    inquiry_id = load_result.get("inquiry_id")
+    rag_scraps = list(load_result.get("rag_scraps") or [])
+    if not search_id:
+        return _rag_trigger_output(
+            load_result,
+            rag_scrap_count=len(rag_scraps),
+            rag_ingestion={"status": "skipped", "reason": "missing_search_id"},
+        )
+    if not inquiry_id:
+        result = {"status": "skipped", "reason": "missing_inquiry_id"}
+        _record_rag_trigger_audit(int(search_id), "rag.ingestion_skipped", result)
+        return _rag_trigger_output(load_result, rag_scrap_count=len(rag_scraps), rag_ingestion=result)
+    if not rag_scraps:
+        result = {"status": "skipped", "reason": "empty_rag_scraps"}
+        _record_rag_trigger_audit(int(search_id), "rag.ingestion_skipped", result)
+        return _rag_trigger_output(load_result, rag_scrap_count=0, rag_ingestion=result)
+
+    alvo_id = str(load_result.get("rag_alvo_id") or rag_alvo_id(int(search_id)))
+    inquiry_id_str = str(inquiry_id)
+
+    # Eager Celery is used heavily by unit tests. Avoid loading embedding
+    # models/Qdrant in that mode unless a targeted test opts in.
+    if app.conf.task_always_eager and os.environ.get("RAG_AUTO_INGESTION_EAGER") != "1":
+        result = {
+            "status": "skipped",
+            "reason": "celery_eager_mode",
+            "alvo_id": alvo_id,
+            "scrap_count": len(rag_scraps),
+        }
+        _record_rag_trigger_audit(int(search_id), "rag.ingestion_skipped", result)
+        return _rag_trigger_output(load_result, rag_scrap_count=len(rag_scraps), rag_ingestion=result)
+
+    try:
+        payload_size_bytes = sys.getsizeof(str(rag_scraps))
+        logger.info(
+            "dispatching_rag_ingestion",
+            search_id=search_id,
+            scrap_count=len(rag_scraps),
+            payload_size_bytes=payload_size_bytes,
+        )
+
+        async_result = _enqueue_rag_ingestion(
+            alvo_id=alvo_id,
+            scraps=rag_scraps,
+            inquiry_id=inquiry_id_str,
+            search_id=int(search_id),
+        )
+    except Exception as exc:  # noqa: BLE001
+        result = {
+            "status": "failed_to_dispatch",
+            "error": str(exc)[:512],
+            "alvo_id": alvo_id,
+            "scrap_count": len(rag_scraps),
+        }
+        logger.warning("rag_ingestion_dispatch_failed", search_id=search_id, error=str(exc))
+        _record_rag_trigger_audit(int(search_id), "rag.ingestion_dispatch_failed", result)
+        return _rag_trigger_output(load_result, rag_scrap_count=len(rag_scraps), rag_ingestion=result)
+
+    result = {
+        "status": "dispatched",
+        "job_id": getattr(async_result, "id", None),
+        "alvo_id": alvo_id,
+        "inquiry_id": inquiry_id_str,
+        "scrap_count": len(rag_scraps),
+    }
+    _record_rag_trigger_audit(int(search_id), "rag.ingestion_dispatched", result)
+    publish_event(
+        _get_publisher(),
+        event_type=EventType.DOSSIER_GENERATION_PROGRESS,
+        search_id=int(search_id),
+        details={"stage": "rag_ingestion_dispatched", **result},
+    )
+    return _rag_trigger_output(load_result, rag_scrap_count=len(rag_scraps), rag_ingestion=result)
+
+
 def run_pipeline(scraper_result_dict: dict[str, Any]) -> Any:
     """Public entrypoint: enqueues the full chain.
 
@@ -488,4 +641,5 @@ def run_pipeline(scraper_result_dict: dict[str, Any]) -> Any:
         transform_confidence.s(),
         load.s(),
         build_person_graph.s(),
+        trigger_rag_ingestion.s(),
     ).apply_async()

@@ -1,4 +1,5 @@
 import time
+from typing import Any
 
 import structlog
 
@@ -16,6 +17,23 @@ logger = structlog.get_logger(__name__)
 @celery_app.task(bind=True, name="ingestion.process_scraps")
 def process_scraps(self, alvo_id: str, scrap_ids: list[str], inquiry_id: str):
     return _process_scraps_logic(self, alvo_id, scrap_ids, inquiry_id)
+
+
+@celery_app.task(bind=True, name="src.rag.workers.process_etl_scraps")
+def process_etl_scraps(
+    self,
+    alvo_id: str,
+    scraps_data: list[dict[str, Any]],
+    inquiry_id: str,
+    search_id: int | None = None,
+):
+    return _process_etl_scraps_logic(
+        self,
+        alvo_id=alvo_id,
+        scraps_data=scraps_data,
+        inquiry_id=inquiry_id,
+        search_id=search_id,
+    )
 
 
 def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: str):
@@ -37,18 +55,11 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
             "inquiry_id": inquiry_id,
         }
 
-    load_vault_secrets_once()
-
     total_scraps = len(scrap_ids)
     start_time = time.time()
 
+    load_vault_secrets_once()
     loader = SeaweedFSLoader()
-    chunker = SemanticChunker()
-    extractor = EntityExtractor()
-    embedder = Embedder()
-    indexer = QdrantIndexer()
-
-    collection_name = f"inquiry_{inquiry_id}_{alvo_id}"
 
     self.update_state(
         state="PROGRESS",
@@ -64,6 +75,93 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
     scraps = loader.load_scraps(scrap_ids)
     loading_time = time.time() - loading_start
     logger.info("loading_stage_completed", loading_time_s=loading_time)
+
+    return _process_loaded_scraps_logic(
+        self,
+        alvo_id=alvo_id,
+        scraps=scraps,
+        inquiry_id=inquiry_id,
+        total_scraps=total_scraps,
+        start_time=start_time,
+        loading_time=loading_time,
+    )
+
+
+def _process_etl_scraps_logic(
+    self,
+    *,
+    alvo_id: str,
+    scraps_data: list[dict[str, Any]],
+    inquiry_id: str,
+    search_id: int | None = None,
+):
+    """Process ETL-normalized scraps without requiring an ingestion endpoint.
+
+    This is the internal bridge used by the main search pipeline after ETL has
+    loaded/minimized the scraper result. The public ``/ingestion/process``
+    endpoint still accepts SeaweedFS IDs; this path receives the already
+    normalized JSON payload in-memory from Celery.
+    """
+    if not scraps_data:
+        logger.warning("empty_etl_scraps", inquiry_id=inquiry_id, search_id=search_id)
+        return {
+            "error": "No ETL scraps to process",
+            "total_scraps": 0,
+            "inquiry_id": inquiry_id,
+            "search_id": search_id,
+        }
+
+    load_vault_secrets_once()
+    start_time = time.time()
+    total_scraps = len(scraps_data)
+
+    self.update_state(
+        state="PROGRESS",
+        meta={
+            "current": 0,
+            "total": total_scraps,
+            "stage": "RECEIVED_ETL",
+            "inquiry_id": inquiry_id,
+            "search_id": search_id,
+        },
+    )
+    logger.info(
+        "starting_etl_rag_ingestion",
+        total_scraps=total_scraps,
+        inquiry_id=inquiry_id,
+        search_id=search_id,
+        alvo_id=alvo_id,
+    )
+
+    return _process_loaded_scraps_logic(
+        self,
+        alvo_id=alvo_id,
+        scraps=scraps_data,
+        inquiry_id=inquiry_id,
+        total_scraps=total_scraps,
+        start_time=start_time,
+        loading_time=0.0,
+        extra_result={"search_id": search_id},
+    )
+
+
+def _process_loaded_scraps_logic(
+    self,
+    *,
+    alvo_id: str,
+    scraps: list[dict[str, Any]],
+    inquiry_id: str,
+    total_scraps: int,
+    start_time: float,
+    loading_time: float,
+    extra_result: dict[str, Any] | None = None,
+):
+    chunker = SemanticChunker()
+    extractor = EntityExtractor()
+    embedder = Embedder()
+    indexer = QdrantIndexer()
+
+    collection_name = f"inquiry_{inquiry_id}_{alvo_id}"
 
     self.update_state(
         state="PROGRESS",
@@ -133,6 +231,7 @@ def _process_scraps_logic(self, alvo_id: str, scrap_ids: list[str], inquiry_id: 
         "total_chunks": len(all_chunks),
         "collection": collection_name,
         "inquiry_id": inquiry_id,
+        **(extra_result or {}),
         "timing": {
             "loading": loading_time,
             "chunking": chunking_time,

@@ -467,7 +467,7 @@ class TestStartSearchFanOut:
         from database.models import AuditLog as _AuditLog  # noqa: PLC0415
 
         user = _make_user(db)
-        _make_inquiry(db)
+        inquiry = _make_inquiry(db)
         _make_source(db, name="alpha", supports=["NAME"])
         _make_source(db, name="beta", supports=["NAME"], priority=10)
         _make_source(db, name="gamma_email", supports=["EMAIL"])  # wrong intent
@@ -507,6 +507,7 @@ class TestStartSearchFanOut:
         # Higher-priority source dispatches first (priority DESC ordering).
         first_plugin = sent[0][1][0]
         assert first_plugin == "beta"
+        assert all(args[1]["inquiry_id"] == inquiry.id for _, args, _, _ in sent)
         # Per-plugin audit row written per dispatch.
         dispatched = db.query(_AuditLog).filter(_AuditLog.action == "search.scraper_dispatched").all()
         assert sorted(row.payload["plugin_name"] for row in dispatched) == ["alpha", "beta"]

@@ -468,6 +468,7 @@ def _fan_out_to_scrapers(
                 "type": intent_type,
                 "value": intent_value,
                 "search_id": search.id,
+                "inquiry_id": search.inquiry_id,
             }
             dispatched.append((source, intent, intent_type))
         for source in skipped_unhealthy:

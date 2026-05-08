@@ -6,15 +6,14 @@ import httpx
 import structlog
 
 from src.rag.config import settings
+from src.rag.services.utils import source_attribution
 
 logger = structlog.get_logger(__name__)
-
 PROMPT_VERSION = "rag-link-explainer-v1"
 POST_PROMPT_VERSION = "rag-post-explainer-v1"
 MAX_EVIDENCES_PER_PROMPT = 5
 MAX_EVIDENCE_TEXT_CHARS = 700
 MAX_POST_TEXT_CHARS = 1800
-SOCIAL_SOURCES = {"instagram", "facebook", "x", "twitter", "tiktok", "linkedin"}
 
 DEFAULT_PROJECT_OBJECTIVE = (
     "Apoiar a fase de Inteligencia Policial reduzindo o tempo de levantamento em fontes abertas, "
@@ -103,7 +102,7 @@ class OllamaExplainer:
         if not text:
             raise ValueError("empty Ollama response")
 
-        source_attribution = _source_attribution(chunk)
+        chunk_attribution = source_attribution(chunk)
         return {
             "status": "ok",
             "generated_by": "ollama",
@@ -112,7 +111,7 @@ class OllamaExplainer:
             "is_ai_generated": True,
             "text": text,
             "source_chunk_ids": [str(chunk_id)] if chunk_id else [],
-            "source_attribution": source_attribution,
+            "source_attribution": chunk_attribution,
         }
 
     def _build_prompt(self, *, alvo_id: str, link: dict[str, Any], objective: str) -> str:
@@ -160,7 +159,7 @@ class OllamaExplainer:
 
     def _build_post_prompt(self, *, alvo_id: str, chunk: dict[str, Any], objective: str) -> str:
         metadata = chunk.get("metadata") or {}
-        source_attribution = _source_attribution(chunk)
+        chunk_attribution = source_attribution(chunk)
         entities = chunk.get("entities") or []
         entity_lines = [
             f"- {entity.get('name') or entity.get('texto')} ({entity.get('type') or entity.get('tipo')})"
@@ -185,10 +184,10 @@ class OllamaExplainer:
                 f"- data: {chunk.get('data_criacao')}",
                 f"- url: {metadata.get('url') or metadata.get('source_url') or metadata.get('link')}",
                 "Atribuicao obrigatoria da origem:",
-                f"- descricao: {source_attribution['descricao']}",
-                f"- rede_social: {source_attribution['fonte']}",
-                f"- usuario_rede_social: {source_attribution['usuario']}",
-                f"- url: {source_attribution['url']}",
+                f"- descricao: {chunk_attribution['descricao']}",
+                f"- rede_social: {chunk_attribution['fonte']}",
+                f"- usuario_rede_social: {chunk_attribution['usuario']}",
+                f"- url: {chunk_attribution['url']}",
                 "Entidades detectadas:",
                 "\n".join(entity_lines) if entity_lines else "Nenhuma entidade detectada.",
                 "Texto da postagem:",
@@ -199,53 +198,3 @@ class OllamaExplainer:
                 "'informacao retirada do usuario @fulano do instagram'.",
             ]
         )
-
-
-def _source_attribution(chunk: dict[str, Any]) -> dict[str, Any]:
-    metadata = chunk.get("metadata") or {}
-    fonte = str(chunk.get("fonte") or metadata.get("fonte") or metadata.get("source") or "fonte desconhecida")
-    usuario = _first_present(
-        chunk.get("usuario_rede_social"),
-        metadata.get("usuario_rede_social"),
-        metadata.get("username"),
-        metadata.get("handle"),
-        metadata.get("user"),
-        metadata.get("author_username"),
-        metadata.get("screen_name"),
-        metadata.get("profile"),
-        metadata.get("author"),
-    )
-    usuario = _normalize_social_user(usuario, fonte)
-    url = _first_present(
-        metadata.get("url"),
-        metadata.get("source_url"),
-        metadata.get("link"),
-        metadata.get("profile_url"),
-    )
-    descricao = f"usuario {usuario} do {fonte}" if usuario else f"fonte {fonte}"
-    return {
-        "fonte": fonte,
-        "usuario": usuario,
-        "url": url,
-        "source_id": chunk.get("source_id") or metadata.get("source_id") or metadata.get("scrap_id"),
-        "chunk_id": chunk.get("chunk_id") or metadata.get("chunk_id"),
-        "descricao": descricao,
-    }
-
-
-def _normalize_social_user(value: Any, fonte: str) -> str | None:
-    if value in (None, ""):
-        return None
-    user = str(value).strip()
-    if user.startswith(("http://", "https://")):
-        user = user.rstrip("/").split("/")[-1]
-    if fonte.lower() in SOCIAL_SOURCES and user and not user.startswith("@"):
-        return f"@{user}"
-    return user
-
-
-def _first_present(*values: Any) -> Any:
-    for value in values:
-        if value not in (None, ""):
-            return value
-    return None
