@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import binascii
 import os
+import sys
 from datetime import UTC, datetime
 from typing import Any
 
@@ -583,7 +584,6 @@ def trigger_rag_ingestion(self, load_result: dict[str, Any]) -> dict[str, Any]:
         return _rag_trigger_output(load_result, rag_scrap_count=len(rag_scraps), rag_ingestion=result)
 
     try:
-        import sys
         payload_size_bytes = sys.getsizeof(str(rag_scraps))
         logger.info(
             "dispatching_rag_ingestion",

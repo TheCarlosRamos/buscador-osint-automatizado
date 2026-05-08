@@ -10,6 +10,8 @@ shift the argument positions and test the wrong codepath.
 
 from __future__ import annotations
 
+from unittest.mock import ANY, MagicMock
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -154,7 +156,7 @@ class TestTriggerRAGIngestion:
                 "dispatching_rag_ingestion",
                 search_id=10,
                 scrap_count=1,
-                payload_size_bytes=mock.ANY,
+                payload_size_bytes=ANY,
             )
 
             # Verify audit row

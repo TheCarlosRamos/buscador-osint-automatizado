@@ -82,7 +82,7 @@ def build_rag_scrap_from_etl_state(
 
     text = "\n".join(lines)
     text = _scrub_sensitive_patterns(text)
-    
+
     source = state.get("source") or "unknown"
     source_url = state.get("source_url") or ""
     key_material = json.dumps(
@@ -198,6 +198,11 @@ def _scrub_sensitive_patterns(text: str) -> str:
     ``"Contato: CPF 123.456.789-00"`` in a ``text`` field are also sanitised.
     Both formatted (``123.456.789-00``) and raw (``12345678900``) forms
     are matched.
+
+    Note: The raw 11/14-digit patterns (`_CPF_RAW_PATTERN` / `_CNPJ_RAW_PATTERN`)
+    are aggressive and will yield false positives (e.g., 11-digit mobile numbers,
+    ISBNs, internal IDs). We intentionally accept this over-redaction risk to
+    prioritize LGPD compliance over RAG recall for pure numeric strings.
     """
     text = _CPF_PATTERN.sub(_REDACTED, text)
     text = _CNPJ_PATTERN.sub(_REDACTED, text)
