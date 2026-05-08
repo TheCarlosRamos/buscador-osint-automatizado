@@ -4,23 +4,41 @@ Migrated from ``web_crawlers_/backend/scrapers/instagram/scraper.py``.
 The prototype hit ``/<username>/`` and inferred existence from the
 status code; same approach here. EMAIL queries get the local-part
 treated as the username.
+
+Instagram returns a JS-only shell to many non-browser UAs (the
+requests-path then either 4xx's or hands back HTML where the
+``__NEXT_DATA__`` blob is absent). When the requests-path can't decide,
+fall back to the Playwright path through ``http_client.render`` —
+running on the headed image, with the leased proxy.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+import structlog
+
 from workers.shared.base_scraper import BaseScraper
 from workers.shared.registry import scraper_plugin
 from workers.shared.result_adapter import make_results
 
+logger = structlog.get_logger(__name__)
+
 _PROFILE_URL = "https://www.instagram.com/{username}/"
+# Markers we look for in the rendered HTML to confirm the profile exists.
+# ``profilePage_`` appears in IG's body class on real profile pages;
+# ``"username":"<name>"`` appears in the embedded JSON blob. Either is
+# enough to flip ``exists`` to True without scraping PII.
+_PROFILE_MARKERS = ("profilePage_", '"username":"')
+# Sentinel string IG renders for a missing handle.
+_NOT_FOUND_MARKER = "Sorry, this page isn"
 
 
 @scraper_plugin(
     name="instagram",
     supports=["NAME", "EMAIL"],
     requires_role="INVESTIGATOR",
+    needs_browser=True,
     requires_residential_proxy=True,
 )
 class InstagramScraper(BaseScraper):
@@ -37,23 +55,46 @@ class InstagramScraper(BaseScraper):
             return []
 
         url = _PROFILE_URL.format(username=value)
+        result = self._check_via_requests(value, url)
+        if result is None:
+            result = self._check_via_render(value, url)
+        if result is None:
+            return []
+
+        return make_results(intent, source=self.name, items=[result])
+
+    def _check_via_requests(self, username: str, url: str) -> dict[str, Any] | None:
         try:
             response = self.http_client.get(url)
         except Exception:  # noqa: BLE001
-            return []
-
+            return None
         if response.status_code not in (200, 302):
-            return []
+            return None
+        return {
+            "username": username,
+            "url": url,
+            "exists": response.status_code == 200,
+            "tipo": "perfil",
+        }
 
-        return make_results(
-            intent,
-            source=self.name,
-            items=[
-                {
-                    "username": value,
-                    "url": url,
-                    "exists": response.status_code == 200,
-                    "tipo": "perfil",
-                }
-            ],
-        )
+    def _check_via_render(self, username: str, url: str) -> dict[str, Any] | None:
+        render = getattr(self.http_client, "render", None)
+        if render is None:
+            return None
+        try:
+            html = render(url)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("instagram_render_failed", username=username, error=str(exc))
+            return None
+        if not html:
+            return None
+        if _NOT_FOUND_MARKER in html:
+            return None
+        if not any(marker in html for marker in _PROFILE_MARKERS):
+            return None
+        return {
+            "username": username,
+            "url": url,
+            "exists": True,
+            "tipo": "perfil",
+        }

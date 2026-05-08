@@ -1,10 +1,11 @@
 """TikTok scraper — public profile lookup.
 
 Migrated from ``web_crawlers_/backend/scrapers/tiktok/scraper.py``. The
-prototype's Playwright fallback for full profile rendering is dropped
-here — tracked as a follow-up. The requests-only path returns a
-profile-existence + basic-metadata signal, enough for the dossier
-"saw a hit" indicator.
+requests-path fetches ``https://www.tiktok.com/@<username>`` and checks
+for the canonical username string in the body. TikTok serves a 200 even
+for non-existent handles, and frequently returns a JS-only shell to
+non-browser UAs — when that happens we fall back to ``http_client.render``
+(headed image only) which runs the same fetch through Chromium.
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ def _username_candidates(name: str) -> list[str]:
     name="tiktok",
     supports=["NAME"],
     requires_role="INVESTIGATOR",
+    needs_browser=True,
     requires_residential_proxy=True,
 )
 class TikTokScraper(BaseScraper):
@@ -65,23 +67,41 @@ class TikTokScraper(BaseScraper):
         results: list[dict[str, Any]] = []
         for username in _username_candidates(value):
             url = _PROFILE_URL.format(username=username)
-            try:
-                response = self.http_client.get(url)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("tiktok_profile_request_failed", url=url, error=str(exc))
-                continue
-            if not response.ok:
-                continue
-            # TikTok serves a 200 even for non-existent handles; check the
-            # canonical username appears in the body.
-            if username.lower() not in response.text.lower():
-                continue
-            results.append(
-                {
-                    "username": username,
-                    "url": url,
-                    "tipo": "perfil",
-                }
-            )
+            if self._exists_via_requests(username, url) or self._exists_via_render(username, url):
+                results.append(
+                    {
+                        "username": username,
+                        "url": url,
+                        "tipo": "perfil",
+                    }
+                )
 
         return make_results(intent, source=self.name, items=results[:5])
+
+    def _exists_via_requests(self, username: str, url: str) -> bool:
+        try:
+            response = self.http_client.get(url)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("tiktok_profile_request_failed", url=url, error=str(exc))
+            return False
+        if not response.ok:
+            return False
+        # TikTok serves a 200 even for non-existent handles; check the
+        # canonical username appears in the body.
+        return username.lower() in response.text.lower()
+
+    def _exists_via_render(self, username: str, url: str) -> bool:
+        render = getattr(self.http_client, "render", None)
+        if render is None:
+            return False
+        try:
+            html = render(url)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("tiktok_render_failed", url=url, error=str(exc))
+            return False
+        if not html:
+            return False
+        # Same heuristic as the requests-path: confirm the canonical
+        # username appears in the post-JS DOM. TikTok renders the handle
+        # into the profile header, so a plain substring check is enough.
+        return username.lower() in html.lower()
