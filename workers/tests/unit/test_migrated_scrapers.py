@@ -40,7 +40,15 @@ def _make_response(status_code: int = 200, *, text: str = "", headers: dict | No
     )
 
 
-def _http_client(*responses) -> MagicMock:
+def _http_client(*responses, render: object = None) -> MagicMock:
+    """Build a stub HTTP client.
+
+    ``render`` defaults to ``None`` so the browser-fallback plugins skip
+    the Playwright path under unit tests (a bare ``MagicMock()`` would
+    auto-generate a truthy ``render`` attribute and accidentally exercise
+    the headed-image branch). Tests that *want* to drive the render path
+    pass an explicit ``render=`` callable or stubbed string.
+    """
     client = MagicMock()
     if len(responses) == 1:
         client.get.return_value = responses[0]
@@ -49,6 +57,14 @@ def _http_client(*responses) -> MagicMock:
         seq = list(responses)
         client.get.side_effect = lambda *a, **kw: seq.pop(0) if seq else _make_response(404)
         client.post.side_effect = lambda *a, **kw: seq.pop(0) if seq else _make_response(404)
+    # Either install a concrete render double or strip the attribute so
+    # ``getattr(client, "render", None)`` resolves to None.
+    if render is None:
+        del client.render
+    elif callable(render):
+        client.render = MagicMock(side_effect=render)
+    else:
+        client.render = MagicMock(return_value=render)
     return client
 
 
@@ -78,11 +94,13 @@ def _import_all_plugins():
         ("linkedin", "INVESTIGATOR", False, False),
         ("kwai", "INVESTIGATOR", False, False),
         # Targets that block Tor + datacenter ASNs — gated on #198 + the
-        # ``RESIDENTIAL_PROXY_ENABLED`` flag.
-        ("instagram", "INVESTIGATOR", False, True),
-        ("tiktok", "INVESTIGATOR", False, True),
-        ("facebook", "INVESTIGATOR", False, True),
-        ("google", "SUPERVISOR", False, True),
+        # ``RESIDENTIAL_PROXY_ENABLED`` flag. ``needs_browser=True`` so the
+        # orchestration layer routes them to the ``scrapers-headed`` queue
+        # served by the Playwright image (Dockerfile.headed).
+        ("instagram", "INVESTIGATOR", True, True),
+        ("tiktok", "INVESTIGATOR", True, True),
+        ("facebook", "INVESTIGATOR", True, True),
+        ("google", "SUPERVISOR", True, True),
     ],
 )
 def test_decorator_metadata(name, expected_role, expected_browser, expected_residential):
@@ -254,6 +272,117 @@ def test_kwai_username_candidates_dedupe():
 
     cands = _username_candidates("Maria Silva")
     assert len(cands) <= 3
+
+
+@pytest.mark.unit
+class TestBrowserFallback:
+    """The four ``needs_browser=True`` plugins fall back to ``http_client.render``
+    when the requests-path returns no usable hits. These tests pin that contract.
+    """
+
+    def test_google_uses_rendered_html_when_requests_path_empty(self):
+        pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+        _import_all_plugins()
+        cls = get_plugin("google")
+
+        rendered = (
+            "<html><body>"
+            + ("<!--padding-->" * 1000)  # exceed _RENDERED_HTML_MIN_BYTES
+            + '<div class="g"><h3>Rendered hit</h3>'
+            '<a href="https://example.test/profile">link</a></div>'
+            "</body></html>"
+        )
+        client = _http_client(_make_response(text="<html></html>"), render=rendered)
+        results = cls(http_client=client).search({"type": "NAME", "value": "Maria"})
+
+        urls = {r["raw_payload"]["url"] for r in results}
+        assert "https://example.test/profile" in urls
+        # The render path must have been invoked exactly once with the SERP URL.
+        client.render.assert_called_once()
+        assert "google.com/search" in client.render.call_args.args[0]
+
+    def test_google_skips_render_when_html_path_already_returns_results(self):
+        pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+        _import_all_plugins()
+        cls = get_plugin("google")
+
+        html = '<div class="g"><h3>Direct hit</h3><a href="https://example.test/x">link</a></div>'
+        client = _http_client(_make_response(text=html), render="should-not-be-used")
+        results = cls(http_client=client).search({"type": "NAME", "value": "Maria"})
+
+        assert any(r["raw_payload"]["url"] == "https://example.test/x" for r in results)
+        client.render.assert_not_called()
+
+    def test_google_render_short_html_falls_through_to_demo(self):
+        """Rendered HTML below the 10KB threshold = JS-only consent shell — drop and demo."""
+        pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+        _import_all_plugins()
+        cls = get_plugin("google")
+        client = _http_client(_make_response(text="<html></html>"), render="<html></html>")
+        results = cls(http_client=client).search({"type": "NAME", "value": "Maria"})
+
+        # Demo fallback returns 2 entries with demo=True.
+        assert len(results) == 2
+        assert all(r["raw_payload"].get("demo") is True for r in results)
+
+    def test_instagram_render_confirms_existence_when_requests_path_fails(self):
+        _import_all_plugins()
+        cls = get_plugin("instagram")
+        rendered = '<html><body class="profilePage_xyz">profile</body></html>'
+        client = _http_client(_make_response(404), render=rendered)
+        results = cls(http_client=client).search({"type": "NAME", "value": "maria.silva"})
+
+        assert len(results) == 1
+        assert results[0]["raw_payload"]["exists"] is True
+        client.render.assert_called_once()
+
+    def test_instagram_render_returns_empty_on_not_found_marker(self):
+        _import_all_plugins()
+        cls = get_plugin("instagram")
+        rendered = "<html><body>Sorry, this page isn't available.</body></html>"
+        client = _http_client(_make_response(404), render=rendered)
+        assert cls(http_client=client).search({"type": "NAME", "value": "maria.silva"}) == []
+
+    def test_tiktok_render_fallback_confirms_username(self):
+        _import_all_plugins()
+        cls = get_plugin("tiktok")
+        # requests-path: 200 but body lacks the username → first path returns False;
+        # render path: rendered DOM contains the username.
+        client = _http_client(
+            _make_response(200, text="<html>generic shell</html>"),
+            render="<html>profile mariasilva loaded</html>",
+        )
+        results = cls(http_client=client).search({"type": "NAME", "value": "Maria Silva"})
+
+        assert len(results) >= 1
+        assert any(r["raw_payload"]["username"] == "mariasilva" for r in results)
+
+    def test_facebook_render_fallback_when_requests_returns_no_profiles(self):
+        pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+        _import_all_plugins()
+        cls = get_plugin("facebook")
+        empty = _make_response(text="<html><body>no results</body></html>")
+        rendered = (
+            '<html><body><a class="result__a" href="https://www.facebook.com/maria.silva">Maria Silva</a></body></html>'
+        )
+        client = _http_client(empty, render=rendered)
+        results = cls(http_client=client).search({"type": "NAME", "value": "Maria"})
+
+        urls = {r["raw_payload"]["url"] for r in results}
+        assert "https://www.facebook.com/maria.silva" in urls
+        client.render.assert_called_once()
+
+    def test_render_unavailable_does_not_crash(self):
+        """Slim-image dev runs (no Playwright) must not break the four plugins."""
+        pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+        _import_all_plugins()
+        # No render kwarg → helper deletes the attribute → getattr resolves to None.
+        google = get_plugin("google")(http_client=_http_client(_make_response(404)))
+        # Google demo fallback still fires.
+        assert google.search({"type": "NAME", "value": "Maria"})
+
+        instagram = get_plugin("instagram")(http_client=_http_client(_make_response(404)))
+        assert instagram.search({"type": "NAME", "value": "maria.silva"}) == []
 
 
 @pytest.mark.unit

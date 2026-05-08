@@ -1,31 +1,47 @@
 """Google search scraper.
 
-Migrated from ``web_crawlers_/backend/scrapers/google/scraper.py``. The
-prototype's main path was Playwright (rendering Google's JS-heavy SERP);
-that path is dropped here pending the headed-image work and follow-up.
-The fallback BeautifulSoup parser (covers ``div.g`` + classic anchor
-shapes) is preserved; demo-data fallback retained as a last-resort so
-the dev pipeline still produces visible output for stub queries.
+Migrated from ``web_crawlers_/backend/scrapers/google/scraper.py``. Two
+extraction paths share a single BeautifulSoup parser:
 
-Supports CPF, ``requires_role="SUPERVISOR"``.
+1. ``http_client.get`` against the SERP — fast, but Google often serves a
+   JS-only consent shell or stripped HTML to non-browser UAs.
+2. Playwright fallback via ``http_client.render`` (headed image only) —
+   loads the SERP through Chromium so the JS-rendered DOM is what we
+   parse. Used when the requests-path returns no parseable hits or
+   raises an exception.
+
+The demo-data path is preserved as a final last-resort so dev pipelines
+without the residential proxy + headed image still produce visible
+output for stub queries.
+
+Supports CPF, ``requires_role="SUPERVISOR"``, ``needs_browser=True``.
 """
 
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import quote_plus, unquote
+
+import structlog
 
 from workers.shared.base_scraper import BaseScraper
 from workers.shared.registry import scraper_plugin
 from workers.shared.result_adapter import make_results
 
+logger = structlog.get_logger(__name__)
+
 _SEARCH_URL = "https://www.google.com/search"
+# When the requests-path SERP is shorter than this, Google has served a
+# JS-only consent shell (or an outright block). The prototype used the
+# same heuristic before falling back to Playwright.
+_RENDERED_HTML_MIN_BYTES = 10_000
 
 
 @scraper_plugin(
     name="google",
     supports=["NAME", "CPF", "EMAIL", "PHONE"],
     requires_role="SUPERVISOR",
+    needs_browser=True,
     requires_residential_proxy=True,
 )
 class GoogleScraper(BaseScraper):
@@ -34,12 +50,10 @@ class GoogleScraper(BaseScraper):
         if not value:
             return []
 
-        items = self._search_html(value) or self._demo_results(value)
+        items = self._search_html(value) or self._search_rendered(value) or self._demo_results(value)
         return make_results(intent, source=self.name, items=items[:10])
 
     def _search_html(self, q: str) -> list[dict[str, Any]]:
-        from bs4 import BeautifulSoup  # noqa: PLC0415
-
         try:
             response = self.http_client.get(
                 _SEARCH_URL,
@@ -50,9 +64,39 @@ class GoogleScraper(BaseScraper):
             return []
         if not response.ok:
             return []
+        return self._parse_serp(response.text)
 
-        soup = BeautifulSoup(response.text, "html.parser")
+    def _search_rendered(self, q: str) -> list[dict[str, Any]]:
+        """Re-fetch the SERP through Playwright and parse the rendered DOM.
+
+        Only callable on the headed image — ``ProxyClient.render`` raises
+        ``RuntimeError`` when Playwright isn't installed, which we treat
+        as "no results" so the demo fallback still kicks in for slim-image
+        dev runs that accidentally hit this path.
+        """
+        render = getattr(self.http_client, "render", None)
+        if render is None:
+            return []
+        # quote_plus para escapar `&`, `?`, `=`, espaços etc. — sem isso, um
+        # termo como "Maria & Silva" quebra a query string. No path do
+        # requests acima isso é resolvido pelo `params=` automaticamente.
+        url = f"{_SEARCH_URL}?q={quote_plus(q)}&hl=pt-BR&num=10"
+        try:
+            html = render(url)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("google_render_failed", error=str(exc))
+            return []
+        if not html or len(html) < _RENDERED_HTML_MIN_BYTES:
+            return []
+        return self._parse_serp(html)
+
+    @staticmethod
+    def _parse_serp(html: str) -> list[dict[str, Any]]:
+        from bs4 import BeautifulSoup  # noqa: PLC0415
+
+        soup = BeautifulSoup(html, "html.parser")
         results: list[dict[str, Any]] = []
+        seen: set[str] = set()
         for item in soup.select("div.g, div[data-sokoban-container]")[:10]:
             title_elem = item.select_one("h3")
             link_elem = next(
@@ -66,6 +110,9 @@ class GoogleScraper(BaseScraper):
             url_clean = unquote(href.split("&")[0].replace("/url?q=", "")) if "/url?q=" in href else href
             if not url_clean.startswith(("http://", "https://")):
                 continue
+            if url_clean in seen:
+                continue
+            seen.add(url_clean)
 
             results.append(
                 {

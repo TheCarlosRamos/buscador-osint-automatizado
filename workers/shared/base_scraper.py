@@ -28,6 +28,11 @@ class HTTPClient(Protocol):
 
     def get(self, url: str, **kwargs: Any) -> Any: ...
     def post(self, url: str, **kwargs: Any) -> Any: ...
+    # ``render`` is only callable on the headed worker image (Playwright +
+    # Chromium). Browser-fallback plugins (``needs_browser=True``) gate the
+    # call behind a ``hasattr`` / try-except so unit tests can pass a stub
+    # client without implementing the renderer.
+    def render(self, url: str, **kwargs: Any) -> str: ...
 
 
 # Roles ordered by privilege (lower index → less privilege). Used by the

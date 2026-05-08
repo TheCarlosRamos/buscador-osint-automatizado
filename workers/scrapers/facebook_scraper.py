@@ -5,17 +5,25 @@ Facebook blocks direct scraping aggressively; the prototype routed
 discovery through DuckDuckGo's HTML interface, which surfaces public
 ``facebook.com`` profile links. We keep that approach.
 
-Playwright enrichment dropped here — follow-up issue.
+DuckDuckGo itself sometimes returns a 202 rate-limit shell or a
+JS-rendered SPA when hit from a non-browser UA. When the requests-path
+returns no usable Facebook profile links, fall back to
+``http_client.render`` (headed image only) to load the same DDG URL
+through Chromium and parse the rendered DOM.
 """
 
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
+
+import structlog
 
 from workers.shared.base_scraper import BaseScraper
 from workers.shared.registry import scraper_plugin
 from workers.shared.result_adapter import make_results
+
+logger = structlog.get_logger(__name__)
 
 _DDG_URL = "https://html.duckduckgo.com/html/"
 
@@ -24,6 +32,7 @@ _DDG_URL = "https://html.duckduckgo.com/html/"
     name="facebook",
     supports=["NAME"],
     requires_role="INVESTIGATOR",
+    needs_browser=True,
     requires_residential_proxy=True,
 )
 class FacebookScraper(BaseScraper):
@@ -31,6 +40,11 @@ class FacebookScraper(BaseScraper):
         value = str(intent.get("value", "")).strip()
         if not value:
             return []
+
+        results = self._search_via_requests(value) or self._search_via_render(value)
+        return make_results(intent, source=self.name, items=results)
+
+    def _search_via_requests(self, value: str) -> list[dict[str, Any]]:
         # bs4 is a heavy import — defer until we know the call is going
         # to do real work so an empty-value invocation can return [] in
         # an environment without bs4 installed (issue #233).
@@ -45,8 +59,30 @@ class FacebookScraper(BaseScraper):
             return []
         if not response.ok:
             return []
+        return self._parse_ddg(BeautifulSoup(response.text, "html.parser"))
 
-        soup = BeautifulSoup(response.text, "html.parser")
+    def _search_via_render(self, value: str) -> list[dict[str, Any]]:
+        render = getattr(self.http_client, "render", None)
+        if render is None:
+            return []
+        from bs4 import BeautifulSoup  # noqa: PLC0415
+
+        # DDG's HTML endpoint accepts the query as a GET param too —
+        # that's the form Playwright can navigate to without needing a
+        # POST round-trip. quote_plus escapa `&`, `?`, `=` etc. — um simples
+        # `replace(' ', '+')` não cobre esses casos e quebra a query.
+        url = f"{_DDG_URL}?q=site%3Afacebook.com+{quote_plus(value)}"
+        try:
+            html = render(url)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("facebook_render_failed", error=str(exc))
+            return []
+        if not html:
+            return []
+        return self._parse_ddg(BeautifulSoup(html, "html.parser"))
+
+    @staticmethod
+    def _parse_ddg(soup: Any) -> list[dict[str, Any]]:
         seen: set[str] = set()
         results: list[dict[str, Any]] = []
         for anchor in soup.select("a.result__a, a.result__url"):
@@ -70,5 +106,4 @@ class FacebookScraper(BaseScraper):
             )
             if len(results) >= 5:
                 break
-
-        return make_results(intent, source=self.name, items=results)
+        return results
