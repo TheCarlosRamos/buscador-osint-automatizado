@@ -134,11 +134,30 @@ class ProxyClient:
         image scrapers must declare ``needs_browser=False`` and never call
         this. Returns PNG bytes.
         """
+        return self._render(url, wait_ms=wait_ms, mode="screenshot")
+
+    def render(self, url: str, *, wait_ms: int = 1500) -> str:
+        """Render ``url`` via Playwright through the leased proxy and return HTML.
+
+        Counterpart to :meth:`screenshot` for browser-fallback scrapers
+        (Google SERP, Instagram, TikTok, Facebook) that need to parse the
+        post-JS DOM rather than capture a PNG. Same headed-image
+        requirement: caller must declare ``needs_browser=True`` and the
+        task must be routed to ``scrapers-headed``.
+        """
+        return self._render(url, wait_ms=wait_ms, mode="html")
+
+    # ------------------------------------------------------------------
+    # Internals
+    # ------------------------------------------------------------------
+
+    def _render(self, url: str, *, wait_ms: int, mode: str) -> Any:
+        """Shared Playwright launch path for :meth:`screenshot` and :meth:`render`."""
         try:
             from playwright.sync_api import sync_playwright  # noqa: PLC0415
         except ImportError as exc:
             raise RuntimeError(
-                "screenshot() requires the headed worker image (Playwright + Chromium). "
+                f"{mode}() requires the headed worker image (Playwright + Chromium). "
                 "Set needs_browser=True on the @scraper_plugin decorator and route the "
                 "task to the scrapers-headed queue.",
             ) from exc
@@ -150,24 +169,29 @@ class ProxyClient:
 
         try:
             with sync_playwright() as p:
-                browser = p.chromium.launch(args=["--no-sandbox"], **proxy_kwargs)
+                browser = p.chromium.launch(
+                    args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
+                    **proxy_kwargs,
+                )
                 try:
                     context = browser.new_context(user_agent=lease.user_agent)
+                    # Hide ``navigator.webdriver`` — bot-detection on Google /
+                    # Instagram / TikTok / Facebook reads this property and the
+                    # prototype's Playwright path always patched it out.
+                    context.add_init_script(
+                        "Object.defineProperty(navigator,'webdriver',{get:()=>false})",
+                    )
                     page = context.new_page()
                     page.goto(url, timeout=self._timeout * 1000)
                     page.wait_for_timeout(wait_ms)
-                    png = page.screenshot(full_page=True)
+                    payload = page.screenshot(full_page=True) if mode == "screenshot" else page.content()
                 finally:
                     browser.close()
             self._pool.report_success(lease)
-            return png
+            return payload
         except Exception as exc:  # noqa: BLE001
-            self._pool.report_failure(lease, reason=f"screenshot:{type(exc).__name__}")
+            self._pool.report_failure(lease, reason=f"{mode}:{type(exc).__name__}")
             raise
-
-    # ------------------------------------------------------------------
-    # Internals
-    # ------------------------------------------------------------------
 
     def _lease_or_fail(self) -> ProxyLease:
         """Lease one proxy. Fail closed when anonymity is mandatory."""
