@@ -9,12 +9,22 @@ Pattern matches :mod:`src.audit.service`, :mod:`src.coleta.service`, etc.:
 module-level functions, sync ``Session``, ORM returns (no Pydantic), caller
 owns ``commit()``. Strictly framework-free.
 
-Health-status state machine (per issue #90's threshold note):
+Health-status state machine (per issue #90's threshold note + issue #23's
+"3 consecutive failures" acceptance criterion):
 
-    total_attempts < _MIN_SAMPLES  -> 'UNKNOWN'  (not enough data to judge)
-    success_rate   < _BROKEN_RATE  -> 'BROKEN'
-    success_rate   < _DEGRADED_RATE -> 'DEGRADED'
-    otherwise                       -> 'ACTIVE'
+    consecutive_failures >= _CONSECUTIVE_BROKEN -> 'BROKEN'  (issue #23 fast-trip)
+    total_attempts       <  _MIN_SAMPLES        -> 'UNKNOWN' (not enough data)
+    success_rate         <  _BROKEN_RATE        -> 'BROKEN'  (slow-burn)
+    success_rate         <  _DEGRADED_RATE      -> 'DEGRADED'
+    otherwise                                    -> 'ACTIVE'
+
+The two BROKEN paths are intentionally additive: the consecutive-count rule
+catches an outage that the cumulative-rate rule masks for a long-running
+healthy source (100 successes + 3 fresh failures still scores ~0.97), and
+the rate rule catches a sustained 40-60% flake the 3-in-a-row rule never
+sees. The consecutive-count trip overrides ``_MIN_SAMPLES`` — a brand-new
+source whose first 3 attempts all fail SHOULD page someone immediately;
+that's exactly the case the acceptance criterion is trying to catch.
 
 The cumulative running mean used in :func:`update_telemetria_fonte` keeps the
 arithmetic O(1) per call and numerically stable: it only ever divides by the
@@ -50,6 +60,10 @@ _HEALTH_BROKEN = "BROKEN"
 _MIN_SAMPLES = 5
 _BROKEN_RATE = 0.20
 _DEGRADED_RATE = 0.50
+# Issue #23: literal "3 consecutive failures → BROKEN" trip count. Bypasses
+# the _MIN_SAMPLES gate by design — a brand-new source that fails its first
+# 3 attempts is the exact case the acceptance criterion targets.
+_CONSECUTIVE_BROKEN = 3
 
 _REQUIRED_FIELDS: tuple[str, ...] = ("name", "type")
 _ALLOWED_TYPES: frozenset[str] = frozenset({"engine", "social", "registry", "api"})
@@ -131,9 +145,12 @@ def update_telemetria_fonte(
     """Record one scrape outcome and recompute the running stats.
 
     The cumulative running mean keeps the math O(1) per call and stable
-    across a long-lived source (millions of attempts). The transition rule
-    only fires once :data:`_MIN_SAMPLES` samples are in so a brand-new
-    source is not flagged ``BROKEN`` after a single transient failure.
+    across a long-lived source (millions of attempts). The slow-burn rate
+    transition only fires once :data:`_MIN_SAMPLES` samples are in so a
+    brand-new source is not flagged ``BROKEN`` after a single transient
+    failure. The fast-trip ``consecutive_failures`` counter (issue #23)
+    runs in parallel and overrides the min-samples gate at
+    :data:`_CONSECUTIVE_BROKEN` in-a-row failures.
 
     ``tempo_ms < 0`` is rejected — negative latencies indicate a bug at the
     caller (clock skew, mis-wired stopwatch) and would silently corrupt the
@@ -165,6 +182,7 @@ def update_telemetria_fonte(
         new_avg = (row.avg_latency_ms * prev_attempts + tempo_ms) // new_attempts
 
     new_rate = new_successes / new_attempts
+    new_consecutive_failures = 0 if sucesso else row.consecutive_failures + 1
 
     previous_status = row.health_status
     row.total_attempts = new_attempts
@@ -172,8 +190,9 @@ def update_telemetria_fonte(
     row.avg_latency_ms = int(new_avg)
     # Numeric(5,4) round-trips fine on a Python float here.
     row.success_rate = round(new_rate, 4)
+    row.consecutive_failures = new_consecutive_failures
     row.last_check_at = datetime.now(UTC)
-    row.health_status = _classify_health(new_rate, new_attempts)
+    row.health_status = _classify_health(new_rate, new_attempts, new_consecutive_failures)
     if sucesso:
         row.last_failure_reason = None
     elif motivo_falha is not None:
@@ -186,6 +205,7 @@ def update_telemetria_fonte(
         success=sucesso,
         latency_ms=tempo_ms,
         success_rate=row.success_rate,
+        consecutive_failures=row.consecutive_failures,
         health_status=row.health_status,
     )
 
@@ -226,8 +246,16 @@ def toggle_status_fonte(db: Session, id_fonte: int, ativa: bool) -> Source:
     return row
 
 
-def _classify_health(rate: float, attempts: int) -> str:
-    """Map (rate, attempts) -> health_status. See module docstring."""
+def _classify_health(rate: float, attempts: int, consecutive_failures: int) -> str:
+    """Map (rate, attempts, consecutive_failures) -> health_status.
+
+    See module docstring for the full rule precedence. Order matters:
+    the consecutive-failure trip is checked FIRST so it can override the
+    ``_MIN_SAMPLES`` gate (a fresh source failing its first 3 attempts
+    must page someone — that's the literal acceptance criterion of #23).
+    """
+    if consecutive_failures >= _CONSECUTIVE_BROKEN:
+        return _HEALTH_BROKEN
     if attempts < _MIN_SAMPLES:
         return _HEALTH_UNKNOWN
     if rate < _BROKEN_RATE:

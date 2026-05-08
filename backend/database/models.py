@@ -508,6 +508,11 @@ class Source(Base):
     avg_latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_successes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Issue #23: literal "3 consecutive failures → BROKEN" trigger. Lives
+    # alongside the rate-based threshold so a long-running healthy source
+    # (high cumulative success_rate) still trips when its last N calls all
+    # fail. Reset to 0 on the next successful scrape.
+    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Plugin-registry metadata (#197). Workers populate these fields via
