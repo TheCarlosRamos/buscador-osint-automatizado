@@ -22,6 +22,17 @@ _VALID_CPF = "11144477735"
 _VALID_INQUIRY = "0001-2026.0001.12345.0001"
 
 
+@pytest.mark.unit
+def test_get_dispatcher_default_is_none() -> None:
+    """The default dispatcher is None so the real fan-out runs (issue #256).
+
+    Pre-#256, this returned ``run_pipeline`` (the legacy single-payload ETL
+    stub) and bypassed ``_fan_out_to_scrapers`` in production. Tests that
+    need the legacy path inject a stub via ``app.dependency_overrides``.
+    """
+    assert get_dispatcher() is None
+
+
 @pytest.fixture
 def app_client() -> Iterator[tuple[TestClient, sessionmaker, User, list]]:
     engine = create_engine(

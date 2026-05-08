@@ -189,14 +189,16 @@ class TestEvidencePipelineHook:
             return _scraper_result_dict()
 
         async_result_mock = MagicMock(id="etl-chain-id-1")
-        with patch("src.queue.etl_tasks.run_pipeline", return_value=async_result_mock) as run_pipeline:
+        with patch.object(celery_app, "send_task", return_value=async_result_mock) as send_task:
             result = scraper.apply()
             assert result.status == "SUCCESS"
 
-            run_pipeline.assert_called_once()
-            call_arg = run_pipeline.call_args.args[0]
-            assert call_arg["search_id"] == 42
-            assert call_arg["source"] == "test_source"
+            send_task.assert_called_once()
+            assert send_task.call_args.args[0] == "src.queue.etl.run_pipeline"
+            assert send_task.call_args.kwargs["queue"] == "etl"
+            payload = send_task.call_args.kwargs["args"][0]
+            assert payload["search_id"] == 42
+            assert payload["source"] == "test_source"
 
         actions = [c.kwargs["action"] for c in patched_record_audit.call_args_list]
         assert "task.evidence_pipeline_dispatched" in actions
@@ -217,17 +219,15 @@ class TestEvidencePipelineHook:
             ]
 
         async_result_mock = MagicMock(id="etl-chain-id-list")
-        with patch("src.queue.etl_tasks.run_pipeline", return_value=async_result_mock) as run_pipeline:
+        with patch.object(celery_app, "send_task", return_value=async_result_mock) as send_task:
             result = scraper.apply()
             assert result.status == "SUCCESS"
 
-            assert run_pipeline.call_count == 2
-            assert [call.args[0]["source"] for call in run_pipeline.call_args_list] == ["alpha", "beta"]
+            assert send_task.call_count == 2
+            assert [call.kwargs["args"][0]["source"] for call in send_task.call_args_list] == ["alpha", "beta"]
 
         dispatched = [
-            c
-            for c in patched_record_audit.call_args_list
-            if c.kwargs["action"] == "task.evidence_pipeline_dispatched"
+            c for c in patched_record_audit.call_args_list if c.kwargs["action"] == "task.evidence_pipeline_dispatched"
         ]
         assert [c.kwargs["details"]["source"] for c in dispatched] == ["alpha", "beta"]
 
@@ -243,41 +243,39 @@ class TestEvidencePipelineHook:
             ]
 
         async_result_mock = MagicMock(id="etl-chain-id-mixed")
-        with patch("src.queue.etl_tasks.run_pipeline", return_value=async_result_mock) as run_pipeline:
+        with patch.object(celery_app, "send_task", return_value=async_result_mock) as send_task:
             result = scraper.apply()
             assert result.status == "SUCCESS"
 
-            # Only the valid ScraperResult dicts should be dispatched
-            assert run_pipeline.call_count == 2
-            assert [call.args[0]["source"] for call in run_pipeline.call_args_list] == ["gamma", "delta"]
+            # Only the valid ScraperResult-shaped dicts should be dispatched
+            assert send_task.call_count == 2
+            assert [call.kwargs["args"][0]["source"] for call in send_task.call_args_list] == ["gamma", "delta"]
 
         dispatched = [
-            c
-            for c in patched_record_audit.call_args_list
-            if c.kwargs["action"] == "task.evidence_pipeline_dispatched"
+            c for c in patched_record_audit.call_args_list if c.kwargs["action"] == "task.evidence_pipeline_dispatched"
         ]
         assert [c.kwargs["details"]["source"] for c in dispatched] == ["gamma", "delta"]
 
     def test_no_dispatch_for_non_scraper_retval(self, app_with_task, patched_record_audit):
         """Non-scraper tasks (health checks, retention purges) must NOT dispatch."""
-        _, task = app_with_task  # returns {"ok": True}
-        with patch("src.queue.etl_tasks.run_pipeline") as run_pipeline:
+        celery_app, task = app_with_task  # returns {"ok": True}
+        with patch.object(celery_app, "send_task") as send_task:
             result = task.apply(args=(False,))
             assert result.status == "SUCCESS"
-            run_pipeline.assert_not_called()
+            send_task.assert_not_called()
 
         actions = [c.kwargs["action"] for c in patched_record_audit.call_args_list]
         assert "task.evidence_pipeline_dispatched" not in actions
 
     def test_dispatch_failure_does_not_crash_task(self, app_with_task, patched_record_audit):
-        """If run_pipeline raises, the task still returns SUCCESS — alert via structlog."""
+        """If send_task raises, the task still returns SUCCESS — alert via structlog."""
         celery_app, _ = app_with_task
 
         @celery_app.task(base=BaseScraperTask, bind=True, name="scraper_with_broken_etl")
         def scraper(self):
             return _scraper_result_dict(source="broken_source")
 
-        with patch("src.queue.etl_tasks.run_pipeline", side_effect=RuntimeError("etl broker down")):
+        with patch.object(celery_app, "send_task", side_effect=RuntimeError("etl broker down")):
             result = scraper.apply()
             assert result.status == "SUCCESS"
 
@@ -294,9 +292,9 @@ class TestEvidencePipelineHook:
         task = celery_app.tasks["direct_failure_dispatch_check"]
         task.push_request(retries=0)
         try:
-            with patch("src.queue.etl_tasks.run_pipeline") as run_pipeline:
+            with patch.object(celery_app, "send_task") as send_task:
                 task.after_return("FAILURE", _scraper_result_dict(), "tid", (), {}, einfo=None)
-                run_pipeline.assert_not_called()
+                send_task.assert_not_called()
         finally:
             task.pop_request()
 
@@ -305,23 +303,25 @@ class TestEvidencePipelineHook:
 class TestDispatchEvidencePipelineHelper:
     """Drive the helper directly to cover the silent-skip branch."""
 
-    def test_validation_error_silent_skip(self):
-        with patch("src.queue.etl_tasks.run_pipeline") as run_pipeline:
-            _dispatch_evidence_pipeline(
-                task_name="not_a_scraper",
-                task_id="t1",
-                retval={"unrelated": "shape"},
-            )
-            run_pipeline.assert_not_called()
+    def test_non_scraper_retval_skipped(self):
+        """Dicts without the required scraper-result keys must NOT be dispatched."""
+        mock_task = MagicMock()
+        _dispatch_evidence_pipeline(
+            task=mock_task,
+            task_name="not_a_scraper",
+            task_id="t1",
+            retval={"unrelated": "shape"},
+        )
+        mock_task.app.send_task.assert_not_called()
 
     def test_unexpected_exception_logs_and_swallows(self):
-        with patch(
-            "src.queue.etl_tasks.run_pipeline",
-            side_effect=RuntimeError("broker offline"),
-        ):
-            # Must not raise.
-            _dispatch_evidence_pipeline(
-                task_name="scraper_x",
-                task_id="t2",
-                retval=_scraper_result_dict(),
-            )
+        """If send_task raises, the helper warns via structlog and returns."""
+        mock_task = MagicMock()
+        mock_task.app.send_task.side_effect = RuntimeError("broker offline")
+        # Must not raise.
+        _dispatch_evidence_pipeline(
+            task=mock_task,
+            task_name="scraper_x",
+            task_id="t2",
+            retval=_scraper_result_dict(),
+        )

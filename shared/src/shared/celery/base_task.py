@@ -89,46 +89,63 @@ def _record_task_audit(
         )
 
 
-def _dispatch_evidence_pipeline(*, task_name: str, task_id: str, retval: Any) -> None:
-    """Validate scraper result payloads and enqueue the ETL chain.
+# Required keys on a ScraperResult-shaped dict. We duck-type here in shared/
+# because workers don't have backend's ``src.etl.schemas`` on PYTHONPATH and
+# importing it would fail (issue #254). The receiving ``run_pipeline`` task
+# does the strict pydantic validation; this set just filters obvious non-
+# results (health-check counters, retention-purge return values, etc.) so
+# we don't dispatch garbage to the etl queue.
+_SCRAPER_RESULT_REQUIRED_KEYS = frozenset({"source", "source_url", "search_id"})
+
+# Registered task name on the backend Celery app — see
+# ``backend/src/queue/etl_tasks.py``. We send by name string so workers don't
+# need backend on PYTHONPATH.
+_ETL_PIPELINE_TASK_NAME = "src.queue.etl.run_pipeline"
+_ETL_PIPELINE_QUEUE = "etl"
+
+
+def _dispatch_evidence_pipeline(*, task: Task, task_name: str, task_id: str, retval: Any) -> None:
+    """Send the ETL pipeline task to the ``etl`` queue via the broker.
 
     Scraper plugins may return either a single ``ScraperResult``-shaped dict
-    or a list of them. A ValidationError means the item isn't a scraper result
-    — silently skip, those are common (health checks, retention purges, etc.).
-    Any other failure warns to structlog so real outages don't go unnoticed. In
-    a workers process the imports fail (backend not on path) — caught here.
+    or a list of them. We use ``task.app.send_task`` with the registered task
+    name so workers don't need backend's ``src/`` on PYTHONPATH (issue #254).
+    The receiving task lives on the backend Celery worker (issue #255).
+
+    Per-candidate failures don't poison the rest of the batch — each broker
+    send is isolated in its own try/except.
     """
-    try:
-        from pydantic import ValidationError  # noqa: PLC0415
-        from src.etl.schemas import ScraperResult  # noqa: PLC0415
-        from src.queue.etl_tasks import run_pipeline  # noqa: PLC0415
+    if isinstance(retval, dict):
+        candidates = [retval]
+    elif isinstance(retval, list):
+        candidates = [item for item in retval if isinstance(item, dict)]
+    else:
+        return
 
-        if isinstance(retval, dict):
-            candidates = [retval]
-        elif isinstance(retval, list):
-            candidates = [item for item in retval if isinstance(item, dict)]
-        else:
-            return
-
-        for candidate in candidates:
-            try:
-                ScraperResult.model_validate(candidate)
-            except ValidationError:
-                continue
-
-            async_result = run_pipeline(candidate)
-            _record_task_audit(
+    for candidate in candidates:
+        # Skip obvious non-results without dispatching.
+        if not _SCRAPER_RESULT_REQUIRED_KEYS.issubset(candidate.keys()):
+            continue
+        try:
+            async_result = task.app.send_task(
+                _ETL_PIPELINE_TASK_NAME,
+                args=[candidate],
+                queue=_ETL_PIPELINE_QUEUE,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "evidence_pipeline_dispatch_failed",
                 task_name=task_name,
                 task_id=task_id,
-                action="task.evidence_pipeline_dispatched",
-                details={"etl_chain_id": async_result.id, "source": candidate.get("source")},
+                source=candidate.get("source"),
+                error=str(exc),
             )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "evidence_pipeline_dispatch_failed",
+            continue
+        _record_task_audit(
             task_name=task_name,
             task_id=task_id,
-            error=str(exc),
+            action="task.evidence_pipeline_dispatched",
+            details={"etl_chain_id": async_result.id, "source": candidate.get("source")},
         )
 
 
@@ -210,7 +227,7 @@ class BaseScraperTask(Task):
         )
 
         if status == "SUCCESS":
-            _dispatch_evidence_pipeline(task_name=self.name, task_id=task_id, retval=retval)
+            _dispatch_evidence_pipeline(task=self, task_name=self.name, task_id=task_id, retval=retval)
 
     def on_retry(self, exc: Exception, task_id: str, args: tuple, kwargs: dict, einfo: Any) -> None:
         """Log retry attempt."""
