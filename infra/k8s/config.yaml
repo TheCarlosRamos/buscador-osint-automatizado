@@ -2,6 +2,11 @@ kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 networking:
   ipFamily: ipv4
+  # kindnet (CNI default do kind) NÃO aplica NetworkPolicy — ele apenas
+  # roteia. Desabilitamos pra instalar Cilium no bootstrap (ver README), que
+  # de fato enforce o default-deny + allow-list deste repo. Sem isso, todas
+  # as NetworkPolicies do base/networkpolicies/ ficam decorativas.
+  disableDefaultCNI: true
 nodes:
   - role: control-plane
     kubeadmConfigPatches:

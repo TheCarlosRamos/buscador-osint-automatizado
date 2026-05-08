@@ -30,36 +30,56 @@ infra/k8s/
 ## Bootstrap
 
 ```bash
-# 1) cluster
+# 1) cluster (kindnet desabilitado — Cilium entra a seguir)
 kind create cluster --config infra/k8s/config.yaml --name osint
 
-# 2) ingress-nginx (kind-flavored)
+# 2) Cilium (CNI que enforce NetworkPolicy — sem ele o default-deny vira
+#    decoração). Versão pinada pra reproduzibilidade.
+helm repo add cilium https://helm.cilium.io/ && helm repo update
+helm install cilium cilium/cilium --version 1.16.5 \
+  --namespace kube-system \
+  --set image.pullPolicy=IfNotPresent \
+  --set ipam.mode=kubernetes
+kubectl -n kube-system rollout status ds/cilium --timeout=300s
+kubectl wait --for=condition=Ready node --all --timeout=180s
+
+# 3) ingress-nginx (kind-flavored)
 kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
 kubectl wait --namespace ingress-nginx \
   --for=condition=ready pod -l app.kubernetes.io/component=controller \
   --timeout=180s
 
-# 3) KEDA (autoscale por LLEN da fila)
+# 4) KEDA (autoscale por LLEN da fila)
 helm repo add kedacore https://kedacore.github.io/charts && helm repo update
 helm install keda kedacore/keda --namespace keda --create-namespace --wait
 
-# 4) build das imagens (do root do repo)
+# 5) build das imagens (do root do repo)
 docker build -t osint/backend:dev        -f backend/Dockerfile .
 docker build -t osint/workers:dev        -f workers/Dockerfile .
 docker build -t osint/workers-headed:dev -f workers/Dockerfile.headed .
 docker build -t osint/frontend:dev       frontend
 
-# 5) carrega no containerd do kind
+# 6) carrega no containerd do kind
 kind load docker-image \
   osint/backend:dev osint/workers:dev osint/workers-headed:dev osint/frontend:dev \
   --name osint
 
-# 6) aplica os manifestos
-kubectl apply -k infra/k8s/overlays/kind
+# 7) aplica os manifestos (configMapGenerator lê arquivos fora da base/,
+#    então precisa do --load-restrictor=LoadRestrictionsNone)
+kustomize build --load-restrictor=LoadRestrictionsNone infra/k8s/overlays/kind \
+  | kubectl apply -f -
 
-# 7) hosts (uma vez só)
+# 8) hosts (uma vez só)
 echo "127.0.0.1 osint.local" | sudo tee -a /etc/hosts
 ```
+
+> **Sanity check do enforcement:** depois de subir, tente alcançar postgres
+> de um worker — deve dar timeout (workers não têm egress pra postgres).
+> ```bash
+> kubectl -n osint exec deploy/workers -- \
+>   sh -c 'timeout 3 bash -c "</dev/tcp/postgres/5432" && echo OPEN || echo BLOCKED'
+> # esperado: BLOCKED
+> ```
 
 > O kind expõe o ingress em **8080/8443** no host (8080→80, 8443→443) pra
 > não conflitar com nginx local ou outros stacks Docker. Por isso o acesso é
@@ -106,7 +126,6 @@ kubectl -n osint get scaledobject workers -o yaml | grep -A5 status
 - **Vault em dev-mode** — sem unseal/Raft. Em prod: StatefulSet 3 réplicas + auto-unseal.
 - **SeaweedFS single-node** — em prod: master + N volume + N filer separados.
 - **Wazuh SIEM** não está incluído (pesado pra kind). Aplicar via overlay opcional `overlays/kind-with-siem/` (futuro).
-- **NetworkPolicy** depende de CNI que suporte (Cilium, Calico). O kind default usa kindnet, que **não** aplica NetworkPolicy. Se precisar enforcement real, recriar com `--config infra/k8s/config.yaml` apontando pra Cilium (instruções em `https://docs.cilium.io/en/stable/installation/kind/`).
 
 ## Comandos úteis no dia-a-dia
 

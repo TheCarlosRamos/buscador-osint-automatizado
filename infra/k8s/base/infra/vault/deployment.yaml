@@ -12,6 +12,10 @@ spec:
   selector:
     matchLabels:
       app: vault
+  # Recreate é correto pra Vault em dev-mode (storage in-memory, single
+  # replica). ATENÇÃO: qualquer `kubectl rollout restart deploy/vault` ou
+  # `kubectl delete pod -l app=vault` apaga TODOS os secrets — em dev é OK,
+  # em prod usar StatefulSet com Raft + auto-unseal.
   strategy:
     type: Recreate
   template:

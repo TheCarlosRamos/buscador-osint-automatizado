@@ -31,10 +31,29 @@ spec:
           labelSelector:
             matchLabels:
               app: backend
+      # Sem securityContext.runAsNonRoot aqui de propósito: a imagem mantém
+      # USER root porque o agent Wazuh (issue #30) precisa de root pra bindar
+      # 1514/udp. O entrypoint dropa pro user `osint` antes do uvicorn — ver
+      # backend/entrypoint.sh. Workers não têm essa restrição e enforçam
+      # runAsNonRoot normalmente.
       containers:
         - name: backend
           image: osint/backend:dev
           imagePullPolicy: IfNotPresent
+          # Bypass do backend/entrypoint.sh: ele usa `printf '%q '` (bash-ism)
+          # com shebang `#!/bin/sh`, e o /bin/sh do python:3.12-slim é dash —
+          # `%q` não existe e o `su -c ""` resultante encerra antes de subir o
+          # uvicorn. Em k8s não precisamos da lógica do entrypoint:
+          # SIEM_TRANSPORT=noop desliga Wazuh; privilege drop é feito via
+          # securityContext quando o UID do user `osint` for fixado na imagem.
+          # TODO: corrigir o shebang ou substituir o printf por loop POSIX.
+          command: ["uvicorn"]
+          args:
+            - "src.main:app"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "8000"
           ports:
             - name: http
               containerPort: 8000

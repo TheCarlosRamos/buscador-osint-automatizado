@@ -3,8 +3,13 @@ kind: Kustomization
 
 namespace: osint
 
-commonLabels:
-  app.kubernetes.io/part-of: osint
+# `commonLabels` foi deprecado em Kustomize v5 — `labels` com
+# includeSelectors:false adiciona o label sem mexer nos selectors dos
+# Deployment/StatefulSet (que dependem só de `app: <name>`).
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: osint
+    includeSelectors: false
 
 resources:
   - namespace.yaml
@@ -13,11 +18,9 @@ resources:
   - networkpolicies/default-deny.yaml
   - networkpolicies/workers-egress.yaml
   - networkpolicies/backend-allow.yaml
-  - infra/redis/configmap.yaml
   - infra/redis/statefulset.yaml
   - infra/redis/service.yaml
   - infra/redis/pdb.yaml
-  - infra/postgres/init-configmap.yaml
   - infra/postgres/statefulset.yaml
   - infra/postgres/service.yaml
   - infra/postgres/pdb.yaml
@@ -43,3 +46,20 @@ resources:
   - workers/scaledobject-workers-headed.yaml
   - frontend/deployment.yaml
   - frontend/service.yaml
+
+# ConfigMaps gerados a partir dos arquivos canônicos do compose, pra evitar
+# drift entre os dois ambientes. Os paths são relativos a esta kustomization
+# (infra/k8s/base/) e ficam fora da raiz, exigindo
+# `kustomize build --load-restrictor=LoadRestrictionsNone` (ver README).
+generatorOptions:
+  # Sem o sufixo de hash o nome bate com o referenciado nos statefulsets
+  # (redis-config, postgres-init).
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: redis-config
+    files:
+      - redis.conf=../../redis/redis.conf
+  - name: postgres-init
+    files:
+      - 01_init_roles.sh=../../../backend/database/init_roles.sh
+      - init_roles.sql=../../../backend/database/init_roles.sql
