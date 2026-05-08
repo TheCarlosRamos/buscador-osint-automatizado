@@ -122,6 +122,7 @@ class TestUpdateTelemetriaFonte:
         assert row.avg_latency_ms == 120
         # 1 sample < _MIN_SAMPLES (5) — health stays UNKNOWN.
         assert row.health_status == "UNKNOWN"
+        assert row.consecutive_failures == 0
         assert row.last_check_at is not None
 
     def test_running_mean_latency(self, db: Session) -> None:
@@ -147,32 +148,100 @@ class TestUpdateTelemetriaFonte:
     def test_transitions_degraded_when_below_50_pct(self, db: Session) -> None:
         row = create_fonte(db, {"name": "wobbly", "type": "api"})
 
-        # 5 attempts: 2 successes -> rate 0.40 (< 0.50, >= 0.20) -> DEGRADED.
-        for sucesso in (True, True, False, False, False):
+        # 5 attempts, 2 successes -> rate 0.40 (< 0.50, >= 0.20) -> DEGRADED.
+        # Sequence is interleaved so the consecutive-failure counter never
+        # reaches _CONSECUTIVE_BROKEN — otherwise issue #23's fast-trip would
+        # short-circuit to BROKEN before the rate rule got a chance to run.
+        for sucesso in (True, False, False, True, False):
             update_telemetria_fonte(db, row.id, sucesso=sucesso, tempo_ms=50)
 
         assert row.success_rate == 0.4
+        assert row.consecutive_failures == 1
         assert row.health_status == "DEGRADED"
 
     def test_transitions_broken_when_below_20_pct(self, db: Session) -> None:
         row = create_fonte(db, {"name": "down", "type": "api"})
 
-        # 10 attempts, 1 success -> rate 0.10 -> BROKEN.
+        # 10 attempts, 1 success -> rate 0.10 -> BROKEN. (Either rule alone
+        # is sufficient here: the cumulative rate drops below _BROKEN_RATE
+        # AND the run of failures crosses _CONSECUTIVE_BROKEN — both signals
+        # converge on the same state, which is the expected steady-state
+        # behaviour for a hard-down source.)
         for i in range(10):
             update_telemetria_fonte(db, row.id, sucesso=(i == 0), tempo_ms=50)
 
         assert row.success_rate == 0.1
         assert row.health_status == "BROKEN"
 
+    def test_three_consecutive_failures_trip_broken_on_long_running_healthy_source(self, db: Session) -> None:
+        # Issue #23 acceptance criterion: "3 consecutive failures → BROKEN".
+        # The long-running source case is the one the previous rate-only
+        # rule got wrong — a high cumulative success_rate (~0.97) masks a
+        # fresh outage. The consecutive-failure counter must trip BROKEN
+        # regardless of how good the cumulative rate looks.
+        row = create_fonte(db, {"name": "google", "type": "engine"})
+        for _ in range(100):
+            update_telemetria_fonte(db, row.id, sucesso=True, tempo_ms=50)
+        assert row.health_status == "ACTIVE"
+        assert row.success_rate == 1.0
+
+        update_telemetria_fonte(db, row.id, sucesso=False, tempo_ms=50, motivo_falha="HTTP 503")
+        assert row.health_status == "ACTIVE"  # 1 in a row — still healthy
+        update_telemetria_fonte(db, row.id, sucesso=False, tempo_ms=50, motivo_falha="HTTP 503")
+        assert row.health_status == "ACTIVE"  # 2 in a row — still healthy
+        update_telemetria_fonte(db, row.id, sucesso=False, tempo_ms=50, motivo_falha="HTTP 503")
+
+        assert row.consecutive_failures == 3
+        assert row.health_status == "BROKEN"
+        # The cumulative rate is still well above the rate threshold —
+        # only the consecutive-count rule could have produced this trip.
+        assert row.success_rate is not None and row.success_rate > 0.95
+
+    def test_three_consecutive_failures_trip_broken_on_brand_new_source(self, db: Session) -> None:
+        # The fast-trip rule overrides _MIN_SAMPLES by design (see service
+        # docstring). A brand-new source whose first 3 attempts all fail is
+        # exactly the case the acceptance criterion is trying to catch —
+        # waiting for 5 samples before alerting would be operationally wrong.
+        row = create_fonte(db, {"name": "fresh-dead", "type": "api"})
+
+        for _ in range(3):
+            update_telemetria_fonte(db, row.id, sucesso=False, tempo_ms=50)
+
+        assert row.total_attempts == 3
+        assert row.consecutive_failures == 3
+        assert row.health_status == "BROKEN"
+
+    def test_success_resets_consecutive_failure_counter(self, db: Session) -> None:
+        # The counter measures consecutive failures, not lifetime failures —
+        # one success must reset it so a flaky source that recovers doesn't
+        # accumulate a phantom run across days of intermittent calls.
+        row = create_fonte(db, {"name": "flaky", "type": "api"})
+
+        update_telemetria_fonte(db, row.id, sucesso=False, tempo_ms=50)
+        update_telemetria_fonte(db, row.id, sucesso=False, tempo_ms=50)
+        assert row.consecutive_failures == 2
+
+        update_telemetria_fonte(db, row.id, sucesso=True, tempo_ms=50)
+        assert row.consecutive_failures == 0
+
+        update_telemetria_fonte(db, row.id, sucesso=False, tempo_ms=50)
+        update_telemetria_fonte(db, row.id, sucesso=False, tempo_ms=50)
+        # 2 fresh failures — still under the 3-trip — must NOT be BROKEN
+        # despite there being 4 total failures in the row's history.
+        assert row.consecutive_failures == 2
+        assert row.health_status != "BROKEN"
+
     def test_stays_unknown_below_min_samples_even_on_failure(self, db: Session) -> None:
         # Single failure at attempt #1 must not flip the row to BROKEN —
-        # the threshold logic requires _MIN_SAMPLES samples first.
+        # 1 < _CONSECUTIVE_BROKEN (3) so the fast-trip doesn't fire, and
+        # 1 < _MIN_SAMPLES (5) so the rate rule doesn't run either.
         row = create_fonte(db, {"name": "lone-fail", "type": "api"})
 
         update_telemetria_fonte(db, row.id, sucesso=False, tempo_ms=50)
 
         assert row.health_status == "UNKNOWN"
         assert row.success_rate == 0.0
+        assert row.consecutive_failures == 1
 
     def test_rejects_negative_latency(self, db: Session) -> None:
         row = create_fonte(db, {"name": "x", "type": "api"})
