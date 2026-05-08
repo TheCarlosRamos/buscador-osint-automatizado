@@ -20,7 +20,7 @@ Supports CPF, ``requires_role="SUPERVISOR"``, ``needs_browser=True``.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import quote_plus, unquote
 
 import structlog
 
@@ -77,7 +77,10 @@ class GoogleScraper(BaseScraper):
         render = getattr(self.http_client, "render", None)
         if render is None:
             return []
-        url = f"{_SEARCH_URL}?q={q}&hl=pt-BR&num=10"
+        # quote_plus para escapar `&`, `?`, `=`, espaços etc. — sem isso, um
+        # termo como "Maria & Silva" quebra a query string. No path do
+        # requests acima isso é resolvido pelo `params=` automaticamente.
+        url = f"{_SEARCH_URL}?q={quote_plus(q)}&hl=pt-BR&num=10"
         try:
             html = render(url)
         except Exception as exc:  # noqa: BLE001

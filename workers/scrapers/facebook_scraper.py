@@ -15,7 +15,7 @@ through Chromium and parse the rendered DOM.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 import structlog
 
@@ -69,8 +69,9 @@ class FacebookScraper(BaseScraper):
 
         # DDG's HTML endpoint accepts the query as a GET param too —
         # that's the form Playwright can navigate to without needing a
-        # POST round-trip.
-        url = f"{_DDG_URL}?q=site%3Afacebook.com+{value.replace(' ', '+')}"
+        # POST round-trip. quote_plus escapa `&`, `?`, `=` etc. — um simples
+        # `replace(' ', '+')` não cobre esses casos e quebra a query.
+        url = f"{_DDG_URL}?q=site%3Afacebook.com+{quote_plus(value)}"
         try:
             html = render(url)
         except Exception as exc:  # noqa: BLE001
