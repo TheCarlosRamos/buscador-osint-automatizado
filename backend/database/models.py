@@ -285,7 +285,21 @@ class User(Base):
         # Same enforcement model as ``role`` above (#125). DB column stays
         # VARCHAR(32); SQLAlchemy validates writes against the enum at the
         # application boundary, regardless of caller.
-        SAEnum(UserStatus, native_enum=False, length=32, create_constraint=False, validate_strings=True),
+        #
+        # ``values_callable`` is required because ``UserStatus`` enum values
+        # are lowercase ("active") while names are uppercase ("ACTIVE"). By
+        # default SAEnum compares persisted strings against names — see #257
+        # for the LookupError that pattern produced. With values_callable,
+        # SAEnum uses values for both write and read, so ``"active"`` round-
+        # trips correctly.
+        SAEnum(
+            UserStatus,
+            native_enum=False,
+            length=32,
+            create_constraint=False,
+            validate_strings=True,
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+        ),
         nullable=False,
         default=UserStatus.ACTIVE.value,
         server_default=UserStatus.ACTIVE.value,
