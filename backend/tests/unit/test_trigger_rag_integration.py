@@ -1,12 +1,14 @@
 """Unit tests for the ``trigger_rag_ingestion`` Celery task edge cases.
 
 Covers skip/dispatch/failure paths with mocked DB and enqueue dependencies.
+
+Note: ``trigger_rag_ingestion`` is a ``bind=True`` Celery task, so calling
+``trigger_rag_ingestion(load_result)`` automatically injects ``self`` as the
+task instance. We do NOT pass a mock_task as the first argument — that would
+shift the argument positions and test the wrong codepath.
 """
 
 from __future__ import annotations
-
-from datetime import UTC, datetime
-from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy import create_engine
@@ -39,8 +41,7 @@ class TestTriggerRAGIngestion:
 
         monkeypatch.setattr("src.queue.etl_tasks._get_publisher", lambda: None)
 
-        mock_task = MagicMock()
-        result = trigger_rag_ingestion(mock_task, {
+        result = trigger_rag_ingestion({
             "inquiry_id": 1,
             "rag_scraps": [{"id": "s1", "text": "t"}],
         })
@@ -54,8 +55,7 @@ class TestTriggerRAGIngestion:
 
         monkeypatch.setattr("src.queue.etl_tasks._get_publisher", lambda: None)
 
-        mock_task = MagicMock()
-        result = trigger_rag_ingestion(mock_task, {
+        result = trigger_rag_ingestion({
             "search_id": 1,
             "rag_scraps": [{"id": "s1", "text": "t"}],
         })
@@ -69,8 +69,7 @@ class TestTriggerRAGIngestion:
 
         monkeypatch.setattr("src.queue.etl_tasks._get_publisher", lambda: None)
 
-        mock_task = MagicMock()
-        result = trigger_rag_ingestion(mock_task, {
+        result = trigger_rag_ingestion({
             "search_id": 1,
             "inquiry_id": 1,
             "rag_scraps": [],
@@ -92,8 +91,7 @@ class TestTriggerRAGIngestion:
         celery_app.conf.task_always_eager = True
 
         try:
-            mock_task = MagicMock()
-            result = trigger_rag_ingestion(mock_task, {
+            result = trigger_rag_ingestion({
                 "search_id": 1,
                 "inquiry_id": 1,
                 "rag_scraps": [{"id": "s1", "text": "t"}],
@@ -132,9 +130,11 @@ class TestTriggerRAGIngestion:
 
         monkeypatch.setattr("src.queue.etl_tasks._enqueue_rag_ingestion", _fake_enqueue)
 
+        logger_mock = MagicMock()
+        monkeypatch.setattr("src.queue.etl_tasks.logger", logger_mock)
+
         try:
-            mock_task = MagicMock()
-            result = trigger_rag_ingestion(mock_task, {
+            result = trigger_rag_ingestion({
                 "search_id": 10,
                 "inquiry_id": 5,
                 "rag_scraps": [{"id": "s1", "text": "Ana Silva"}],
@@ -148,6 +148,14 @@ class TestTriggerRAGIngestion:
             assert dispatched[0]["alvo_id"] == "search_10"
             assert dispatched[0]["inquiry_id"] == "5"
             assert dispatched[0]["search_id"] == 10
+
+            # Verify telemetry log for payload size
+            logger_mock.info.assert_any_call(
+                "dispatching_rag_ingestion",
+                search_id=10,
+                scrap_count=1,
+                payload_size_bytes=mock.ANY,
+            )
 
             # Verify audit row
             session = sqlite_session()
@@ -177,8 +185,7 @@ class TestTriggerRAGIngestion:
         monkeypatch.setattr("src.queue.etl_tasks._enqueue_rag_ingestion", _broken_enqueue)
 
         try:
-            mock_task = MagicMock()
-            result = trigger_rag_ingestion(mock_task, {
+            result = trigger_rag_ingestion({
                 "search_id": 1,
                 "inquiry_id": 1,
                 "rag_scraps": [{"id": "s1", "text": "t"}],
@@ -200,8 +207,7 @@ class TestTriggerRAGIngestion:
         celery_app.conf.task_always_eager = True
 
         try:
-            mock_task = MagicMock()
-            result = trigger_rag_ingestion(mock_task, {
+            result = trigger_rag_ingestion({
                 "search_id": 1,
                 "inquiry_id": 1,
                 "rag_scraps": [{"id": "s1", "text": "big payload" * 100}],

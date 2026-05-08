@@ -498,6 +498,13 @@ def _enqueue_rag_ingestion(
 
 
 def _record_rag_trigger_audit(search_id: int, action: str, details: dict[str, Any]) -> None:
+    """Record audit logs for RAG ingestion triggers.
+
+    Note: This opens a fresh SessionLocal() per call, which is appropriate
+    because the trigger runs once at the end of the ETL chain. If this is
+    ever repurposed to run inside a loop, it should accept a session object
+    instead to avoid connection churn.
+    """
     session = SessionLocal()
     try:
         record_audit(
@@ -538,6 +545,9 @@ def trigger_rag_ingestion(self, load_result: dict[str, Any]) -> dict[str, Any]:
     This task is intentionally best-effort: Qdrant/Ollama/embedding outages
     must not undo the ETL load or the chain-of-custody records that already
     committed. Operators get an audit row either way.
+
+    Any errors encountered during dispatch are truncated to 512 characters
+    in the audit payload to prevent unbounded storage usage on stack traces.
     """
     search_id = load_result.get("search_id")
     inquiry_id = load_result.get("inquiry_id")
@@ -573,6 +583,15 @@ def trigger_rag_ingestion(self, load_result: dict[str, Any]) -> dict[str, Any]:
         return _rag_trigger_output(load_result, rag_scrap_count=len(rag_scraps), rag_ingestion=result)
 
     try:
+        import sys
+        payload_size_bytes = sys.getsizeof(str(rag_scraps))
+        logger.info(
+            "dispatching_rag_ingestion",
+            search_id=search_id,
+            scrap_count=len(rag_scraps),
+            payload_size_bytes=payload_size_bytes,
+        )
+
         async_result = _enqueue_rag_ingestion(
             alvo_id=alvo_id,
             scraps=rag_scraps,

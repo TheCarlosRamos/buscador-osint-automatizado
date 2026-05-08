@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any
 
 _RAG_TEXT_KEYS: frozenset[str] = frozenset(
@@ -35,9 +36,18 @@ _RAG_TEXT_KEYS: frozenset[str] = frozenset(
         "link",
     }
 )
-_RAG_MAX_FIELD_TEXT = 4000
+_RAG_MAX_FIELD_TEXT = 2000
 _SENSITIVE_FIELD_KEYS: frozenset[str] = frozenset({"cpf", "cpfs", "cnpj", "cnpjs"})
 _SENSITIVE_INTENT_TYPES: frozenset[str] = frozenset({"CPF", "CNPJ"})
+
+# Regex patterns for CPF and CNPJ in free-text, with or without formatting.
+# CPF: 000.000.000-00 or 00000000000 (exactly 11 digits)
+# CNPJ: 00.000.000/0000-00 or 00000000000000 (exactly 14 digits)
+_CPF_PATTERN = re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b")
+_CPF_RAW_PATTERN = re.compile(r"(?<!\d)\d{11}(?!\d)")
+_CNPJ_PATTERN = re.compile(r"\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b")
+_CNPJ_RAW_PATTERN = re.compile(r"(?<!\d)\d{14}(?!\d)")
+_REDACTED = "[REDACTED]"
 
 
 def rag_alvo_id(search_id: int) -> str:
@@ -71,6 +81,8 @@ def build_rag_scrap_from_etl_state(
         return None
 
     text = "\n".join(lines)
+    text = _scrub_sensitive_patterns(text)
+    
     source = state.get("source") or "unknown"
     source_url = state.get("source_url") or ""
     key_material = json.dumps(
@@ -177,3 +189,18 @@ def _dedupe_keep_order(values: list[str]) -> list[str]:
         seen.add(value)
         deduped.append(value)
     return deduped
+
+
+def _scrub_sensitive_patterns(text: str) -> str:
+    """Redact CPF/CNPJ-shaped substrings from free-text fields.
+
+    Applies after key-based filtering so that values like
+    ``"Contato: CPF 123.456.789-00"`` in a ``text`` field are also sanitised.
+    Both formatted (``123.456.789-00``) and raw (``12345678900``) forms
+    are matched.
+    """
+    text = _CPF_PATTERN.sub(_REDACTED, text)
+    text = _CNPJ_PATTERN.sub(_REDACTED, text)
+    text = _CNPJ_RAW_PATTERN.sub(_REDACTED, text)
+    text = _CPF_RAW_PATTERN.sub(_REDACTED, text)
+    return text

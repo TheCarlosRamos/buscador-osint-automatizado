@@ -150,6 +150,51 @@ class TestETLToRAGFullFlow:
             assert "12345678909" not in point.payload["text"]
             assert "12345678000199" not in point.payload["text"]
 
+    def test_etl_to_rag_lgpd_freetext_scrubbing(self, etl_rag_pipeline_components):
+        """CPF/CNPJ embedded inside text values MUST be redacted in Qdrant.
+
+        This covers the gap where a scraper returns
+        ``{"text": "CPF 123.456.789-00 do servidor"}`` — the *key* is 'text'
+        (a valid RAG text key), but the *value* contains a sensitive pattern
+        that the key-based filter alone would miss.
+        """
+        state = {
+            "search_id": 30,
+            "inquiry_id": 30,
+            "source": "dodf",
+            "source_url": "https://example.com/dodf/2",
+            "scraped_at": "2026-04-20T12:00:00",
+            "raw_payload": {
+                "text": "Servidor João com CPF 123.456.789-00 e CNPJ 12.345.678/0001-99.",
+                "name": "João Silva",
+            },
+            "persons": [],
+        }
+        components = etl_rag_pipeline_components
+
+        scrap = build_rag_scrap_from_etl_state(state, evidence_ids=[], person_ids=[])
+        assert scrap is not None
+        # Adapter-level check
+        assert "123.456.789-00" not in scrap["text"]
+        assert "12.345.678/0001-99" not in scrap["text"]
+        assert "[REDACTED]" in scrap["text"]
+
+        alvo_id = rag_alvo_id(state["search_id"])
+        collection_name = f"test_lgpd_freetext_{os.urandom(4).hex()}"
+
+        chunks = components["chunker"].chunk_all([scrap], alvo_id)
+        enriched = components["extractor"].enrich_chunks(chunks)
+        with_emb = components["embedder"].generate_embeddings(enriched)
+        components["indexer"].index_chunks(with_emb, collection_name, "30", components["embedder"].vector_size)
+
+        points, _ = components["qdrant_client"].scroll(
+            collection_name=collection_name, limit=100, with_payload=True
+        )
+        for point in points:
+            assert "123.456.789-00" not in point.payload["text"]
+            assert "12.345.678/0001-99" not in point.payload["text"]
+            assert "João" in point.payload["text"]  # Safe content preserved
+
     def test_etl_to_rag_empty_persons_with_text(self, etl_rag_pipeline_components):
         """Empty persons list but raw_payload has text → still generates scrap and indexes."""
         state = {

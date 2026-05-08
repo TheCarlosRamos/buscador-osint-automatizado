@@ -11,7 +11,7 @@ from src.rag.config import settings
 from src.rag.db.qdrant_client import get_qdrant_client
 from src.rag.services.inference.engine import MAX_CHUNKS_PER_INFERENCE, LinkInferenceEngine
 from src.rag.services.llm import DEFAULT_PROJECT_OBJECTIVE, OllamaExplainer
-from src.rag.services.utils import first_present, source_attribution as build_source_attribution
+from src.rag.services.utils import first_present, source_attribution
 
 logger = structlog.get_logger(__name__)
 
@@ -276,19 +276,19 @@ class DossieCompiler:
     def _postagem_from_chunk(self, chunk: dict[str, Any]) -> dict[str, Any]:
         metadata = chunk.get("metadata") or {}
         text = _compact_text(chunk.get("text") or "")
-        source_attribution = build_source_attribution(chunk)
+        chunk_attribution = source_attribution(chunk)
         return {
             "chunk_id": chunk.get("chunk_id"),
             "source_id": chunk.get("source_id"),
             "source_type": chunk.get("source_type"),
             "fonte": chunk.get("fonte"),
-            "usuario_rede_social": source_attribution["usuario"],
+            "usuario_rede_social": chunk_attribution["usuario"],
             "data": _normalize_date(chunk.get("data_criacao")),
             "url": first_present(metadata.get("url"), metadata.get("source_url"), metadata.get("link")),
             "titulo": first_present(metadata.get("title"), metadata.get("titulo"), metadata.get("profile")),
             "texto": text,
             "entidades": _serialize_entities(chunk.get("entities", [])),
-            "source_attribution": source_attribution,
+            "source_attribution": chunk_attribution,
         }
 
     async def _explain_post(self, *, alvo_id: str, chunk: dict[str, Any], objective: str) -> dict[str, Any]:
@@ -311,7 +311,7 @@ class DossieCompiler:
                     "consulte o texto coletado e seus metadados."
                 ),
                 "source_chunk_ids": [chunk.get("chunk_id")] if chunk.get("chunk_id") else [],
-                "source_attribution": chunk.get("source_attribution") or build_source_attribution(chunk),
+                "source_attribution": chunk.get("source_attribution") or source_attribution(chunk),
                 "error": exc.__class__.__name__,
             }
 

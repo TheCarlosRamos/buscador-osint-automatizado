@@ -14,6 +14,7 @@ import pytest
 from src.rag.services.ingestion.etl_adapter import (
     _collect_rag_text_fields,
     _person_lines_for_rag,
+    _scrub_sensitive_patterns,
     build_rag_scrap_from_etl_state,
     rag_alvo_id,
 )
@@ -139,6 +140,76 @@ class TestLGPDFiltering:
         assert "12345678909" not in scrap["text"]
         assert "title: Busca por CPF" in scrap["text"]
 
+    def test_build_rag_scrap_scrubs_cpf_in_free_text(self):
+        """CPF embedded in a text field (e.g. 'Contato: CPF 123.456.789-00')
+        must be redacted even though the key is 'text', not 'cpf'."""
+        state = {
+            "search_id": 1,
+            "source": "dodf",
+            "source_url": "https://example.com/dodf/1",
+            "scraped_at": "2026-01-01T00:00:00",
+            "raw_payload": {
+                "text": "Contato: CPF 123.456.789-00 do servidor João.",
+            },
+            "persons": [],
+        }
+        scrap = build_rag_scrap_from_etl_state(state, evidence_ids=[], person_ids=[])
+
+        assert scrap is not None
+        assert "123.456.789-00" not in scrap["text"]
+        assert "[REDACTED]" in scrap["text"]
+        assert "servidor João" in scrap["text"]
+
+    def test_build_rag_scrap_scrubs_cnpj_in_free_text(self):
+        """CNPJ embedded in free text must be redacted."""
+        state = {
+            "search_id": 1,
+            "source": "jusbrasil",
+            "source_url": "https://example.com/jusbrasil/1",
+            "scraped_at": "2026-01-01T00:00:00",
+            "raw_payload": {
+                "text": "Empresa com CNPJ 12.345.678/0001-99 registrada.",
+            },
+            "persons": [],
+        }
+        scrap = build_rag_scrap_from_etl_state(state, evidence_ids=[], person_ids=[])
+
+        assert scrap is not None
+        assert "12.345.678/0001-99" not in scrap["text"]
+        assert "[REDACTED]" in scrap["text"]
+
+    def test_build_rag_scrap_scrubs_raw_cpf_digits_in_text(self):
+        """11-digit raw CPF (no formatting) embedded in text must be redacted."""
+        state = {
+            "search_id": 1,
+            "source": "dodf",
+            "source_url": "https://example.com/dodf/1",
+            "scraped_at": "2026-01-01T00:00:00",
+            "raw_payload": {
+                "text": "CPF informado: 12345678909 para cadastro.",
+            },
+            "persons": [],
+        }
+        scrap = build_rag_scrap_from_etl_state(state, evidence_ids=[], person_ids=[])
+
+        assert scrap is not None
+        assert "12345678909" not in scrap["text"]
+        assert "[REDACTED]" in scrap["text"]
+
+    def test_scrub_sensitive_patterns_preserves_safe_text(self):
+        """Text without CPF/CNPJ patterns passes through unchanged."""
+        safe = "João Silva mora em Brasília e trabalha na Empresa X."
+        assert _scrub_sensitive_patterns(safe) == safe
+
+    def test_scrub_sensitive_patterns_handles_multiple(self):
+        """Multiple CPFs/CNPJs in the same string are all redacted."""
+        text = "CPF 123.456.789-00 e CNPJ 12.345.678/0001-99 e outro CPF 987.654.321-00."
+        result = _scrub_sensitive_patterns(text)
+        assert "123.456.789-00" not in result
+        assert "12.345.678/0001-99" not in result
+        assert "987.654.321-00" not in result
+        assert result.count("[REDACTED]") == 3
+
 
 @pytest.mark.unit
 class TestPersonLines:
@@ -210,7 +281,7 @@ class TestTextCollection:
         assert len(title_lines) == 2  # "title: Same text" and "titulo: Same text"
 
     def test_build_rag_scrap_truncates_long_text(self):
-        """Fields longer than 4000 chars are truncated."""
+        """Fields longer than 2000 chars are truncated to protect the broker payload."""
         long_text = "A" * 5000
         state = {
             "search_id": 1,
@@ -223,8 +294,8 @@ class TestTextCollection:
         scrap = build_rag_scrap_from_etl_state(state, evidence_ids=[], person_ids=[])
 
         assert scrap is not None
-        # The field value should be truncated to 4000 chars max
-        assert len(scrap["text"]) < 4100  # "text: " prefix + 4000 chars
+        # The field value should be truncated to 2000 chars max
+        assert len(scrap["text"]) < 2100  # "text: " prefix + 2000 chars
 
     def test_collect_rag_text_fields_nested(self):
         """Recursive extraction pulls text from deeply nested structures."""
