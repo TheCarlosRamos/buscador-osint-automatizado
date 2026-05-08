@@ -287,3 +287,95 @@ class TestRequestDelay:
 
         assert client._min_delay_ms == DEFAULT_MIN_DELAY_MS
         assert client._max_delay_ms == DEFAULT_MAX_DELAY_MS
+
+
+@pytest.mark.unit
+class TestRenderAndScreenshot:
+    """``render()`` returns rendered HTML; ``screenshot()`` returns PNG bytes.
+
+    Both share an internal Playwright launch path. We patch the
+    ``sync_playwright`` import inside ``ProxyClient._render`` to avoid
+    depending on the headed image in unit tests.
+    """
+
+    def _patched_playwright(self, *, page_html: str = "<html>ok</html>", page_png: bytes = b"\x89PNG"):
+        """Return a context manager double mimicking ``sync_playwright()``."""
+        page = MagicMock()
+        page.content.return_value = page_html
+        page.screenshot.return_value = page_png
+
+        context = MagicMock()
+        context.new_page.return_value = page
+
+        browser = MagicMock()
+        browser.new_context.return_value = context
+
+        chromium = MagicMock()
+        chromium.launch.return_value = browser
+
+        playwright_obj = MagicMock()
+        playwright_obj.chromium = chromium
+
+        cm = MagicMock()
+        cm.__enter__.return_value = playwright_obj
+        cm.__exit__.return_value = False
+
+        sync_playwright = MagicMock(return_value=cm)
+        return sync_playwright, page, browser, context, chromium
+
+    def test_render_returns_page_content(self):
+        pool = _stub_pool()
+        client = ProxyClient(pool, anonymity_required=False)
+        sync_pw, page, browser, _, chromium = self._patched_playwright(page_html="<html>rendered</html>")
+
+        # ``ProxyClient._render`` does the import lazily via
+        # ``from playwright.sync_api import sync_playwright``.
+        fake_module = MagicMock(sync_playwright=sync_pw)
+        with patch.dict("sys.modules", {"playwright": MagicMock(), "playwright.sync_api": fake_module}):
+            html = client.render("https://target.test", wait_ms=0)
+
+        assert html == "<html>rendered</html>"
+        page.content.assert_called_once_with()
+        page.screenshot.assert_not_called()
+        # Proxy server propagated to chromium.launch.
+        launch_kwargs = chromium.launch.call_args.kwargs
+        assert launch_kwargs["proxy"] == {"server": "http://p1:8080"}
+        pool.report_success.assert_called_once()
+        browser.close.assert_called_once()
+
+    def test_render_reports_failure_on_exception(self):
+        pool = _stub_pool()
+        client = ProxyClient(pool, anonymity_required=False)
+        sync_pw, page, _, _, _ = self._patched_playwright()
+        page.goto.side_effect = RuntimeError("nav blew up")
+
+        fake_module = MagicMock(sync_playwright=sync_pw)
+        with patch.dict("sys.modules", {"playwright": MagicMock(), "playwright.sync_api": fake_module}):
+            with pytest.raises(RuntimeError, match="nav blew up"):
+                client.render("https://target.test", wait_ms=0)
+
+        pool.report_failure.assert_called_once()
+        reason = pool.report_failure.call_args.kwargs["reason"]
+        assert reason.startswith("html:")
+
+    def test_render_without_playwright_raises_runtime_error(self):
+        pool = _stub_pool()
+        client = ProxyClient(pool, anonymity_required=False)
+        # Force the lazy import to fail by stubbing the module to raise on access.
+        with patch.dict("sys.modules", {"playwright": None, "playwright.sync_api": None}):
+            with pytest.raises(RuntimeError, match="headed worker image"):
+                client.render("https://target.test")
+
+    def test_screenshot_still_returns_png_bytes(self):
+        """Sanity: extracting ``_render`` didn't break the PNG path."""
+        pool = _stub_pool()
+        client = ProxyClient(pool, anonymity_required=False)
+        sync_pw, page, _, _, _ = self._patched_playwright(page_png=b"\x89PNG-DATA")
+
+        fake_module = MagicMock(sync_playwright=sync_pw)
+        with patch.dict("sys.modules", {"playwright": MagicMock(), "playwright.sync_api": fake_module}):
+            png = client.screenshot("https://target.test", wait_ms=0)
+
+        assert png == b"\x89PNG-DATA"
+        page.screenshot.assert_called_once_with(full_page=True)
+        page.content.assert_not_called()
