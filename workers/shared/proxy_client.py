@@ -17,11 +17,13 @@ Per-request behaviour:
 
 from __future__ import annotations
 
+import json
 import os
 import random
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 import structlog
@@ -44,9 +46,19 @@ DEFAULT_TIMEOUT_S = 10.0
 # IP (post-Webshare migration) every request shares the same fingerprint,
 # so back-to-back hits at machine speed are the obvious ban signal. The
 # ``SCRAPE_MIN_DELAY_MS`` / ``SCRAPE_MAX_DELAY_MS`` env vars override these
-# bounds; setting both to 0 disables the delay (used by the test suite).
+# baseline bounds; setting both to 0 disables the delay (used by the test
+# suite). ``SCRAPE_DOMAIN_MULTIPLIERS`` can slow down selected domains
+# further on top of the global baseline.
 DEFAULT_MIN_DELAY_MS = 1500
 DEFAULT_MAX_DELAY_MS = 4500
+DEFAULT_DOMAIN_DELAY_MULTIPLIERS = {
+    "instagram.com": 2.0,
+    "facebook.com": 2.0,
+    "html.duckduckgo.com": 2.0,
+    "tiktok.com": 2.0,
+    "google.com": 1.5,
+}
+DOMAIN_DELAY_MULTIPLIERS_ENV = "SCRAPE_DOMAIN_MULTIPLIERS"
 
 
 def _env_int(name: str, default: int) -> int:
@@ -58,6 +70,67 @@ def _env_int(name: str, default: int) -> int:
     except ValueError:
         logger.warning("invalid_int_env_var", name=name, value=raw, fallback=default)
         return default
+
+
+def _env_domain_delay_multipliers() -> dict[str, float]:
+    """Return the built-in domain multipliers overlaid with env overrides."""
+    raw = os.environ.get(DOMAIN_DELAY_MULTIPLIERS_ENV, "").strip()
+    multipliers = dict(DEFAULT_DOMAIN_DELAY_MULTIPLIERS)
+    if not raw:
+        return multipliers
+
+    try:
+        overrides = json.loads(raw)
+    except json.JSONDecodeError:
+        logger.warning(
+            "invalid_json_env_var",
+            name=DOMAIN_DELAY_MULTIPLIERS_ENV,
+            value=raw,
+            fallback=DEFAULT_DOMAIN_DELAY_MULTIPLIERS,
+        )
+        return multipliers
+
+    if not isinstance(overrides, dict):
+        logger.warning(
+            "invalid_domain_delay_multiplier_env_var",
+            name=DOMAIN_DELAY_MULTIPLIERS_ENV,
+            value=raw,
+            fallback=DEFAULT_DOMAIN_DELAY_MULTIPLIERS,
+        )
+        return multipliers
+
+    for domain, factor in overrides.items():
+        if not isinstance(domain, str) or not domain.strip():
+            logger.warning(
+                "invalid_domain_delay_multiplier_key",
+                name=DOMAIN_DELAY_MULTIPLIERS_ENV,
+                key=domain,
+            )
+            continue
+
+        try:
+            factor_value = float(factor)
+        except (TypeError, ValueError):
+            logger.warning(
+                "invalid_domain_delay_multiplier_value",
+                name=DOMAIN_DELAY_MULTIPLIERS_ENV,
+                domain=domain,
+                value=factor,
+            )
+            continue
+
+        if factor_value < 0:
+            logger.warning(
+                "negative_domain_delay_multiplier_value",
+                name=DOMAIN_DELAY_MULTIPLIERS_ENV,
+                domain=domain,
+                value=factor_value,
+            )
+            continue
+
+        multipliers[domain.strip().lower()] = factor_value
+
+    return multipliers
 
 
 @dataclass(frozen=True)
@@ -116,6 +189,7 @@ class ProxyClient:
         )
         if self._max_delay_ms < self._min_delay_ms:
             self._max_delay_ms = self._min_delay_ms
+        self._domain_delay_multipliers = _env_domain_delay_multipliers()
 
     # ------------------------------------------------------------------
     # Public methods
@@ -202,8 +276,27 @@ class ProxyClient:
             )
         return lease
 
-    def _apply_request_delay(self) -> None:
-        """Sleep a random duration in ``[min_ms, max_ms]`` before the request.
+    def _domain_delay_multiplier_for_url(self, url: str) -> float:
+        """Return the best matching delay multiplier for ``url``.
+
+        Exact host matches win, and suffix matches allow defaults such as
+        ``instagram.com`` to cover ``www.instagram.com``.
+        """
+        host = (urlparse(url).hostname or "").lower()
+        if not host:
+            return 1.0
+
+        for domain, factor in sorted(
+            self._domain_delay_multipliers.items(),
+            key=lambda item: len(item[0]),
+            reverse=True,
+        ):
+            if host == domain or host.endswith(f".{domain}"):
+                return factor
+        return 1.0
+
+    def _apply_request_delay(self, url: str) -> None:
+        """Sleep a random duration in the multiplied delay window.
 
         Applied on every attempt (including retries) — bans hit hardest after
         consecutive failures, so ramping up the delay between rotations is
@@ -211,14 +304,19 @@ class ProxyClient:
         """
         if self._min_delay_ms <= 0 and self._max_delay_ms <= 0:
             return
-        delay_ms = random.uniform(self._min_delay_ms, self._max_delay_ms)  # noqa: S311
+        multiplier = self._domain_delay_multiplier_for_url(url)
+        min_delay_ms = self._min_delay_ms * multiplier
+        max_delay_ms = self._max_delay_ms * multiplier
+        if min_delay_ms <= 0 and max_delay_ms <= 0:
+            return
+        delay_ms = random.uniform(min_delay_ms, max_delay_ms)  # noqa: S311
         time.sleep(delay_ms / 1000.0)
 
     def _request(self, method: str, url: str, **kwargs: Any) -> ProxyResponse:
         last_exc: Exception | None = None
         for attempt in range(MAX_PROXY_HOPS):
             lease = self._lease_or_fail()
-            self._apply_request_delay()
+            self._apply_request_delay(url)
             headers = dict(kwargs.pop("headers", {}) or {})
             headers.setdefault("User-Agent", lease.user_agent)
 

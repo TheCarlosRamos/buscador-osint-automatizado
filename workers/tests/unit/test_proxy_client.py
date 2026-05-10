@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -238,6 +239,31 @@ class TestRequestDelay:
         mock_uniform.assert_called_once_with(100, 200)
         mock_sleep.assert_called_once_with(0.150)
 
+    @pytest.mark.parametrize(
+        ("url", "expected_bounds"),
+        [
+            ("https://www.instagram.com/openai/", (200.0, 400.0)),
+            ("https://m.facebook.com/story.php?id=1", (200.0, 400.0)),
+            ("https://html.duckduckgo.com/html/?q=facebook", (200.0, 400.0)),
+            ("https://www.tiktok.com/@openai", (200.0, 400.0)),
+            ("https://www.google.com/search?q=osint", (150.0, 300.0)),
+        ],
+    )
+    def test_default_domain_multipliers_apply_by_host(self, url, expected_bounds):
+        pool = _stub_pool()
+        client = ProxyClient(pool, anonymity_required=False, min_delay_ms=100, max_delay_ms=200)
+
+        with (
+            patch("workers.shared.proxy_client.time.sleep") as mock_sleep,
+            patch("workers.shared.proxy_client.random.uniform", return_value=expected_bounds[0]) as mock_uniform,
+            patch("httpx.Client") as MockClient,
+        ):
+            MockClient.return_value.__enter__.return_value.request.return_value = self._ok_response()
+            client.get(url)
+
+        mock_uniform.assert_called_once_with(*expected_bounds)
+        mock_sleep.assert_called_once_with(expected_bounds[0] / 1000.0)
+
     def test_request_applies_delay_on_every_retry(self):
         leases = [
             ProxyLease(proxy_id=f"p{i}", proxy_url=f"http://p{i}", user_agent="UA") for i in range(MAX_PROXY_HOPS)
@@ -256,6 +282,43 @@ class TestRequestDelay:
         # One sleep per attempt — bans hit hardest after consecutive failures
         # so the delay must apply on every rotation, not just the first call.
         assert mock_sleep.call_count == MAX_PROXY_HOPS
+
+    def test_domain_multiplier_override_from_env(self, monkeypatch):
+        monkeypatch.setenv(
+            "SCRAPE_DOMAIN_MULTIPLIERS",
+            json.dumps({"wikipedia.org": 0.5, "google.com": 3.0}),
+        )
+        pool = _stub_pool()
+        client = ProxyClient(pool, anonymity_required=False, min_delay_ms=100, max_delay_ms=200)
+
+        with (
+            patch("workers.shared.proxy_client.time.sleep") as mock_sleep,
+            patch("workers.shared.proxy_client.random.uniform", return_value=50.0) as mock_uniform,
+            patch("httpx.Client") as MockClient,
+        ):
+            MockClient.return_value.__enter__.return_value.request.return_value = self._ok_response()
+            client.get("https://www.wikipedia.org/wiki/OSINT")
+
+        assert client._domain_delay_multipliers["instagram.com"] == 2.0
+        assert client._domain_delay_multipliers["google.com"] == 3.0
+        assert client._domain_delay_multipliers["wikipedia.org"] == 0.5
+        mock_uniform.assert_called_once_with(50.0, 100.0)
+        mock_sleep.assert_called_once_with(0.050)
+
+    def test_unknown_domain_uses_base_delay_multiplier(self):
+        pool = _stub_pool()
+        client = ProxyClient(pool, anonymity_required=False, min_delay_ms=100, max_delay_ms=200)
+
+        with (
+            patch("workers.shared.proxy_client.time.sleep") as mock_sleep,
+            patch("workers.shared.proxy_client.random.uniform", return_value=125.0) as mock_uniform,
+            patch("httpx.Client") as MockClient,
+        ):
+            MockClient.return_value.__enter__.return_value.request.return_value = self._ok_response()
+            client.get("https://www.wikipedia.org/wiki/Open_source_intelligence")
+
+        mock_uniform.assert_called_once_with(100.0, 200.0)
+        mock_sleep.assert_called_once_with(0.125)
 
     def test_delay_bounds_from_env_when_ctor_args_omitted(self, monkeypatch):
         monkeypatch.setenv("SCRAPE_MIN_DELAY_MS", "750")
