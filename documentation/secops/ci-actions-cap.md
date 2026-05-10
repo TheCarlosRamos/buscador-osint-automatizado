@@ -1,25 +1,34 @@
-# CI temporarily disabled on pull requests
+# PR-time CI is currently scoped
 
 The `pull_request` triggers were removed from the two PR-time workflows
 (`ci-quality.yml` and `frontend-e2e.yml`) on **2026-05-05** to stay under
-the GitHub Actions spending cap. Push-to-`main` triggers stay enabled so
-regressions still surface after merge — they just don't gate the PR.
+the GitHub Actions spending cap.
+
+On **2026-05-07**, `ci-quality.yml` was partially re-enabled for pull
+requests that touch `workers/**`, `documentation/secops/**`, or
+`.github/workflows/ci-quality.yml`. That narrow scope restores the
+ProxyClient-only HTTP import gate for worker scrapers before merge
+without fully restoring high-volume PR CI.
+
+Push-to-`main` triggers stay enabled so regressions still surface after
+merge. `frontend-e2e.yml` remains push/manual only until the cap resets.
 
 The repository ruleset's required-status-checks rule was removed at the
-same time so PRs aren't permanently blocked waiting on checks that no
+same time so PRs are not permanently blocked waiting on checks that no
 longer fire. The 1-approval review requirement is **unchanged**.
 
 ## What still runs
 
 | Trigger | Workflow | Effect |
 |---|---|---|
+| Pull request touching `workers/**`, `documentation/secops/**`, or `.github/workflows/ci-quality.yml` | `ci-quality.yml` | Restores PR-time coverage for workers lint/tests and the direct-HTTP-import guard while keeping Actions volume bounded. |
 | Push to `main` | `ci-quality.yml`, `frontend-e2e.yml` | Catches regressions on already-merged code. Low volume. |
 | Manual `workflow_dispatch` | both | Run ad hoc against any branch when you want a sanity check. |
 
 ## Local checks to run before pushing
 
-Until the cap resets, treat your machine as the gate. The same commands
-CI used to run:
+Until the cap fully resets, treat your machine as the gate for areas that
+still do not run on pull requests. The same commands CI used to run:
 
 ```bash
 # Backend
@@ -49,14 +58,17 @@ docker run --rm --ipc=host \
 
 ## Revert recipe (when the cap resets)
 
-1. **Re-enable the workflow triggers.** In each of the two files, replace
-   the `workflow_dispatch:` placeholder with the original `pull_request`
-   block. The previous block was:
+1. **Broaden the workflow triggers back to full PR coverage.** Update the
+   `pull_request` blocks in the two workflow files as follows:
 
    ```yaml
+   # ci-quality.yml
    pull_request:
      branches: ['**']
-     # frontend-e2e.yml additionally had:
+
+   # frontend-e2e.yml
+   pull_request:
+     branches: ['**']
      paths:
        - 'frontend/**'
        - '.github/workflows/frontend-e2e.yml'
