@@ -30,7 +30,7 @@ Out of scope (#108 / aggregator deviation):
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -80,6 +80,9 @@ _VALID_CLASSIFICATIONS: frozenset[str] = frozenset(
 # emit at creation; transitions to ``FINAL`` / ``REVOKED`` belong to a
 # follow-up service call (out of scope for #74).
 _INITIAL_STATUS = "DRAFT"
+_FINAL_STATUS = "FINAL"
+_REVOKED_STATUS = "REVOKED"
+_SUPERSEDED_STATUS = "SUPERSEDED"
 
 
 class DossierError(ValueError):
@@ -102,6 +105,188 @@ class DossierAlreadyExistsError(DossierError):
 
 class InvalidClassificationError(DossierError):
     """Raised when ``classificacao`` is not in :data:`_VALID_CLASSIFICATIONS`."""
+
+
+class UnknownDossierError(DossierError):
+    """Raised when a dossier lookup by id/search_id misses."""
+
+
+class InvalidDossierRevisionStateError(DossierError):
+    """Raised when the requested dossier cannot be revised in its current state."""
+
+
+class InvalidRevisionTargetsError(DossierError):
+    """Raised when one or more excluded ids do not belong to the target search."""
+
+    def __init__(self, *, field: str, invalid_ids: list[int]) -> None:
+        self.field = field
+        self.invalid_ids = invalid_ids
+        joined = ",".join(str(item) for item in invalid_ids)
+        super().__init__(f"invalid_revision_targets:{field}:{joined}")
+
+
+def _dedupe_ids(raw_ids: list[int] | None) -> list[int]:
+    """Order-preserving dedupe for exclusion-id lists."""
+    if not raw_ids:
+        return []
+    seen: set[int] = set()
+    ordered: list[int] = []
+    for item in raw_ids:
+        if item not in seen:
+            seen.add(item)
+            ordered.append(item)
+    return ordered
+
+
+def _get_latest_dossier_query(search_id: int):
+    return select(Dossier).where(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True))
+
+
+def _ensure_revision_targets_belong_to_search(
+    db: Session,
+    *,
+    search_id: int,
+    excluded_evidence_ids: list[int],
+    excluded_result_ids: list[int],
+) -> None:
+    if excluded_evidence_ids:
+        found_evidence_ids = set(
+            db.execute(
+                select(Evidence.id).where(Evidence.search_id == search_id, Evidence.id.in_(excluded_evidence_ids))
+            ).scalars()
+        )
+        invalid = [item for item in excluded_evidence_ids if item not in found_evidence_ids]
+        if invalid:
+            raise InvalidRevisionTargetsError(field="excluded_evidence_ids", invalid_ids=invalid)
+
+    if excluded_result_ids:
+        found_result_ids = set(
+            db.execute(
+                select(CollectionResult.id).where(
+                    CollectionResult.search_id == search_id,
+                    CollectionResult.id.in_(excluded_result_ids),
+                )
+            ).scalars()
+        )
+        invalid = [item for item in excluded_result_ids if item not in found_result_ids]
+        if invalid:
+            raise InvalidRevisionTargetsError(field="excluded_result_ids", invalid_ids=invalid)
+
+
+def _build_revision_metadata(
+    *,
+    justification: str,
+    requested_by_user_id: int,
+    parent_dossier_id: int,
+    excluded_evidence_ids: list[int],
+    excluded_result_ids: list[int],
+) -> dict[str, Any]:
+    return {
+        "justification": justification,
+        "requested_by_user_id": requested_by_user_id,
+        "parent_dossier_id": parent_dossier_id,
+        "requested_at": datetime.now(UTC).isoformat(),
+        "excluded_evidence_ids": excluded_evidence_ids,
+        "excluded_result_ids": excluded_result_ids,
+    }
+
+
+def attach_generated_pdf_to_dossier(
+    db: Session,
+    *,
+    dossier: Dossier,
+    arquivo_bytes: bytes,
+    nome_arquivo_original: str = "relatorio_final.pdf",
+) -> Dossier:
+    """Upload ``arquivo_bytes`` and fill the pending dossier row in place."""
+    upload = fazer_upload_dossier(dossier.search_id, arquivo_bytes, nome_arquivo_original)
+    dossier.size_bytes = len(arquivo_bytes)
+    dossier.tsa_token = None
+    dossier.storage_path = upload["caminho_storage"]
+    dossier.sha256 = upload["hash"]
+    db.flush()
+    return dossier
+
+
+def get_revision_filters(dossier: Dossier) -> tuple[list[int], list[int]]:
+    """Return the exclusion lists stored on a dossier revision."""
+    metadata = dossier.revision_metadata or {}
+    return _dedupe_ids(metadata.get("excluded_evidence_ids")), _dedupe_ids(metadata.get("excluded_result_ids"))
+
+
+def request_dossier_revision(
+    db: Session,
+    *,
+    search_id: int,
+    dossier_id: int,
+    requested_by_user_id: int,
+    justification: str,
+    excluded_evidence_ids: list[int] | None = None,
+    excluded_result_ids: list[int] | None = None,
+) -> Dossier:
+    """Create a pending revision row and supersede the previous latest version."""
+    dossier = db.execute(select(Dossier).where(Dossier.id == dossier_id, Dossier.search_id == search_id)).scalar_one_or_none()
+    if dossier is None:
+        raise UnknownDossierError(f"dossier id={dossier_id} for search id={search_id} not found")
+
+    if dossier.status != _FINAL_STATUS or not dossier.is_latest_version:
+        raise InvalidDossierRevisionStateError(
+            f"dossier id={dossier_id} must be {_FINAL_STATUS} and latest before revision"
+        )
+
+    deduped_evidence_ids = _dedupe_ids(excluded_evidence_ids)
+    deduped_result_ids = _dedupe_ids(excluded_result_ids)
+    _ensure_revision_targets_belong_to_search(
+        db,
+        search_id=search_id,
+        excluded_evidence_ids=deduped_evidence_ids,
+        excluded_result_ids=deduped_result_ids,
+    )
+
+    dossier.is_latest_version = False
+    dossier.status = _SUPERSEDED_STATUS
+    db.flush()
+
+    new_dossier = Dossier(
+        search_id=search_id,
+        parent_dossier_id=dossier.id,
+        generated_by=dossier.generated_by,
+        status=_INITIAL_STATUS,
+        classification=dossier.classification,
+        is_latest_version=True,
+        revision_metadata=_build_revision_metadata(
+            justification=justification,
+            requested_by_user_id=requested_by_user_id,
+            parent_dossier_id=dossier.id,
+            excluded_evidence_ids=deduped_evidence_ids,
+            excluded_result_ids=deduped_result_ids,
+        ),
+        size_bytes=0,
+        tsa_token=None,
+        storage_path="",
+        sha256="",
+    )
+    db.add(new_dossier)
+    db.flush()
+
+    record_audit(
+        db,
+        action="dossier.revised",
+        target_table="dossiers",
+        target_id=new_dossier.id,
+        user_id=requested_by_user_id,
+        ip=None,
+        user_agent=None,
+        details={
+            "search_id": search_id,
+            "old_dossier_id": dossier.id,
+            "new_dossier_id": new_dossier.id,
+            "justification": justification,
+            "excluded_evidence_ids": deduped_evidence_ids,
+            "excluded_result_ids": deduped_result_ids,
+        },
+    )
+    return new_dossier
 
 
 def create_dossier(
@@ -137,24 +322,27 @@ def create_dossier(
     if search is None:
         raise UnknownSearchError(f"searches id={id_busca} not found")
 
-    existing = db.execute(select(Dossier.id).where(Dossier.search_id == id_busca)).first()
+    existing = db.execute(
+        select(Dossier.id).where(Dossier.search_id == id_busca, Dossier.is_latest_version.is_(True))
+    ).first()
     if existing is not None:
-        raise DossierAlreadyExistsError(f"a dossier already exists for search id={id_busca} (1:1 per #74)")
-
-    upload = fazer_upload_dossier(id_busca, arquivo_bytes, "relatorio_final.pdf")
+        raise DossierAlreadyExistsError(f"a latest dossier already exists for search id={id_busca}")
 
     dossier = Dossier(
         search_id=id_busca,
         generated_by=id_gerado_por,
         status=_INITIAL_STATUS,
         classification=classificacao,
-        size_bytes=len(arquivo_bytes),
+        is_latest_version=True,
+        revision_metadata={},
+        size_bytes=0,
         tsa_token=None,  # populated by #69 wire-in
-        storage_path=upload["caminho_storage"],
-        sha256=upload["hash"],
+        storage_path="",
+        sha256="",
     )
     db.add(dossier)
     db.flush()
+    attach_generated_pdf_to_dossier(db, dossier=dossier, arquivo_bytes=arquivo_bytes)
 
     record_audit(
         db,
@@ -196,20 +384,27 @@ def get_dossier_por_id(db: Session, id_dossie: int) -> Dossier | None:
 
 
 def get_dossier_por_busca(db: Session, id_busca: int) -> Dossier | None:
-    """Fetch the (unique) dossier for a given search. Returns ``None`` when
-    the search has no dossier yet."""
-    stmt = select(Dossier).where(Dossier.search_id == id_busca)
+    """Fetch the latest dossier version for a search, if any."""
+    stmt = _get_latest_dossier_query(id_busca)
     return db.execute(stmt).scalar_one_or_none()
 
 
-def _collect_sources_for_search(db: Session, id_busca: int) -> list[dict[str, Any]]:
+def _collect_sources_for_search(
+    db: Session,
+    id_busca: int,
+    *,
+    excluded_result_ids: list[int] | None = None,
+) -> list[dict[str, Any]]:
     """Per-source rows for ``id_busca`` — the CollectionResult × Source projection."""
-    rows = db.execute(
+    stmt = (
         select(CollectionResult.id, Source.id, Source.name, CollectionResult.status)
         .join(Source, Source.id == CollectionResult.source_id, isouter=True)
         .where(CollectionResult.search_id == id_busca)
         .order_by(CollectionResult.id.asc())
-    ).all()
+    )
+    if excluded_result_ids:
+        stmt = stmt.where(CollectionResult.id.notin_(excluded_result_ids))
+    rows = db.execute(stmt).all()
     return [
         {
             "id": source_id if source_id is not None else collection_id,
@@ -220,7 +415,13 @@ def _collect_sources_for_search(db: Session, id_busca: int) -> list[dict[str, An
     ]
 
 
-def preparar_dados_para_relatorio(db: Session, id_busca: int) -> dict[str, Any]:
+def preparar_dados_para_relatorio(
+    db: Session,
+    id_busca: int,
+    *,
+    excluded_evidence_ids: list[int] | None = None,
+    excluded_result_ids: list[int] | None = None,
+) -> dict[str, Any]:
     """Aggregate everything the PDF engine (#17) needs to render a dossier.
 
     Returns a plain dict so the rendering layer can stay free of ORM
@@ -275,14 +476,15 @@ def preparar_dados_para_relatorio(db: Session, id_busca: int) -> dict[str, Any]:
     if search is None:
         raise UnknownSearchError(f"searches id={id_busca} not found")
 
-    evidence_rows = list(
-        db.execute(
-            select(Evidence, User.name)
-            .join(User, User.id == Evidence.collected_by, isouter=True)
-            .where(Evidence.search_id == id_busca, Evidence.read_only.is_(True))
-            .order_by(Evidence.created_at.asc())
-        ).all()
+    evidence_stmt = (
+        select(Evidence, User.name)
+        .join(User, User.id == Evidence.collected_by, isouter=True)
+        .where(Evidence.search_id == id_busca, Evidence.read_only.is_(True))
+        .order_by(Evidence.created_at.asc())
     )
+    if excluded_evidence_ids:
+        evidence_stmt = evidence_stmt.where(Evidence.id.notin_(excluded_evidence_ids))
+    evidence_rows = list(db.execute(evidence_stmt).all())
 
     inquiry_payload: dict[str, Any] | None = None
     if search.inquiry_id is not None:
@@ -337,7 +539,7 @@ def preparar_dados_para_relatorio(db: Session, id_busca: int) -> dict[str, Any]:
         ],
         "inquiry": inquiry_payload,
         "agent": agent_payload,
-        "sources": _collect_sources_for_search(db, id_busca),
+        "sources": _collect_sources_for_search(db, id_busca, excluded_result_ids=excluded_result_ids),
         "persons": list_persons_for_search_results(db, id_busca),
     }
 
@@ -352,6 +554,7 @@ _DOSSIER_STATUS_TO_FRONTEND: dict[str, str] = {
     "DRAFT": "in_progress",
     "FINAL": "completed",
     "REVOKED": "failed",
+    "SUPERSEDED": "completed",
 }
 
 
@@ -435,7 +638,7 @@ def list_dossiers(
 
     # Build WHERE clauses once, apply to both the count and the page
     # queries so they always agree.
-    where_clauses: list[Any] = []
+    where_clauses: list[Any] = [Dossier.is_latest_version.is_(True)]
 
     # RBAC scope (must mirror :func:`can_view_dossier`).
     if requester_role == "INVESTIGATOR":
@@ -536,7 +739,7 @@ def list_dossiers(
                 "search_terms": criteria_values,
                 "status": frontend_status(dossier.status),
                 "classification": dossier.classification,
-                "sha256": dossier.sha256,
+                "sha256": dossier.sha256 or "",
                 "size_bytes": dossier.size_bytes,
                 "created_at": dossier.created_at,
                 "created_by_agent_name": agent_name or "",
@@ -573,23 +776,25 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
     if row is None:
         return None
     dossier, search, inquiry, agent_name, owner_team_id = row
+    excluded_evidence_ids, excluded_result_ids = get_revision_filters(dossier)
 
     criteria_values = list(
         db.execute(select(SearchCriterion.criterion_value).where(SearchCriterion.search_id == search.id)).scalars()
     )
 
-    evidences = list(
-        db.execute(
-            select(Evidence)
-            .where(Evidence.search_id == search.id, Evidence.read_only.is_(True))
-            .order_by(Evidence.created_at.asc())
-        ).scalars()
+    evidence_stmt = (
+        select(Evidence)
+        .where(Evidence.search_id == search.id, Evidence.read_only.is_(True))
+        .order_by(Evidence.created_at.asc())
     )
+    if excluded_evidence_ids:
+        evidence_stmt = evidence_stmt.where(Evidence.id.notin_(excluded_evidence_ids))
+    evidences = list(db.execute(evidence_stmt).scalars())
 
     # ``sources`` derived from CollectionResult rows for this search.
     # JOINs to Source (#90/#105 added it) for the human name; left-join
     # so a row whose source_id is null still surfaces with a placeholder.
-    sources_payload = _collect_sources_for_search(db, search.id)
+    sources_payload = _collect_sources_for_search(db, search.id, excluded_result_ids=excluded_result_ids)
 
     # Issue #220 — surface ETL Person rows alongside the existing
     # evidence + sources arrays so the dossier-detail page renders the
@@ -629,7 +834,7 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
         "search_terms": criteria_values,
         "status": frontend_status(dossier.status),
         "classification": dossier.classification,
-        "sha256": dossier.sha256,
+        "sha256": dossier.sha256 or "",
         "size_bytes": dossier.size_bytes,
         "created_at": dossier.created_at,
         "created_by_agent_name": agent_name or "",

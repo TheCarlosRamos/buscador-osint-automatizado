@@ -35,7 +35,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -878,7 +878,11 @@ def list_searches(
         select(Search, Inquiry, User.name, Dossier.id)
         .join(Inquiry, Inquiry.id == Search.inquiry_id, isouter=True)
         .join(User, User.id == Search.created_by, isouter=True)
-        .join(Dossier, Dossier.search_id == Search.id, isouter=True)
+        .join(
+            Dossier,
+            and_(Dossier.search_id == Search.id, Dossier.is_latest_version.is_(True)),
+            isouter=True,
+        )
         .where(*where_clauses)
         .order_by(order, Search.id.desc())
         .limit(page_size)

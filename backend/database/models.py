@@ -34,6 +34,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    text,
     true,
 )
 from sqlalchemy import Enum as SAEnum
@@ -460,12 +461,28 @@ class Dossier(Base):
     """
 
     __tablename__ = "dossiers"
+    __table_args__ = (
+        Index("ix_dossiers_search_id", "search_id"),
+        Index("ix_dossiers_parent_dossier_id", "parent_dossier_id"),
+        Index(
+            "uq_dossiers_latest_per_search",
+            "search_id",
+            unique=True,
+            sqlite_where=text("is_latest_version = 1"),
+            postgresql_where=text("is_latest_version = true"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, unique=True)
+    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False)
+    parent_dossier_id: Mapped[int | None] = mapped_column(
+        ForeignKey("dossiers.id", ondelete="SET NULL"), nullable=True
+    )
     generated_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     classification: Mapped[str] = mapped_column(String(32), nullable=False)
+    is_latest_version: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    revision_metadata: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tsa_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     storage_path: Mapped[str] = mapped_column(Text, nullable=False)
