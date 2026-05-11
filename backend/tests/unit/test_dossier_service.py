@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from database.connection import Base
 from database.models import (
     AuditLog,
+    CollectionResult,
     Evidence,
     Inquiry,
     Search,
@@ -21,12 +22,16 @@ from src.dossier import service as dossier_service
 from src.dossier.service import (
     DossierAlreadyExistsError,
     InvalidClassificationError,
+    InvalidDossierRevisionStateError,
+    InvalidRevisionTargetsError,
+    UnknownDossierError,
     UnknownSearchError,
     can_view_dossier,
     create_dossier,
     get_dossier_por_busca,
     get_dossier_por_id,
     preparar_dados_para_relatorio,
+    request_dossier_revision,
 )
 
 
@@ -102,6 +107,8 @@ class TestCreateDossier:
         assert dossier.generated_by == agent.id
         assert dossier.status == "DRAFT"
         assert dossier.classification == "RESTRICTED"
+        assert dossier.is_latest_version is True
+        assert dossier.revision_metadata == {}
         assert dossier.sha256 == "b" * 64
         assert dossier.storage_path.endswith("relatorio_final.pdf")
         assert dossier.size_bytes == len(b"%PDF-1.4 ...")
@@ -233,6 +240,165 @@ class TestGetDossierLookups:
 
 
 @pytest.mark.unit
+class TestRequestDossierRevision:
+    def test_supersedes_previous_latest_and_creates_pending_revision(
+        self,
+        db: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        search = _make_search(db, code="INQ-REV-1")
+        owner = _make_user(db, email="owner@example.com")
+        _patch_upload(monkeypatch)
+        original = create_dossier(db, search.id, owner.id, b"x", "PUBLIC")
+        original.status = "FINAL"
+        evidence_a = Evidence(
+            search_id=search.id,
+            source="receita",
+            source_url="https://example.test/a",
+            storage_path="buscas/a",
+            sha256="1" * 64,
+            content_type="application/pdf",
+            read_only=True,
+        )
+        evidence_b = Evidence(
+            search_id=search.id,
+            source="serasa",
+            source_url="https://example.test/b",
+            storage_path="buscas/b",
+            sha256="2" * 64,
+            content_type="application/pdf",
+            read_only=True,
+        )
+        result_a = CollectionResult(
+            search_id=search.id,
+            source_id=None,
+            status="success",
+            content_hash="a" * 64,
+            collected_at=datetime.now(UTC),
+        )
+        result_b = CollectionResult(
+            search_id=search.id,
+            source_id=None,
+            status="success",
+            content_hash="b" * 64,
+            collected_at=datetime.now(UTC),
+        )
+        db.add_all([evidence_a, evidence_b, result_a, result_b])
+        db.flush()
+
+        revised = request_dossier_revision(
+            db,
+            search_id=search.id,
+            dossier_id=original.id,
+            requested_by_user_id=999,
+            justification="Remocao de falsos positivos",
+            excluded_evidence_ids=[evidence_a.id, evidence_b.id, evidence_a.id],
+            excluded_result_ids=[result_a.id, result_b.id, result_a.id],
+        )
+
+        assert original.status == "SUPERSEDED"
+        assert original.is_latest_version is False
+        assert revised.parent_dossier_id == original.id
+        assert revised.generated_by == original.generated_by
+        assert revised.status == "DRAFT"
+        assert revised.is_latest_version is True
+        assert revised.classification == original.classification
+        assert revised.revision_metadata["justification"] == "Remocao de falsos positivos"
+        assert revised.revision_metadata["excluded_evidence_ids"] == [evidence_a.id, evidence_b.id]
+        assert revised.revision_metadata["excluded_result_ids"] == [result_a.id, result_b.id]
+
+    def test_rejects_non_final_or_non_latest_dossier(self, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+        search = _make_search(db, code="INQ-REV-STATE")
+        owner = _make_user(db, email="state@example.com")
+        _patch_upload(monkeypatch)
+        original = create_dossier(db, search.id, owner.id, b"x", "PUBLIC")
+
+        with pytest.raises(InvalidDossierRevisionStateError):
+            request_dossier_revision(
+                db,
+                search_id=search.id,
+                dossier_id=original.id,
+                requested_by_user_id=owner.id,
+                justification="Sem estado final",
+            )
+
+    def test_rejects_unknown_dossier(self, db: Session) -> None:
+        with pytest.raises(UnknownDossierError):
+            request_dossier_revision(
+                db,
+                search_id=123,
+                dossier_id=999,
+                requested_by_user_id=1,
+                justification="Inexistente",
+            )
+
+    def test_rejects_excluded_ids_from_other_searches(self, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+        search = _make_search(db, code="INQ-REV-FILTER")
+        other_search = _make_search(db, code="INQ-REV-OTHER")
+        owner = _make_user(db, email="filters@example.com")
+        _patch_upload(monkeypatch)
+        original = create_dossier(db, search.id, owner.id, b"x", "PUBLIC")
+        original.status = "FINAL"
+        db.flush()
+
+        foreign_evidence = Evidence(
+            search_id=other_search.id,
+            source="outra",
+            source_url="https://example.test/outra",
+            storage_path="buscas/outra",
+            sha256="f" * 64,
+            content_type="application/pdf",
+            read_only=True,
+        )
+        db.add(foreign_evidence)
+        foreign_result = CollectionResult(
+            search_id=other_search.id,
+            source_id=None,
+            status="success",
+            content_hash="0" * 64,
+            collected_at=datetime.now(UTC),
+        )
+        db.add(foreign_result)
+        db.flush()
+
+        with pytest.raises(InvalidRevisionTargetsError) as exc_info:
+            request_dossier_revision(
+                db,
+                search_id=search.id,
+                dossier_id=original.id,
+                requested_by_user_id=owner.id,
+                justification="Filtro invalido",
+                excluded_evidence_ids=[foreign_evidence.id],
+                excluded_result_ids=[foreign_result.id],
+            )
+        assert exc_info.value.field == "excluded_evidence_ids"
+
+    def test_audits_revision_with_old_new_ids(self, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+        search = _make_search(db, code="INQ-REV-AUDIT")
+        owner = _make_user(db, email="audit-rev@example.com")
+        _patch_upload(monkeypatch)
+        original = create_dossier(db, search.id, owner.id, b"x", "CONFIDENTIAL")
+        original.status = "FINAL"
+        db.flush()
+
+        revised = request_dossier_revision(
+            db,
+            search_id=search.id,
+            dossier_id=original.id,
+            requested_by_user_id=owner.id,
+            justification="Corrigir recorte",
+            excluded_evidence_ids=[],
+            excluded_result_ids=[],
+        )
+
+        audit = db.execute(select(AuditLog).where(AuditLog.action == "dossier.revised")).scalar_one()
+        assert audit.entity_id == str(revised.id)
+        assert audit.payload["old_dossier_id"] == original.id
+        assert audit.payload["new_dossier_id"] == revised.id
+        assert audit.payload["justification"] == "Corrigir recorte"
+
+
+@pytest.mark.unit
 class TestPrepararDadosParaRelatorio:
     def _make_evidence(self, db: Session, search: Search, *, source: str, read_only: bool = True) -> Evidence:
         ev = Evidence(
@@ -272,6 +438,37 @@ class TestPrepararDadosParaRelatorio:
             assert isinstance(evidence_dict, dict)
         assert isinstance(report["search"], dict)
         assert isinstance(report["criteria"], list)
+
+    def test_applies_revision_exclusion_filters(self, db: Session):
+        search = _make_search(db, code="INQ-EXCLUDE-1")
+        keep = self._make_evidence(db, search, source="keep")
+        drop = self._make_evidence(db, search, source="drop")
+        result_keep = CollectionResult(
+            search_id=search.id,
+            source_id=None,
+            status="success",
+            content_hash="3" * 64,
+            collected_at=datetime.now(UTC),
+        )
+        result_drop = CollectionResult(
+            search_id=search.id,
+            source_id=None,
+            status="success",
+            content_hash="4" * 64,
+            collected_at=datetime.now(UTC),
+        )
+        db.add_all([result_keep, result_drop])
+        db.flush()
+
+        report = preparar_dados_para_relatorio(
+            db,
+            search.id,
+            excluded_evidence_ids=[drop.id],
+            excluded_result_ids=[result_drop.id],
+        )
+
+        assert [item["id"] for item in report["evidences"]] == [keep.id]
+        assert [item["id"] for item in report["sources"]] == [result_keep.id]
 
     def test_unknown_search_raises(self, db: Session):
         with pytest.raises(UnknownSearchError):
