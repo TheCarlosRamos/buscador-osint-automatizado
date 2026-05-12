@@ -30,7 +30,11 @@
       "Bash(find *)",
       "Bash(head *)",
       "Bash(tail *)",
-      "Bash(wc *)"
+      "Bash(wc *)",
+      "Bash(git rm *)",
+      "Bash(git mv *)",
+      "Write",
+      "Edit"
     ],
     "deny": [
       "Bash(git push --force origin main)",
