@@ -2,7 +2,7 @@
 
 Owns the in-app notification inbox: persistence, listing pending alerts for a
 given recipient, and marking them as read. Plays the same architectural role
-as :mod:`src.audit.service` and :mod:`src.coleta.service` — module-level
+as :mod:`src.audit.service` and :mod:`src.collection.service` — module-level
 functions, sync ``Session``, ORM returns (no Pydantic), caller owns
 ``commit()``. Strictly framework-free: no FastAPI imports, only
 SQLAlchemy + ``database.models``.

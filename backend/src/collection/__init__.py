@@ -16,7 +16,7 @@ Public surface for the OSINT capture pipeline:
   evidence row without touching the binary in object storage.
 """
 
-from src.coleta.service import (
+from src.collection.service import (
     ColetaError,
     EvidenceError,
     UnknownEvidenceError,
