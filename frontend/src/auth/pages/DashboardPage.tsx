@@ -8,7 +8,7 @@ export function DashboardPage() {
   return (
     <main className="dashboard-shell">
       <header className="dashboard-header">
-        <p className="dashboard-header__eyebrow">PCDF · OSINT</p>
+        <p className="dashboard-header__eyebrow">Difraudes · CORF / PCDF</p>
         <h1 className="dashboard-header__title">Painel inicial</h1>
       </header>
 

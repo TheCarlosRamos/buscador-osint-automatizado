@@ -10,7 +10,11 @@ import {
   Input,
 } from '../../design-system/components';
 import { formatPhoneMask, stripPhoneFormatting } from '../../lib/masks';
-import { formatCpfMask, isValidCpf, stripCpfFormatting } from '../../lib/validators/cpf';
+import {
+  formatCpfMask,
+  isValidCpf,
+  stripCpfFormatting,
+} from '../../lib/validators/cpf';
 import { isValidInquiryNumber } from '../../lib/validators/inquiryNumber';
 import type {
   CreateSearchRequest,
@@ -73,7 +77,9 @@ export function SearchForm({
   submitting,
 }: SearchFormProps) {
   const [values, setValues] = useState<SearchFormState>(initialState);
-  const [touched, setTouched] = useState<Partial<Record<keyof SearchFormState, boolean>>>({});
+  const [touched, setTouched] = useState<
+    Partial<Record<keyof SearchFormState, boolean>>
+  >({});
 
   function handleField<K extends keyof SearchFormState>(key: K, value: string) {
     setValues((prev) => ({ ...prev, [key]: value }));
@@ -108,10 +114,18 @@ export function SearchForm({
   }, [values]);
 
   const filledTerms = useMemo(() => {
-    const terms: { type: 'cpf' | 'name' | 'email' | 'phone' | 'alias'; value: string; valid: boolean }[] = [];
+    const terms: {
+      type: 'cpf' | 'name' | 'email' | 'phone' | 'alias';
+      value: string;
+      valid: boolean;
+    }[] = [];
     const cpfDigits = stripCpfFormatting(values.cpf);
     if (cpfDigits) {
-      terms.push({ type: 'cpf', value: cpfDigits, valid: isValidCpf(values.cpf) });
+      terms.push({
+        type: 'cpf',
+        value: cpfDigits,
+        valid: isValidCpf(values.cpf),
+      });
     }
     if (values.name.trim()) {
       terms.push({
@@ -177,7 +191,7 @@ export function SearchForm({
     <form className="search-form" onSubmit={handleSubmit} noValidate>
       <Card>
         <header className="search-form__header">
-          <p className="search-form__eyebrow">PCDF · OSINT · RF01</p>
+          <p className="search-form__eyebrow">Difraudes · CORF / PCDF</p>
           <h1 className="search-form__title">Nova busca</h1>
           <p className="search-form__lede">
             Informe o número do inquérito e ao menos um termo de busca. Os
@@ -192,7 +206,9 @@ export function SearchForm({
         ) : null}
 
         <fieldset className="search-form__fieldset">
-          <legend className="search-form__legend">Identificação do inquérito</legend>
+          <legend className="search-form__legend">
+            Identificação do inquérito
+          </legend>
           <FormField
             label="Número do inquérito *"
             htmlFor="search-form-inquiry"
@@ -215,7 +231,9 @@ export function SearchForm({
         <fieldset className="search-form__fieldset">
           <legend className="search-form__legend">
             Termos de busca <span aria-hidden="true">·</span>
-            <span className="search-form__legend-hint">informe ao menos um</span>
+            <span className="search-form__legend-hint">
+              informe ao menos um
+            </span>
           </legend>
 
           <FormField
@@ -227,7 +245,9 @@ export function SearchForm({
             <Input
               id="search-form-cpf"
               value={values.cpf}
-              onChange={(e) => handleField('cpf', formatCpfMask(e.target.value))}
+              onChange={(e) =>
+                handleField('cpf', formatCpfMask(e.target.value))
+              }
               onBlur={() => handleBlur('cpf')}
               placeholder="000.000.000-00"
               inputMode="numeric"

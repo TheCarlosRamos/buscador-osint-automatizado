@@ -58,7 +58,7 @@
 }
 
 .dossiers-nav__link {
-  color: var(--color-brand-primary);
+  color: var(--color-brand-gold);
   font-size: 14px;
   font-weight: 600;
   text-decoration: none;
@@ -116,7 +116,7 @@
 
 .dossiers-select:focus {
   border-color: var(--color-border-focus);
-  box-shadow: 0 0 0 3px rgba(46, 100, 192, 0.25);
+  box-shadow: 0 0 0 3px rgba(201, 161, 74, 0.25);
   outline: none;
 }
 
@@ -604,7 +604,7 @@
 }
 
 .sparkline__line {
-  stroke: var(--color-accent-primary, #4d8cff);
+  stroke: var(--color-brand-gold, #c9a14a);
   stroke-width: 1.5;
 }
 

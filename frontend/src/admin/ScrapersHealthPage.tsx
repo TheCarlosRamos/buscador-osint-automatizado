@@ -151,7 +151,7 @@ export function ScrapersHealthPage() {
     <main className="dossiers-shell">
       <header className="dossiers-nav">
         <div className="dossiers-nav__brand">
-          <p className="dossiers-nav__eyebrow">PCDF · OSINT · OPS</p>
+          <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
           <h1 className="dossiers-nav__title">Saúde dos scrapers</h1>
           {refreshedAt ? (
             <p className="scrapers-refreshed-line">
@@ -175,12 +175,10 @@ export function ScrapersHealthPage() {
       ) : items.length === 0 ? (
         <Card>
           <div className="dossiers-empty">
-            <h2 className="dossiers-empty__title">
-              Nenhum scraper registrado
-            </h2>
+            <h2 className="dossiers-empty__title">Nenhum scraper registrado</h2>
             <p className="dossiers-empty__body">
-              O catálogo de fontes está vazio. Cadastre uma fonte para começar
-              a coletar telemetria.
+              O catálogo de fontes está vazio. Cadastre uma fonte para começar a
+              coletar telemetria.
             </p>
           </div>
         </Card>
@@ -231,9 +229,7 @@ function ScraperHealthCard({ item, onShowHistory }: ScraperHealthCardProps) {
         </div>
         <div>
           <dt>Última verificação</dt>
-          <dd>
-            {item.lastCheckAt ? formatDateTimePt(item.lastCheckAt) : '—'}
-          </dd>
+          <dd>{item.lastCheckAt ? formatDateTimePt(item.lastCheckAt) : '—'}</dd>
         </div>
         <div>
           <dt>Última falha</dt>

@@ -11,6 +11,7 @@ import {
   Input,
 } from '../../design-system/components';
 import { useSession } from '../use-session';
+import brasaoPCDF from '../../design-system/assets/20-brasao_PCDF.png';
 import './auth-pages.css';
 
 function mapLoginError(error: unknown): string {
@@ -71,8 +72,9 @@ export function LoginPage() {
     <main className="auth-shell">
       <Card elevated className="auth-card">
         <div className="auth-card__brand">
-          <p className="auth-card__eyebrow">PCDF · OSINT</p>
-          <h1 className="auth-card__title">Buscador OSINT</h1>
+          <img src={brasaoPCDF} alt="Brasão PCDF" className="auth-card__logo" />
+          <p className="auth-card__eyebrow">CORF / PCDF</p>
+          <h1 className="auth-card__title">DIFRAUDES</h1>
           <p className="auth-card__subtitle">
             Acesse com suas credenciais institucionais.
           </p>

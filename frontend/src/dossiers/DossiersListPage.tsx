@@ -155,11 +155,11 @@ export function DossiersListPage() {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const activeFilters = Boolean(
     filters.date_from ||
-      filters.date_to ||
-      filters.inquiry_number ||
-      filters.search_terms ||
-      filters.text_search ||
-      filters.status,
+    filters.date_to ||
+    filters.inquiry_number ||
+    filters.search_terms ||
+    filters.text_search ||
+    filters.status,
   );
   const emptyBecauseFilters = total === 0 && activeFilters;
   const emptyCatalog = total === 0 && !activeFilters;
@@ -167,7 +167,7 @@ export function DossiersListPage() {
   return (
     <main className="dossiers-shell">
       <header className="dossiers-nav__brand">
-        <p className="dossiers-nav__eyebrow">PCDF · OSINT · RF05</p>
+        <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
         <h1 className="dossiers-nav__title">Dossiês gerados</h1>
       </header>
 
