@@ -37,6 +37,7 @@ from sqlalchemy import (
     true,
 )
 from sqlalchemy import Enum as SAEnum
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database.connection import Base
@@ -453,19 +454,30 @@ class CollectionResult(Base):
 class Dossier(Base):
     """Generated PDF dossier metadata. Binary lives in object storage.
 
-    Maps to DOSSIE in the modelling document. ``search_id`` is UNIQUE —
-    per #74 the relationship between a search and its dossier is strictly
-    1:1. NOT eligible for pruning by #79 — finalised dossiers are part of
-    the chain-of-custody trail.
+    Maps to DOSSIE in the modelling document. A search may produce multiple
+    immutable PDF versions; exactly one active/latest version is selected by
+    ``is_latest_version``. NOT eligible for pruning by #79 — finalised
+    dossiers are part of the chain-of-custody trail.
     """
 
     __tablename__ = "dossiers"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, unique=True)
+    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
     generated_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
-    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
     classification: Mapped[str] = mapped_column(String(32), nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    is_latest_version: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    supersedes_dossier_id: Mapped[int | None] = mapped_column(
+        ForeignKey("dossiers.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    revision_metadata: Mapped[dict] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"),
+        nullable=False,
+        default=dict,
+        server_default="{}",
+    )
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tsa_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     storage_path: Mapped[str] = mapped_column(Text, nullable=False)

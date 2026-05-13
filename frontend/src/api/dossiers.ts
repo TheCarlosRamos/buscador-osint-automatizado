@@ -23,6 +23,7 @@ import type {
   DossierListResponse,
   DossierStatus,
   PersonResult,
+  ReviseDossierRequest,
 } from './types';
 
 /**
@@ -74,6 +75,8 @@ function mockDelay(): Promise<void> {
 function detailToListItem(d: DossierDetail): DossierListItem {
   return {
     id: d.id,
+    versionNumber: d.versionNumber,
+    isLatestVersion: d.isLatestVersion,
     createdAt: d.createdAt,
     inquiryNumber: d.inquiryNumber,
     searchTerms: d.searchTerms,
@@ -184,6 +187,8 @@ export function applyDossierListQuery(
 interface BackendDossierListItem {
   id: number;
   search_id: number;
+  version_number?: number;
+  is_latest_version?: boolean;
   inquiry_number: string;
   search_terms: string[];
   status: DossierStatus;
@@ -204,6 +209,8 @@ interface DossiersApiListEnvelope {
 function mapRealListItem(item: BackendDossierListItem): DossierListItem {
   return {
     id: String(item.id),
+    versionNumber: item.version_number ?? 1,
+    isLatestVersion: item.is_latest_version ?? true,
     createdAt: item.created_at,
     inquiryNumber: item.inquiry_number,
     searchTerms: item.search_terms,
@@ -260,6 +267,14 @@ interface BackendDossierPerson {
 interface BackendDossierDetail {
   id: number;
   search_id: number;
+  version_number?: number;
+  is_latest_version?: boolean;
+  supersedes_dossier_id?: number | null;
+  revision_metadata?: {
+    justification?: string | null;
+    omitted_evidence_ids?: number[];
+    omitted_collection_result_ids?: number[];
+  };
   inquiry_number: string;
   search_terms: string[];
   status: DossierStatus;
@@ -271,6 +286,17 @@ interface BackendDossierDetail {
   evidence_items: BackendDossierEvidenceItem[];
   sources: BackendDossierSourceItem[];
   persons?: BackendDossierPerson[];
+  versions?: BackendDossierVersionItem[];
+}
+
+interface BackendDossierVersionItem {
+  id: number;
+  version_number: number;
+  status: DossierStatus;
+  backend_status: string;
+  is_latest_version: boolean;
+  created_at: string;
+  sha256: string;
 }
 
 function mapBackendPerson(item: BackendDossierPerson): PersonResult {
@@ -292,6 +318,16 @@ function mapBackendPerson(item: BackendDossierPerson): PersonResult {
 function mapRealDetail(data: BackendDossierDetail): DossierDetail {
   return {
     id: String(data.id),
+    searchId: data.search_id,
+    versionNumber: data.version_number ?? 1,
+    isLatestVersion: data.is_latest_version ?? true,
+    supersedesDossierId: data.supersedes_dossier_id ?? null,
+    revisionMetadata: {
+      justification: data.revision_metadata?.justification ?? null,
+      omittedEvidenceIds: data.revision_metadata?.omitted_evidence_ids ?? [],
+      omittedCollectionResultIds:
+        data.revision_metadata?.omitted_collection_result_ids ?? [],
+    },
     createdAt: data.created_at,
     inquiryNumber: data.inquiry_number,
     searchTerms: data.search_terms,
@@ -314,6 +350,15 @@ function mapRealDetail(data: BackendDossierDetail): DossierDetail {
       detail: undefined,
     })),
     persons: (data.persons ?? []).map(mapBackendPerson),
+    versions: (data.versions ?? []).map((v) => ({
+      id: String(v.id),
+      versionNumber: v.version_number,
+      status: v.status,
+      backendStatus: v.backend_status,
+      isLatestVersion: v.is_latest_version,
+      createdAt: v.created_at,
+      sha256: v.sha256,
+    })),
   };
 }
 
@@ -552,6 +597,41 @@ export async function createDossier(
   };
   const response = await apiClient.post<BackendDossierAcceptedResponse>(
     '/dossiers',
+    body,
+  );
+  return {
+    searchId: response.data.search_id,
+    statusUrl: response.data.status_url,
+    streamUrl: response.data.stream_url,
+  };
+}
+
+interface BackendReviseDossierRequest {
+  justification: string;
+  omitted_evidence_ids: number[];
+  omitted_collection_result_ids: number[];
+}
+
+export async function reviseDossier(
+  payload: ReviseDossierRequest,
+): Promise<DossierAcceptedResponse> {
+  const body: BackendReviseDossierRequest = {
+    justification: payload.justification,
+    omitted_evidence_ids: payload.omittedEvidenceIds,
+    omitted_collection_result_ids: payload.omittedCollectionResultIds,
+  };
+
+  if (apiRuntime.useMockApi) {
+    await mockDelay();
+    return {
+      searchId: Number(payload.dossierId.replace(/\D+/g, '')) || 0,
+      statusUrl: `/api/dossiers/${payload.dossierId}/status`,
+      streamUrl: `/api/events/stream?dossier_id=${payload.dossierId}`,
+    };
+  }
+
+  const response = await apiClient.post<BackendDossierAcceptedResponse>(
+    `/dossiers/${payload.dossierId}/revisions`,
     body,
   );
   return {

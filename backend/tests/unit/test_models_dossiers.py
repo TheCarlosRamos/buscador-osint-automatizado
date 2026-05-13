@@ -1,9 +1,8 @@
 """Unit tests for the #108 dossiers table.
 
 Validates the SQLAlchemy model declaration for ``dossiers`` (DOSSIE in the
-modelling document). Pins the 1:1 relationship with ``searches`` via
-``search_id`` UNIQUE so that breaking it surfaces a test failure instead
-of silently allowing duplicate dossiers per search (#74).
+modelling document). Pins the 1:N revision model: several dossiers may point
+to one search, with ``is_latest_version`` marking the active PDF.
 """
 
 from __future__ import annotations
@@ -19,11 +18,10 @@ class TestDossier:
     def test_table_name(self):
         assert Dossier.__tablename__ == "dossiers"
 
-    def test_search_id_is_required_unique_fk(self):
-        """1:1 with searches per #74 — UNIQUE pins the cardinality."""
+    def test_search_id_is_required_indexed_fk(self):
         col = Dossier.__table__.columns["search_id"]
         assert col.nullable is False
-        assert col.unique is True
+        assert col.index is True
         assert any(isinstance(c, ForeignKey) and c.column.table.name == "searches" for c in col.foreign_keys)
 
     def test_generated_by_is_required_indexed_fk_to_users(self):
@@ -32,11 +30,18 @@ class TestDossier:
         assert col.index is True
         assert any(isinstance(c, ForeignKey) and c.column.table.name == "users" for c in col.foreign_keys)
 
-    def test_status_is_required_string_16(self):
+    def test_status_is_required_string_24(self):
         col = Dossier.__table__.columns["status"]
         assert col.nullable is False
         assert isinstance(col.type, String)
-        assert col.type.length == 16
+        assert col.type.length == 24
+
+    def test_revision_columns(self):
+        assert isinstance(Dossier.__table__.columns["version_number"].type, Integer)
+        assert Dossier.__table__.columns["is_latest_version"].nullable is False
+        supersedes = Dossier.__table__.columns["supersedes_dossier_id"]
+        assert supersedes.nullable is True
+        assert any(isinstance(c, ForeignKey) and c.column.table.name == "dossiers" for c in supersedes.foreign_keys)
 
     def test_classification_is_required_string_32(self):
         col = Dossier.__table__.columns["classification"]

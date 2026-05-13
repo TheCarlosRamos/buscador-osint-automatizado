@@ -338,8 +338,59 @@
 
 .dossiers-card-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
   justify-content: flex-end;
   margin-top: var(--space-4);
+}
+
+.dossiers-version-tag {
+  border: 1px solid var(--color-status-warning);
+  border-radius: var(--radius-full);
+  color: var(--color-status-warning);
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 600;
+  margin-left: var(--space-2);
+  padding: 2px var(--space-3);
+}
+
+.dossiers-review-option {
+  align-items: center;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  font-size: 13px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.dossiers-review-label {
+  color: var(--color-text-muted);
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  margin: var(--space-4) 0 var(--space-2);
+  text-transform: uppercase;
+}
+
+.dossiers-review-textarea {
+  background-color: var(--color-bg-surface-1);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  font-family: var(--font-body);
+  font-size: 14px;
+  min-height: 112px;
+  padding: var(--space-3);
+  resize: vertical;
+  width: 100%;
+}
+
+.dossiers-review-textarea:focus {
+  border-color: var(--color-border-focus);
+  box-shadow: 0 0 0 3px rgba(46, 100, 192, 0.25);
+  outline: none;
 }
 
 .dossiers-loading-line {

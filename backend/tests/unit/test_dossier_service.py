@@ -43,6 +43,11 @@ def db() -> Iterator[Session]:
         engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+def _stub_dossier_tsa(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dossier_service, "_timestamp_pdf", lambda _bytes: "BASE64TSR=")
+
+
 def _make_user(db: Session, *, email: str = "agent@example.com") -> User:
     user = User(
         name="Agent",
@@ -105,7 +110,8 @@ class TestCreateDossier:
         assert dossier.sha256 == "b" * 64
         assert dossier.storage_path.endswith("relatorio_final.pdf")
         assert dossier.size_bytes == len(b"%PDF-1.4 ...")
-        assert dossier.tsa_token is None  # #69 owns wiring
+        assert dossier.version_number == 1
+        assert dossier.is_latest_version is True
 
         # Storage was called exactly once with the same bytes count.
         assert len(upload["calls"]) == 1
@@ -388,7 +394,7 @@ class TestPrepararDadosParaRelatorio:
         db.flush()
 
         report = preparar_dados_para_relatorio(db, search.id)
-        assert report["sources"] == [{"id": source.id, "name": "receita", "status": "success"}]
+        assert report["sources"] == [{"id": cr.id, "name": "receita", "status": "success"}]
 
 
 @pytest.mark.unit

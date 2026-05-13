@@ -186,6 +186,11 @@ export function buildMockDossierDetails(count: number): MockDossierRecord[] {
 
     return {
       id,
+      searchId: 5000 + i,
+      versionNumber: 1,
+      isLatestVersion: true,
+      supersedesDossierId: null,
+      revisionMetadata: {},
       createdAt: created.toISOString(),
       inquiryNumber,
       searchTerms: terms,
@@ -195,6 +200,17 @@ export function buildMockDossierDetails(count: number): MockDossierRecord[] {
       evidenceItems: buildEvidence(id, 2 + (i % 3)),
       sources: buildSources(i),
       persons: buildPersons(i),
+      versions: [
+        {
+          id,
+          versionNumber: 1,
+          status: pickStatus(i),
+          backendStatus: pickStatus(i) === 'completed' ? 'FINAL' : 'DRAFT',
+          isLatestVersion: true,
+          createdAt: created.toISOString(),
+          sha256: pseudoSha256(`${id}-pdf-v1`),
+        },
+      ],
     };
   });
 }

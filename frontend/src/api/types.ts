@@ -83,6 +83,15 @@ export interface DossierSourceItem {
 
 export interface DossierDetail {
   id: string;
+  searchId: number;
+  versionNumber: number;
+  isLatestVersion: boolean;
+  supersedesDossierId: number | null;
+  revisionMetadata: {
+    justification?: string | null;
+    omittedEvidenceIds?: number[];
+    omittedCollectionResultIds?: number[];
+  };
   createdAt: string;
   inquiryNumber: string;
   searchTerms: string[];
@@ -97,10 +106,13 @@ export interface DossierDetail {
    * page identically to ``SearchProgressPage``.
    */
   persons: PersonResult[];
+  versions: DossierVersionItem[];
 }
 
 export interface DossierListItem {
   id: string;
+  versionNumber: number;
+  isLatestVersion: boolean;
   createdAt: string;
   inquiryNumber: string;
   searchTerms: string[];
@@ -457,6 +469,23 @@ export interface DossierAcceptedResponse {
   searchId: number;
   statusUrl: string;
   streamUrl: string;
+}
+
+export interface ReviseDossierRequest {
+  dossierId: string;
+  justification: string;
+  omittedEvidenceIds: number[];
+  omittedCollectionResultIds: number[];
+}
+
+export interface DossierVersionItem {
+  id: string;
+  versionNumber: number;
+  status: DossierStatus;
+  backendStatus: string;
+  isLatestVersion: boolean;
+  createdAt: string;
+  sha256: string;
 }
 
 /**

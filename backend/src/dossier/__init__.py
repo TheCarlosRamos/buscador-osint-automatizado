@@ -13,6 +13,7 @@ callers get a clean error instead of a raw IntegrityError).
 from src.dossier.service import (
     DossierAlreadyExistsError,
     DossierError,
+    InvalidDossierRevisionError,
     InvalidClassificationError,
     UnknownSearchError,
     create_dossier,
@@ -24,6 +25,7 @@ from src.dossier.service import (
 __all__ = [
     "DossierAlreadyExistsError",
     "DossierError",
+    "InvalidDossierRevisionError",
     "InvalidClassificationError",
     "UnknownSearchError",
     "create_dossier",

@@ -42,6 +42,16 @@ class DossierAcceptedResponse(BaseModel):
     )
 
 
+class ReviseDossierRequest(BaseModel):
+    """Request body for ``POST /api/dossiers/{dossier_id}/revisions``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    justification: str = Field(min_length=1, max_length=2000)
+    omitted_evidence_ids: list[int] = Field(default_factory=list)
+    omitted_collection_result_ids: list[int] = Field(default_factory=list)
+
+
 class DossierStatusResponse(BaseModel):
     """Polling fallback view for ``GET /api/dossiers/{search_id}/status``.
 
@@ -77,6 +87,8 @@ class DossierListItemResponse(BaseModel):
 
     id: int
     search_id: int
+    version_number: int
+    is_latest_version: bool
     inquiry_number: str
     search_terms: list[str]
     status: DossierFrontendStatus
@@ -160,6 +172,16 @@ class DossierPersonItemResponse(BaseModel):
     created_at: datetime
 
 
+class DossierVersionItemResponse(BaseModel):
+    id: int
+    version_number: int
+    status: DossierFrontendStatus
+    backend_status: str
+    is_latest_version: bool
+    created_at: datetime
+    sha256: str
+
+
 class DossierDetailResponse(BaseModel):
     """Detail view for ``GET /api/dossiers/{dossier_id}`` (#65, #220).
 
@@ -172,6 +194,10 @@ class DossierDetailResponse(BaseModel):
 
     id: int
     search_id: int
+    version_number: int
+    is_latest_version: bool
+    supersedes_dossier_id: int | None = None
+    revision_metadata: dict = Field(default_factory=dict)
     inquiry_number: str
     search_terms: list[str]
     status: DossierFrontendStatus
@@ -186,6 +212,7 @@ class DossierDetailResponse(BaseModel):
     # dossier's parent search. Always present (empty when the search
     # never produced a Person row).
     persons: list[DossierPersonItemResponse]
+    versions: list[DossierVersionItemResponse] = []
 
 
 class DossierDownloadResponse(BaseModel):

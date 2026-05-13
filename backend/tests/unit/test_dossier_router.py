@@ -225,7 +225,7 @@ class TestPostDossiers:
         )
 
         assert resp.status_code == 409
-        assert "dossier_already_exists_for_search" in resp.json()["detail"]
+        assert "latest_dossier_already_exists_for_search" in resp.json()["detail"]
 
 
 @pytest.mark.unit

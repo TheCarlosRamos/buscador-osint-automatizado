@@ -14,7 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
-from database.models import Dossier, Inquiry, Search, User
+from database.models import AuditLog, Dossier, Evidence, Inquiry, Search, User
 from src.dossier import service as dossier_service
 from src.events import EventType
 from src.queue import dossier_tasks
@@ -101,6 +101,7 @@ def stub_upload(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
         }
 
     monkeypatch.setattr(dossier_service, "fazer_upload_dossier", _fake)
+    monkeypatch.setattr(dossier_service, "_timestamp_pdf", lambda _bytes: "BASE64TSR=")
     return calls
 
 
@@ -141,7 +142,7 @@ class TestGenerateDossierHappyPath:
         assert dossier.classification == "RESTRICTED"
         assert dossier.sha256 == "c" * 64
         assert dossier.size_bytes > 0
-        assert result == {"dossier_id": dossier.id, "search_id": search.id}
+        assert result == {"dossier_id": dossier.id, "search_id": search.id, "version_number": 1}
 
         # Storage hit exactly once with the placeholder bytes.
         assert len(stub_upload) == 1
@@ -174,6 +175,60 @@ class TestGenerateDossierHappyPath:
         dossier = stub_session.query(Dossier).filter(Dossier.search_id == search.id).first()
         assert dossier is not None
         assert dossier.status == "FINAL"
+
+    def test_revision_creates_v2_and_supersedes_previous(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+    ) -> None:
+        search, user = _seed_search_with_user(stub_session)
+        ev = Evidence(
+            search_id=search.id,
+            source="DODF",
+            source_url="https://example.test",
+            storage_path="evidence/path",
+            sha256="e" * 64,
+            content_type="application/pdf",
+            read_only=True,
+        )
+        stub_session.add(ev)
+        previous = Dossier(
+            search_id=search.id,
+            generated_by=user.id,
+            status="FINAL",
+            classification="PUBLIC",
+            version_number=1,
+            is_latest_version=True,
+            size_bytes=10,
+            storage_path="s3://v1.pdf",
+            sha256="d" * 64,
+            tsa_token="BASE64TSR=",
+        )
+        stub_session.add(previous)
+        stub_session.flush()
+
+        result = dossier_tasks.generate_dossier(
+            search.id,
+            user.id,
+            "PUBLIC",
+            [ev.id],
+            [],
+            "Remoção de resultado fora de escopo",
+            previous.id,
+        )
+
+        assert result["version_number"] == 2
+        assert previous.status == "SUPERSEDED"
+        assert previous.is_latest_version is False
+        latest = stub_session.get(Dossier, result["dossier_id"])
+        assert latest is not None
+        assert latest.version_number == 2
+        assert latest.is_latest_version is True
+        assert latest.supersedes_dossier_id == previous.id
+        assert latest.revision_metadata["omitted_evidence_ids"] == [ev.id]
+        audit = stub_session.query(AuditLog).filter(AuditLog.action == "dossier.revision_completed").one()
+        assert audit.payload["justification"] == "Remoção de resultado fora de escopo"
 
 
 @pytest.mark.unit

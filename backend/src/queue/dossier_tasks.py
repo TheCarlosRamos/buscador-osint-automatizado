@@ -28,6 +28,8 @@ from src.dossier.service import (
     DossierError,
     create_dossier,
     preparar_dados_para_relatorio,
+    supersede_previous_version,
+    validate_revision_request,
 )
 from src.events import EventType, publish_event
 from src.events.kafka import KafkaEventPublisher
@@ -64,6 +66,10 @@ def generate_dossier(
     search_id: int,
     requested_by_user_id: int,
     classification: str,
+    omitted_evidence_ids: list[int] | None = None,
+    omitted_collection_result_ids: list[int] | None = None,
+    revision_justification: str | None = None,
+    supersedes_dossier_id: int | None = None,
 ) -> dict[str, Any]:
     """Build + persist + publish the dossier lifecycle for one search.
 
@@ -74,7 +80,31 @@ def generate_dossier(
     publisher = _get_publisher()
     session = SessionLocal()
     try:
-        data = preparar_dados_para_relatorio(session, search_id)
+        omitted_evidence_ids = sorted(set(omitted_evidence_ids or []))
+        omitted_collection_result_ids = sorted(set(omitted_collection_result_ids or []))
+
+        previous_dossier = None
+        if supersedes_dossier_id is not None:
+            from database.models import Dossier  # noqa: PLC0415
+
+            previous_dossier = session.get(Dossier, supersedes_dossier_id)
+            if previous_dossier is None:
+                raise DossierError(f"superseded_dossier_not_found:{supersedes_dossier_id}")
+            validate_revision_request(
+                session,
+                dossier=previous_dossier,
+                justification=revision_justification or "",
+                omitted_evidence_ids=omitted_evidence_ids,
+                omitted_collection_result_ids=omitted_collection_result_ids,
+            )
+
+        data = preparar_dados_para_relatorio(
+            session,
+            search_id,
+            omitted_evidence_ids=set(omitted_evidence_ids),
+            omitted_collection_result_ids=set(omitted_collection_result_ids),
+            revision_justification=revision_justification,
+        )
         pdf_bytes = render_dossier_pdf(data)
 
         dossier = create_dossier(
@@ -84,13 +114,33 @@ def generate_dossier(
             arquivo_bytes=pdf_bytes,
             classificacao=classification,
             publisher=publisher,
+            allow_revision=supersedes_dossier_id is not None,
+            supersedes_dossier_id=supersedes_dossier_id,
+            revision_metadata={
+                "justification": revision_justification,
+                "omitted_evidence_ids": omitted_evidence_ids,
+                "omitted_collection_result_ids": omitted_collection_result_ids,
+            }
+            if supersedes_dossier_id is not None
+            else None,
         )
         # Issue #65: transition the row out of DRAFT so the list/detail
         # endpoints surface ``status="completed"`` to the frontend. The
         # transition lives here (not in ``create_dossier``) because
         # ``DRAFT`` is the row's true state until the worker confirms
         # the bytes landed in MinIO.
-        dossier.status = "FINAL"
+        if previous_dossier is not None:
+            supersede_previous_version(
+                session,
+                previous_dossier=previous_dossier,
+                new_dossier=dossier,
+                requested_by_user_id=requested_by_user_id,
+                justification=revision_justification or "",
+                omitted_evidence_ids=omitted_evidence_ids,
+                omitted_collection_result_ids=omitted_collection_result_ids,
+            )
+        else:
+            dossier.status = "FINAL"
         session.flush()
         session.commit()
 
@@ -104,9 +154,11 @@ def generate_dossier(
                 "classification": classification,
                 "size_bytes": dossier.size_bytes,
                 "sha256": dossier.sha256,
+                "version_number": dossier.version_number,
+                "supersedes_dossier_id": supersedes_dossier_id,
             },
         )
-        return {"dossier_id": dossier.id, "search_id": search_id}
+        return {"dossier_id": dossier.id, "search_id": search_id, "version_number": dossier.version_number}
 
     except DossierAlreadyExistsError as exc:
         session.rollback()

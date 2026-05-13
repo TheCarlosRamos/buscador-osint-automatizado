@@ -223,6 +223,8 @@ describe('listDossiers — real backend path (#153)', () => {
           {
             id: 1,
             search_id: 10,
+            version_number: 1,
+            is_latest_version: true,
             inquiry_number: 'INQ-2026-001',
             search_terms: ['12345678901'],
             status: 'completed',
@@ -250,6 +252,8 @@ describe('listDossiers — real backend path (#153)', () => {
     expect(result.items).toEqual([
       {
         id: '1',
+        versionNumber: 1,
+        isLatestVersion: true,
         createdAt: '2026-04-01T12:00:00Z',
         inquiryNumber: 'INQ-2026-001',
         searchTerms: ['12345678901'],

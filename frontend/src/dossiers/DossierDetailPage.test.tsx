@@ -23,6 +23,7 @@ import { DossierDetailPage } from './DossierDetailPage';
 vi.mock('../api/dossiers', () => ({
   getDossierById: vi.fn(),
   getDossierDownloadUrl: vi.fn(),
+  reviseDossier: vi.fn(),
 }));
 
 vi.mock('../api/runtime', () => ({
@@ -48,6 +49,11 @@ function renderAt(path: string) {
 function makeDetailFixture(): import('../api/types').DossierDetail {
   return {
     id: '42',
+    searchId: 7,
+    versionNumber: 1,
+    isLatestVersion: true,
+    supersedesDossierId: null,
+    revisionMetadata: {},
     createdAt: '2026-04-01T12:00:00Z',
     inquiryNumber: 'INQ-2026-001',
     searchTerms: ['12345678901'],
@@ -56,6 +62,17 @@ function makeDetailFixture(): import('../api/types').DossierDetail {
     evidenceItems: [{ id: 'e1', title: 'DODF', sha256: 'a'.repeat(64), personIds: [] }],
     sources: [],
     persons: [],
+    versions: [
+      {
+        id: '42',
+        versionNumber: 1,
+        status: 'completed',
+        backendStatus: 'FINAL',
+        isLatestVersion: true,
+        createdAt: '2026-04-01T12:00:00Z',
+        sha256: 'b'.repeat(64),
+      },
+    ],
   };
 }
 

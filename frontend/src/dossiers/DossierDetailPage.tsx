@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
-import { getDossierById, getDossierDownloadUrl } from '../api/dossiers';
+import {
+  getDossierById,
+  getDossierDownloadUrl,
+  reviseDossier,
+} from '../api/dossiers';
 import {
   ApiError,
   DossierDownloadGoneError,
@@ -90,29 +94,22 @@ export function DossierDetailPage() {
   const [forbidden, setForbidden] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [selectedEvidenceIds, setSelectedEvidenceIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [selectedSourceIds, setSelectedSourceIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [revisionJustification, setRevisionJustification] = useState('');
+  const [revisionError, setRevisionError] = useState<string | null>(null);
+  const [revisionNotice, setRevisionNotice] = useState<string | null>(null);
+  const [revisionSubmitting, setRevisionSubmitting] = useState(false);
 
-  async function handleDownloadClick(
-    detailToDownload: DossierDetail,
-  ): Promise<void> {
-    // Mock branch: keep the in-browser blob behaviour from PR #117 so
-    // offline dev still works without a real backend / MinIO. When the
-    // ``?downloadError=forbidden|gone`` flag is set (issue #15 visual
-    // regression), fall through to the real-flow code so the alert UX
-    // renders exactly the way it does in production.
-    if (apiRuntime.useMockApi && readMockDownloadErrorFlag() === null) {
-      triggerMockPdfDownload(detailToDownload);
-      return;
-    }
-
+  async function handleDownloadVersionId(id: string): Promise<void> {
     setDownloadError(null);
     setDownloading(true);
     try {
-      const { downloadUrl } = await getDossierDownloadUrl(detailToDownload.id);
-      // Browser navigates to the presigned URL — bytes flow MinIO → browser
-      // without crossing FastAPI (issue #154's "no PDF bytes through FastAPI"
-      // AC). ``window.location.assign`` is preferred over a synthetic anchor
-      // because the URL is fully signed; the browser's native handling
-      // respects ``Content-Disposition: attachment`` from MinIO.
+      const { downloadUrl } = await getDossierDownloadUrl(id);
       window.location.assign(downloadUrl);
     } catch (caught) {
       if (caught instanceof DossierDownloadGoneError) {
@@ -130,6 +127,77 @@ export function DossierDetailPage() {
       }
     } finally {
       setDownloading(false);
+    }
+  }
+
+  async function handleDownloadClick(
+    detailToDownload: DossierDetail,
+  ): Promise<void> {
+    // Mock branch: keep the in-browser blob behaviour from PR #117 so
+    // offline dev still works without a real backend / MinIO. When the
+    // ``?downloadError=forbidden|gone`` flag is set (issue #15 visual
+    // regression), fall through to the real-flow code so the alert UX
+    // renders exactly the way it does in production.
+    if (apiRuntime.useMockApi && readMockDownloadErrorFlag() === null) {
+      triggerMockPdfDownload(detailToDownload);
+      return;
+    }
+
+    // Browser navigates to the presigned URL — bytes flow MinIO → browser
+    // without crossing FastAPI (issue #154's "no PDF bytes through FastAPI"
+    // AC). ``window.location.assign`` is preferred over a synthetic anchor
+    // because the URL is fully signed; the browser's native handling
+    // respects ``Content-Disposition: attachment`` from MinIO.
+    await handleDownloadVersionId(detailToDownload.id);
+  }
+
+  function toggleSetValue(
+    current: Set<string>,
+    value: string,
+    setter: (next: Set<string>) => void,
+  ): void {
+    const next = new Set(current);
+    if (next.has(value)) {
+      next.delete(value);
+    } else {
+      next.add(value);
+    }
+    setter(next);
+  }
+
+  async function handleRevisionSubmit(detailToRevise: DossierDetail) {
+    setRevisionError(null);
+    setRevisionNotice(null);
+    const justification = revisionJustification.trim();
+    if (!justification) {
+      setRevisionError('Informe uma justificativa técnica para a revisão.');
+      return;
+    }
+    if (selectedEvidenceIds.size === 0 && selectedSourceIds.size === 0) {
+      setRevisionError('Selecione ao menos uma evidência ou fonte para omitir.');
+      return;
+    }
+
+    setRevisionSubmitting(true);
+    try {
+      await reviseDossier({
+        dossierId: detailToRevise.id,
+        justification,
+        omittedEvidenceIds: [...selectedEvidenceIds].map(Number),
+        omittedCollectionResultIds: [...selectedSourceIds].map(Number),
+      });
+      setRevisionNotice(
+        'Revisão solicitada. A nova versão será exibida no histórico quando o worker finalizar.',
+      );
+      setRevisionJustification('');
+      setSelectedEvidenceIds(new Set());
+      setSelectedSourceIds(new Set());
+    } catch {
+      setRevisionError(
+        'Não foi possível solicitar a revisão. Verifique se este dossiê é a versão final mais recente.',
+      );
+    } finally {
+      setRevisionSubmitting(false);
     }
   }
 
@@ -260,7 +328,16 @@ export function DossierDetailPage() {
                     <span className={statusBadgeClass(resolvedDetail.status)}>
                       {dossierStatusLabel(resolvedDetail.status)}
                     </span>
+                    {!resolvedDetail.isLatestVersion ? (
+                      <span className="dossiers-version-tag">
+                        Versão antiga/substituída
+                      </span>
+                    ) : null}
                   </dd>
+                </div>
+                <div>
+                  <dt>Versão</dt>
+                  <dd>V{resolvedDetail.versionNumber}</dd>
                 </div>
               </dl>
               <div>
@@ -308,6 +385,22 @@ export function DossierDetailPage() {
             <ol className="dossiers-evidence-list">
               {resolvedDetail.evidenceItems.map((item, index) => (
                 <li key={item.id}>
+                  {resolvedDetail.isLatestVersion ? (
+                    <label className="dossiers-review-option">
+                      <input
+                        type="checkbox"
+                        checked={selectedEvidenceIds.has(item.id)}
+                        onChange={() =>
+                          toggleSetValue(
+                            selectedEvidenceIds,
+                            item.id,
+                            setSelectedEvidenceIds,
+                          )
+                        }
+                      />
+                      Omitir na nova versão
+                    </label>
+                  ) : null}
                   <p className="dossiers-source-name">
                     {index + 1}. {item.title}
                   </p>
@@ -332,9 +425,99 @@ export function DossierDetailPage() {
                       {sourceConsultLabel(source.status)}
                     </span>
                   </div>
+                  {resolvedDetail.isLatestVersion ? (
+                    <label className="dossiers-review-option">
+                      <input
+                        type="checkbox"
+                        checked={selectedSourceIds.has(source.id)}
+                        onChange={() =>
+                          toggleSetValue(
+                            selectedSourceIds,
+                            source.id,
+                            setSelectedSourceIds,
+                          )
+                        }
+                      />
+                      Omitir resultado de coleta na nova versão
+                    </label>
+                  ) : null}
                   {source.detail ? (
                     <p className="dossiers-source-detail">{source.detail}</p>
                   ) : null}
+                </li>
+              ))}
+            </ul>
+          </Card>
+
+          {resolvedDetail.isLatestVersion ? (
+            <Card>
+              <h2 className="dossiers-empty__title">Revisão do dossiê</h2>
+              <p className="dossiers-empty__body">
+                Selecione itens acima para omitir apenas na nova versão do PDF.
+                A versão atual permanece preservada para auditoria.
+              </p>
+              <label className="dossiers-review-label" htmlFor="revision-justification">
+                Justificativa técnica
+              </label>
+              <textarea
+                id="revision-justification"
+                className="dossiers-review-textarea"
+                value={revisionJustification}
+                onChange={(event) => setRevisionJustification(event.target.value)}
+                rows={4}
+              />
+              <div className="dossiers-card-actions">
+                <Button
+                  type="button"
+                  variant="gold"
+                  onClick={() => void handleRevisionSubmit(resolvedDetail)}
+                  disabled={revisionSubmitting}
+                >
+                  {revisionSubmitting
+                    ? 'Solicitando...'
+                    : `Gerar Versão ${resolvedDetail.versionNumber + 1}`}
+                </Button>
+              </div>
+              {revisionError ? (
+                <Alert tone="error" title="Revisão não solicitada">
+                  {revisionError}
+                </Alert>
+              ) : null}
+              {revisionNotice ? (
+                <Alert tone="success" title="Revisão solicitada">
+                  {revisionNotice}
+                </Alert>
+              ) : null}
+            </Card>
+          ) : null}
+
+          <Card>
+            <h2 className="dossiers-empty__title">Histórico forense</h2>
+            <ul className="dossiers-sources-list">
+              {resolvedDetail.versions.map((version) => (
+                <li key={version.id}>
+                  <div className="dossiers-source-head">
+                    <p className="dossiers-source-name">
+                      V{version.versionNumber}
+                      {version.isLatestVersion ? ' · atual' : ' · antiga/substituída'}
+                    </p>
+                    <div className="dossiers-nav__actions">
+                      <Link className="dossiers-nav__link" to={`/dossiers/${version.id}`}>
+                        Abrir
+                      </Link>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => void handleDownloadVersionId(version.id)}
+                        disabled={downloading}
+                      >
+                        Baixar versão
+                      </Button>
+                    </div>
+                  </div>
+                  <p className="dossiers-hash dossiers-table__mono">
+                    {version.sha256}
+                  </p>
                 </li>
               ))}
             </ul>
