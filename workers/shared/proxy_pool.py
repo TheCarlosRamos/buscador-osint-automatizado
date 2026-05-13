@@ -134,6 +134,8 @@ class ProxyPool:
                 "proxy_pool_empty",
                 msg="No proxies in Vault or PROXY_POOL_URLS — running direct (dev mode)",
             )
+        else:
+            logger.info("proxy_pool_loaded", count=len(proxies))
 
         return cls(proxies=proxies, redis_client=redis_client, ua_pool=ua_pool)
 
