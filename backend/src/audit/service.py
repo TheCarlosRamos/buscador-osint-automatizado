@@ -97,6 +97,7 @@ def record_audit(
         action=action,
         entity_type=target_table,
         entity_id=str(target_id) if target_id is not None else None,
+        user_id=user_id,
         evidence_id=evidence_id,
         payload=payload,
     )

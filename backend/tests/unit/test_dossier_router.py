@@ -19,6 +19,7 @@ from sqlalchemy.pool import StaticPool
 
 from database.connection import Base
 from database.models import (
+    AuditLog,
     CollectionResult,
     Dossier,
     Evidence,
@@ -33,6 +34,25 @@ from database.models import (
 from src.auth.dependencies import get_current_user, get_db
 from src.dossier.router import get_dossier_dispatcher
 from src.main import create_app
+
+
+class _NoopPublisher:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def publish_json(self, topic: str, payload: dict, key: str | None = None) -> None:
+        self.calls.append({"topic": topic, "payload": payload, "key": key})
+
+    def health_check(self) -> dict:
+        return {"status": "ok"}
+
+
+class _NoopConsumer:
+    def start(self, _loop) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
 
 
 @pytest.fixture
@@ -91,7 +111,7 @@ def app_client() -> Iterator[tuple[TestClient, sessionmaker, User, list]]:
     def _recording_dispatcher() -> object:
         return lambda *args: dispatch_calls.append(args)
 
-    app = create_app()
+    app = create_app(kafka_publisher=_NoopPublisher(), kafka_consumer=_NoopConsumer())
     app.dependency_overrides[get_db] = _override_get_db
     app.dependency_overrides[get_current_user] = _override_current_user
     app.dependency_overrides[get_dossier_dispatcher] = _recording_dispatcher
@@ -226,6 +246,116 @@ class TestPostDossiers:
 
         assert resp.status_code == 409
         assert "latest_dossier_already_exists_for_search" in resp.json()["detail"]
+
+
+@pytest.mark.unit
+class TestReviseDossier:
+    def test_revision_request_audits_reason_and_dispatches_worker(self, app_client) -> None:
+        client, SessionLocal, user, dispatch_calls = app_client
+        search_id = user._test_search_id  # type: ignore[attr-defined]
+
+        with SessionLocal() as s:
+            evidence = Evidence(
+                search_id=search_id,
+                source="DODF",
+                source_url="https://example.test/dodf",
+                storage_path="evidence/path",
+                sha256="e" * 64,
+                content_type="application/pdf",
+                read_only=True,
+            )
+            dossier = Dossier(
+                search_id=search_id,
+                generated_by=user.id,
+                status="FINAL",
+                classification="PUBLIC",
+                version_number=1,
+                is_latest_version=True,
+                size_bytes=10,
+                storage_path="s3://v1.pdf",
+                sha256="d" * 64,
+                tsa_token="BASE64TSR=",
+            )
+            s.add_all([evidence, dossier])
+            s.commit()
+            evidence_id = evidence.id
+            dossier_id = dossier.id
+
+        resp = client.post(
+            f"/api/dossiers/{dossier_id}/revisions",
+            json={
+                "justification": "Remoção de item fora do escopo autorizado",
+                "omitted_evidence_ids": [evidence_id],
+                "omitted_collection_result_ids": [],
+            },
+        )
+
+        assert resp.status_code == 202
+        assert resp.json()["search_id"] == search_id
+        assert dispatch_calls == [
+            (
+                search_id,
+                user.id,
+                "PUBLIC",
+                [evidence_id],
+                [],
+                "Remoção de item fora do escopo autorizado",
+                dossier_id,
+            )
+        ]
+
+        with SessionLocal() as s:
+            audit = s.query(AuditLog).filter(AuditLog.action == "dossier.revision_requested").one()
+            assert audit.user_id == user.id
+            assert audit.actor == f"user:{user.id}"
+            assert audit.entity_type == "dossiers"
+            assert audit.entity_id == str(dossier_id)
+            assert audit.payload["search_id"] == search_id
+            assert audit.payload["justification"] == "Remoção de item fora do escopo autorizado"
+            assert audit.payload["omitted_evidence_ids"] == [evidence_id]
+
+    def test_revision_requires_a_latest_final_stamped_dossier(self, app_client) -> None:
+        client, SessionLocal, user, _dispatch_calls = app_client
+        search_id = user._test_search_id  # type: ignore[attr-defined]
+
+        with SessionLocal() as s:
+            evidence = Evidence(
+                search_id=search_id,
+                source="DODF",
+                source_url="https://example.test/dodf",
+                storage_path="evidence/path",
+                sha256="e" * 64,
+                content_type="application/pdf",
+                read_only=True,
+            )
+            dossier = Dossier(
+                search_id=search_id,
+                generated_by=user.id,
+                status="DRAFT",
+                classification="PUBLIC",
+                version_number=1,
+                is_latest_version=True,
+                size_bytes=10,
+                storage_path="s3://v1.pdf",
+                sha256="d" * 64,
+                tsa_token=None,
+            )
+            s.add_all([evidence, dossier])
+            s.commit()
+            evidence_id = evidence.id
+            dossier_id = dossier.id
+
+        resp = client.post(
+            f"/api/dossiers/{dossier_id}/revisions",
+            json={
+                "justification": "Tentativa antes da finalização",
+                "omitted_evidence_ids": [evidence_id],
+                "omitted_collection_result_ids": [],
+            },
+        )
+
+        assert resp.status_code == 422
+        assert resp.json()["detail"] == "dossier_not_final_or_unstamped"
 
 
 @pytest.mark.unit

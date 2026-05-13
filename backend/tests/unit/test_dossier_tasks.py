@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
@@ -207,6 +207,12 @@ class TestGenerateDossierHappyPath:
         )
         stub_session.add(previous)
         stub_session.flush()
+        stub_session.execute(
+            text(
+                "CREATE UNIQUE INDEX uq_test_dossiers_latest_per_search "
+                "ON dossiers(search_id) WHERE is_latest_version IS 1"
+            )
+        )
 
         result = dossier_tasks.generate_dossier(
             search.id,
@@ -228,6 +234,7 @@ class TestGenerateDossierHappyPath:
         assert latest.supersedes_dossier_id == previous.id
         assert latest.revision_metadata["omitted_evidence_ids"] == [ev.id]
         audit = stub_session.query(AuditLog).filter(AuditLog.action == "dossier.revision_completed").one()
+        assert audit.user_id == user.id
         assert audit.payload["justification"] == "Remoção de resultado fora de escopo"
 
 

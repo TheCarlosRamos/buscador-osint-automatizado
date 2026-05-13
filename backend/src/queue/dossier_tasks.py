@@ -107,6 +107,14 @@ def generate_dossier(
         )
         pdf_bytes = render_dossier_pdf(data)
 
+        if previous_dossier is not None:
+            # PostgreSQL enforces exactly one latest dossier per search via
+            # a partial unique index. Free the slot before inserting V2; the
+            # surrounding transaction rolls this back if the new row fails.
+            previous_dossier.is_latest_version = False
+            previous_dossier.status = "SUPERSEDED"
+            session.flush()
+
         dossier = create_dossier(
             session,
             id_busca=search_id,

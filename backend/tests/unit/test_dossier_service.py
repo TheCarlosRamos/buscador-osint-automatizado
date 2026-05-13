@@ -165,6 +165,7 @@ class TestCreateDossier:
         assert rows[0].payload["sha256"] == dossier.sha256
         assert rows[0].payload["classification"] == "CONFIDENTIAL"
         assert rows[0].actor == f"user:{agent.id}"
+        assert rows[0].user_id == agent.id
 
     def test_accepts_portuguese_classifications(self, db: Session, monkeypatch: pytest.MonkeyPatch):
         search = _make_search(db)
