@@ -98,8 +98,9 @@ describe('AuditLogPage', () => {
     const table = screen.getByRole('table');
     expect(within(table).getByText('dossier.create')).toBeInTheDocument();
     expect(within(table).getByText('auth.login')).toBeInTheDocument();
-    // Both rows show the immutability badge.
-    expect(within(table).getAllByText('Imutável')).toHaveLength(2);
+    // Both rows show the immutability badge with hash chain reference.
+    expect(within(table).getAllByText('Estruturalmente imutável')).toHaveLength(2);
+    expect(within(table).getAllByText(/^Hash: /)).toHaveLength(2);
   });
 
   it('renders the actor mono fallback when userName is null', async () => {

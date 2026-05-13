@@ -115,6 +115,8 @@ interface BackendAuditLogItem {
   source_ip: string | null;
   user_agent: string | null;
   payload: Record<string, unknown>;
+  row_hash: string;
+  prev_hash: string;
 }
 
 interface BackendListEnvelope {
@@ -137,6 +139,8 @@ function mapItem(item: BackendAuditLogItem): AuditLogItem {
     sourceIp: item.source_ip,
     userAgent: item.user_agent,
     payload: item.payload ?? {},
+    rowHash: item.row_hash,
+    prevHash: item.prev_hash,
   };
 }
 

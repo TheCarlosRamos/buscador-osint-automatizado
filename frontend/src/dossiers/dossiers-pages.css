@@ -375,6 +375,15 @@
   text-transform: uppercase;
 }
 
+.audit-log-hash-chain {
+  color: var(--color-text-secondary);
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  margin-top: 4px;
+  padding: 2px 0;
+}
+
 .audit-log-details-row {
   background: var(--color-surface-muted, rgba(0, 0, 0, 0.02));
 }

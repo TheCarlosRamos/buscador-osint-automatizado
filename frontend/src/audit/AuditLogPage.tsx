@@ -313,9 +313,16 @@ export function AuditLogPage() {
                         <td>
                           <span
                             className="audit-log-integrity"
-                            title="Tabela particionada com trigger BEFORE UPDATE/DELETE."
+                            title="Tabela particionada com trigger BEFORE UPDATE/DELETE + hash chain (migração 0030)."
                           >
-                            Imutável
+                            Estruturalmente imutável
+                          </span>
+                          <br />
+                          <span
+                            className="audit-log-hash-chain"
+                            title={`Hash da cadeia (SHA-256): ${row.rowHash.slice(0, 16)}...`}
+                          >
+                            Hash: {row.rowHash.slice(0, 12)}
                           </span>
                         </td>
                         <td>

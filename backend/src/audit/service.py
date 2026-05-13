@@ -37,13 +37,14 @@ The auth and ETL audit-write call sites have been migrated to this service
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import structlog
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
+from audit.hash_chain import CHAIN_START_SENTINEL, compute_row_hash, get_latest_row_hash, serialize_audit_row
 from database.models import AuditLog, User
 
 if TYPE_CHECKING:
@@ -84,6 +85,11 @@ def record_audit(
     ``details`` will be silently overridden by the explicit parameters so the
     network-of-record fields are never accidentally fudged by a caller's
     free-form metadata.
+
+    Hash chain (#183): Each new audit row carries a prev_hash (the row_hash of
+    the previous row or a CHAIN_START_SENTINEL) and a row_hash computed as
+    SHA-256(prev_hash || canonical_json(row)). External auditors can verify
+    integrity by walking the chain without trusting the DB trigger.
     """
     payload: dict[str, Any] = dict(details or {})
     payload["ip"] = ip
@@ -92,16 +98,37 @@ def record_audit(
     if actor is None:
         actor = f"user:{user_id}" if user_id is not None else "anonymous"
 
+    # Get the previous row's hash to seed the chain.
+    latest_rows = db.execute(
+        select(AuditLog.row_hash).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(1)
+    ).scalars().all()
+    prev_hash = get_latest_row_hash(latest_rows)
+
+    created_at = datetime.now(UTC)
+
+    # Build the row with hashes already populated so the INSERT satisfies
+    # the NOT NULL constraint on the new columns.
     row = AuditLog(
         actor=actor,
         action=action,
         entity_type=target_table,
         entity_id=str(target_id) if target_id is not None else None,
         evidence_id=evidence_id,
+        user_id=user_id,
+        target_table=target_table,
         payload=payload,
+        source_ip=ip,
+        user_agent=user_agent,
+        created_at=created_at,
+        prev_hash=prev_hash,
+        row_hash="",
     )
+    row_data = serialize_audit_row(row)
+    row.row_hash = compute_row_hash(prev_hash, row_data)
+
     db.add(row)
     db.flush()
+
     logger.info(
         "audit.recorded",
         action=action,
@@ -109,6 +136,7 @@ def record_audit(
         target_table=target_table,
         target_id=target_id,
         evidence_id=evidence_id,
+        row_hash=row.row_hash,
     )
     return row
 

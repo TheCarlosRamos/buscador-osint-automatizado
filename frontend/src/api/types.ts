@@ -176,10 +176,12 @@ export interface SearchListResponse {
  * #177 — audit-log viewer (SUPERVISOR + ADMINISTRATOR).
  *
  * The ``audit_logs`` table is partitioned + write-only by trigger
- * (migrations 0005 / 0006), so each row surfaced here is structurally
- * immutable. The frontend renders an "imutável" badge from the row's
- * presence alone — there is no per-row HMAC chain (that's a separate
- * hardening follow-up).
+ * (migrations 0005 / 0006), so each row is structurally immutable.
+ * Starting with migration 0030, each row also carries a hash chain:
+ * prev_hash (hash of previous row) + row_hash (SHA-256 of current row).
+ * The frontend displays "Estruturalmente imutável" for all rows, and
+ * "Verificado" when the backend's verify-chain endpoint confirms the
+ * hashes form an unbroken chain.
  */
 export interface AuditLogItem {
   id: number;
@@ -193,6 +195,8 @@ export interface AuditLogItem {
   sourceIp: string | null;
   userAgent: string | null;
   payload: Record<string, unknown>;
+  rowHash: string;
+  prevHash: string;
 }
 
 export interface AuditLogQuery {

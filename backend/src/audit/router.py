@@ -23,11 +23,18 @@ from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from database.models import User
+from audit.hash_chain import verify_hash_chain
+from database.models import AuditLog, User
 from src.audit import list_audit_logs, record_audit
-from src.audit.schemas import AuditLogItemResponse, AuditLogListResponse
+from src.audit.schemas import (
+    AuditLogItemResponse,
+    AuditLogListResponse,
+    VerifyHashChainRequest,
+    VerifyHashChainResponse,
+)
 from src.auth.dependencies import get_current_user, get_db
 
 logger = structlog.get_logger(__name__)
@@ -132,3 +139,97 @@ def list_audit_logs_endpoint(
         page=page,
         page_size=page_size,
     )
+
+
+@router.post("/api/audit-logs/verify-chain", response_model=VerifyHashChainResponse)
+def verify_hash_chain_endpoint(
+    request: Request,
+    body: VerifyHashChainRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> VerifyHashChainResponse:
+    """Verify the integrity of the audit log hash chain (#183).
+
+    Only SUPERVISOR and ADMINISTRATOR can call this endpoint. Verifies that
+    all rows in the specified date range form an unbroken SHA-256 chain where
+    each row_hash = SHA-256(prev_hash || canonical_json(row)).
+
+    Status codes:
+
+    - **403** — caller is not SUPERVISOR / ADMINISTRATOR.
+    - **200** — verification result (is_valid + message).
+
+    Query parameters:
+
+    - ``date_from`` — start of verification window (UTC, inclusive).
+    - ``date_to`` — end of verification window (UTC, inclusive).
+    - ``actor`` — optional filter to verify only rows with this actor.
+    """
+    user_role = user.role.value if hasattr(user.role, "value") else user.role
+    ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent")
+
+    if user_role not in _PRIVILEGED_ROLES:
+        record_audit(
+            db,
+            action="audit.verify_chain_denied",
+            target_table="audit_logs",
+            target_id=None,
+            user_id=user.id,
+            ip=ip,
+            user_agent=user_agent,
+            details={
+                "requester_role": user_role,
+                "endpoint": "POST /api/audit-logs/verify-chain",
+            },
+        )
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
+
+    # Build query for the verification window
+    query = select(AuditLog).order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+
+    if body.date_from:
+        query = query.where(AuditLog.created_at >= body.date_from)
+    if body.date_to:
+        query = query.where(AuditLog.created_at <= body.date_to)
+    if body.actor:
+        query = query.where(AuditLog.actor == body.actor)
+
+    rows = db.execute(query).scalars().all()
+
+    # Verify the chain
+    is_valid, message = verify_hash_chain(rows)
+
+    # Log the verification attempt
+    record_audit(
+        db,
+        action="audit.chain_verified",
+        target_table="audit_logs",
+        target_id=None,
+        user_id=user.id,
+        ip=ip,
+        user_agent=user_agent,
+        details={
+            "requester_role": user_role,
+            "date_from": body.date_from.isoformat() if body.date_from else None,
+            "date_to": body.date_to.isoformat() if body.date_to else None,
+            "actor_filter": body.actor,
+            "rows_verified": len(rows),
+            "is_valid": is_valid,
+        },
+    )
+    db.commit()
+
+    tampering_details = None
+    if not is_valid and "expected" in message:
+        # Extract first mismatch info for the response
+        tampering_details = message
+
+    return VerifyHashChainResponse(
+        is_valid=is_valid,
+        message=message,
+        rows_verified=len(rows),
+        tampering_details=tampering_details,
+    )
+
