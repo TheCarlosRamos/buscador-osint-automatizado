@@ -107,7 +107,7 @@ services:
       - src.core.celery_app
       - worker
       - --queues
-      - etl,evidence,rag
+      - etl,evidence,rag,default
       - --concurrency
       - "2"
       - --loglevel
