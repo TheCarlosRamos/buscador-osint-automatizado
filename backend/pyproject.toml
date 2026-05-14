@@ -108,6 +108,11 @@ dev = [
     "ruff (>=0.15.11,<0.16.0)"
 ]
 
+# Poetry's lock/check flow does not read ``tool.uv.sources``, so mirror the
+# local shared/ path here to keep ``poetry lock`` reproducible.
+[tool.poetry.dependencies]
+buscador-osint-shared = { path = "../shared", develop = true }
+
 # Path source for the cross-package shared/ tree (issues #23, #24). Resolved
 # by uv during ``uv pip install``. Plain-pip users must run
 # ``pip install -e ../shared`` before ``pip install -e .``.
