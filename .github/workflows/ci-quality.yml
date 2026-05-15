@@ -208,9 +208,10 @@ jobs:
       - name: Forbid direct HTTP imports in workers/scrapers
         run: |
           set -euo pipefail
-          # Allow urllib.parse for URL building in scrapers.
+          # Allow urllib.parse for URL building in scrapers (positional-only check).
           # The only sanctioned HTTP client import path is workers/shared/proxy_client.py.
-          OFFENDERS=$(grep -rEn '^(import|from)\s+(requests|httpx|urllib)' workers/scrapers/ | grep -vE '^.*from urllib\.parse' || true)
+          # Regex matches: direct requests/httpx/urllib3, from requests/httpx/urllib3, or from urllib.request import
+          OFFENDERS=$(grep -rEn '^[[:space:]]*(import[[:space:]]+(requests|httpx|urllib3|urllib\.request)\b|from[[:space:]]+(requests|httpx|urllib3|urllib\.request)\b|from[[:space:]]+urllib[[:space:]]+import[[:space:]]+request\b)' workers/scrapers/ || true)
           if [ -n "$OFFENDERS" ]; then
             echo "::error::workers/scrapers/ must use ProxyClient only — direct HTTP imports forbidden:"
             echo "$OFFENDERS" | sed 's/^/::error::  /'
@@ -274,6 +275,8 @@ jobs:
           curl -sSL https://github.com/aquasecurity/trivy/releases/download/v0.44.1/trivy_0.44.1_Linux-64bit.tar.gz | tar xz
           sudo install -m 0755 trivy /usr/local/bin/trivy
           trivy --version
+        # TECHNICAL DEBT: Consider migrating to aquasecurity/trivy-action@master for cleaner CI integration,
+        # native CVE database caching, and reduced maintenance overhead (see CLAUDE.md or GitHub issues).
 
       - name: Build slim worker image
         run: |
