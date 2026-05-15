@@ -63,6 +63,15 @@ BEAT_SCHEDULE = {
         "schedule": interval_schedule(run_every=30.0),
         "options": {"queue": "default"},
     },
+    # Search lifecycle watchdog (#265). 60s cadence — responsive enough to
+    # flip a stuck dispatched/running search within one minute of the
+    # scraper_timeout_seconds (default 300s) expiring. Idempotent: already
+    # partial/completed rows are skipped by handle_partial_completion.
+    "scan-orchestration-timeouts": {
+        "task": "src.orchestration.scan_timeouts",
+        "schedule": interval_schedule(run_every=60.0),
+        "options": {"queue": "default"},
+    },
     # Parked-proxy recovery probe (#24). 5-min cadence — quick enough that
     # transient proxy outages don't park a proxy for hours; slow enough
     # that a genuinely-dead proxy isn't probed every minute. The probe

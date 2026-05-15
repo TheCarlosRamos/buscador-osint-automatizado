@@ -2,7 +2,7 @@
 
 Exposes a single endpoint, ``GET /api/scrapers/health``, that surfaces
 the live ``Source`` telemetry maintained by
-:func:`src.fonte.service.update_telemetria_fonte`. Read-only: there is
+:func:`src.source.service.update_telemetria_fonte`. Read-only: there is
 no mutation surface here — telemetry writes belong to the scrape worker
 path, not the dashboard.
 """

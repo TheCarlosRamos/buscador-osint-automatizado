@@ -3,10 +3,16 @@ name: CI Quality & Security
 on:
   push:
     branches: [main]
-  # NOTE: ``pull_request`` trigger temporarily removed to stay under the
-  # GitHub Actions spending cap. PR-time CI is delegated to local pre-push
-  # (ruff, pytest, vitest, playwright) until the cap resets. See
-  # ``documentation/secops/ci-actions-cap.md`` for the revert recipe.
+  # NOTE: PR-time CI stays path-scoped to workers + secops changes to keep
+  # GitHub Actions spend bounded while still enforcing the issue #24
+  # ProxyClient-only HTTP import gate before merge. See
+  # ``documentation/secops/ci-actions-cap.md`` for the current policy.
+  pull_request:
+    branches: ['**']
+    paths:
+      - 'workers/**'
+      - 'documentation/secops/**'
+      - '.github/workflows/ci-quality.yml'
   workflow_dispatch:
 
 concurrency:
@@ -208,13 +214,20 @@ jobs:
       - name: Forbid direct HTTP imports in workers/scrapers
         run: |
           set -euo pipefail
+<<<<<<< HEAD
           # Allow urllib.parse for URL building in scrapers (positional-only check).
           # The only sanctioned HTTP client import path is workers/shared/proxy_client.py.
           # Regex matches: direct requests/httpx/urllib3, from requests/httpx/urllib3, or from urllib.request import
           OFFENDERS=$(grep -rEn '^[[:space:]]*(import[[:space:]]+(requests|httpx|urllib3|urllib\.request)\b|from[[:space:]]+(requests|httpx|urllib3|urllib\.request)\b|from[[:space:]]+urllib[[:space:]]+import[[:space:]]+request\b)' workers/scrapers/ || true)
+=======
+          # Allowlist: workers/shared/proxy_client.py is the sole sanctioned
+          # outbound HTTP client in worker code, so only that file may import
+          # httpx directly. urllib.parse remains allowed in scraper modules.
+          OFFENDERS=$(grep -rEn --include='*.py' '^[[:space:]]*(import[[:space:]]+(requests|httpx|urllib3|urllib\.request)\b|from[[:space:]]+(requests|httpx|urllib3|urllib\.request)\b|from[[:space:]]+urllib[[:space:]]+import[[:space:]]+request\b)' workers/scrapers/ || true)
+>>>>>>> 588bf73a072ac00b175fec235f14c22ec14c63d0
           if [ -n "$OFFENDERS" ]; then
             echo "::error::workers/scrapers/ must use ProxyClient only — direct HTTP imports forbidden:"
-            echo "$OFFENDERS" | sed 's/^/::error::  /'
+            echo "$OFFENDERS" | sed 's/^/::error:: /'
             exit 1
           fi
 

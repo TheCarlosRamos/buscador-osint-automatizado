@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
 from database.models import DataExport, User
-from src.exportacao.service import (
+from src.export.service import (
     ExportNotFoundError,
     InvalidExportTransitionError,
     concluir_exportacao,

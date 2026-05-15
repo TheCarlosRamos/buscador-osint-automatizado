@@ -1,6 +1,6 @@
-"""Fonte (sources) service — issues #90 + #105."""
+"""Source-monitoring service — issues #90 + #105."""
 
-from src.fonte.service import (
+from src.source.service import (
     FonteServiceError,
     SourceNotFoundError,
     create_fonte,

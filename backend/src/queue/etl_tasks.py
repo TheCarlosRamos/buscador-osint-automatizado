@@ -22,11 +22,12 @@ import structlog
 from celery import chain
 from pydantic import ValidationError
 from sqlalchemy import insert, update
+from storage.services import fazer_upload_evidencia
 
 from database.connection import SessionLocal
 from database.models import Evidence, EvidencePerson
 from src.audit.service import record_audit
-from src.coleta.service import persist_evidencia
+from src.collection.service import persist_evidencia
 from src.core.celery_app import app
 from src.etl import confidence, dedupe, entities, minimize, normalize
 from src.etl.schemas import ScraperResult
@@ -36,7 +37,6 @@ from src.persons.service import process_person
 from src.queue.etl_base import BaseETLTask
 from src.queue.monitoring import EVIDENCE_PERSON_LINK_TOTAL
 from src.rag.services.ingestion.etl_adapter import build_rag_scrap_from_etl_state, rag_alvo_id
-from storage.services import fazer_upload_evidencia
 
 logger = structlog.get_logger(__name__)
 
@@ -626,11 +626,17 @@ def trigger_rag_ingestion(self, load_result: dict[str, Any]) -> dict[str, Any]:
     return _rag_trigger_output(load_result, rag_scrap_count=len(rag_scraps), rag_ingestion=result)
 
 
+@app.task(name="src.queue.etl.run_pipeline", bind=False)
 def run_pipeline(scraper_result_dict: dict[str, Any]) -> Any:
     """Public entrypoint: enqueues the full chain.
 
     Callers enqueue with `run_pipeline(result.model_dump(mode='json'))`
     and receive a Celery AsyncResult.
+
+    Registered as a named Celery task so workers can dispatch via
+    ``send_task("src.queue.etl.run_pipeline", ...)`` without importing
+    backend on the workers' PYTHONPATH (issue #254). The backend Celery
+    worker (issue #255) consumes the ``etl`` queue and runs this task.
     """
     return chain(
         extract.s(scraper_result_dict),

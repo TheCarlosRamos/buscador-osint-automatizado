@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
 from database.models import Notification, User
-from src.notificacao.service import (
+from src.notification.service import (
     NotificacaoServiceError,
     NotificationNotFoundError,
     create_notificacao,

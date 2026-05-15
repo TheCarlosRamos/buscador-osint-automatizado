@@ -35,9 +35,20 @@ app.conf.update(
         "src.queue.*scraper*": {"queue": "scrapers"},
         "src.queue.*evidence*": {"queue": "evidence"},
         "src.queue.etl.*": {"queue": "etl"},
+        "src.queue.dossier.*": {"queue": "evidence"},
         "src.rag.workers.*": {"queue": "rag"},
         "ingestion.process_scraps": {"queue": "rag"},
     },
+    # Explicit imports for modules that don't match the autodiscover
+    # ``tasks.py`` convention. Without these, a fresh worker boot (no
+    # incoming request to side-effect-import them) leaves the tasks
+    # unregistered and ``send_task("src.queue.etl.run_pipeline", ...)``
+    # raises ``Received unregistered task``. Issue #254 / #255.
+    imports=(
+        "src.queue.etl_tasks",
+        "src.queue.dossier_tasks",
+        "src.orchestration.timeout_watchdog",
+    ),
     **beat_conf,
 )
 
