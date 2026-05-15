@@ -4,7 +4,7 @@ Issue #188 (follow-up to #179). The Saúde dos Scrapers dashboard already
 renders a ``last_failure_reason`` field per source card, but the column
 didn't exist on ``Source`` so the API always returned ``null`` and the
 UI drew a ``—`` placeholder. This migration adds the column; the writer
-in :func:`src.fonte.service.update_telemetria_fonte` is updated to
+in :func:`src.source.service.update_telemetria_fonte` is updated to
 populate it on failure (and clear it on the next success).
 
 The column is nullable Text — failure reasons are short human strings

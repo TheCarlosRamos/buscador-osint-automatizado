@@ -1,4 +1,4 @@
-"""Unit tests for :mod:`src.investigacao.router` — issue #216.
+"""Unit tests for :mod:`src.investigation.router` — issue #216.
 
 Mirrors the structure of ``test_orchestration_router.py::TestListSearches``:
 multi-user fixture, swappable current user, RBAC matrix coverage. The

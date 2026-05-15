@@ -2,12 +2,12 @@
 
 The dashboard reads from :class:`database.models.Source`, not from
 ``ScraperHealth``. The ``Source`` row carries the live per-source
-telemetry maintained by :func:`src.fonte.service.update_telemetria_fonte`
+telemetry maintained by :func:`src.source.service.update_telemetria_fonte`
 after every scrape attempt; ``ScraperHealth`` is an unused stub that
 predates that telemetry path.
 
 ``last_failure_reason`` was added by migration 0023 (issue #188) and is
-populated by the writer in :mod:`src.fonte.service` — surfaced here
+populated by the writer in :mod:`src.source.service` — surfaced here
 verbatim, cleared on the next successful scrape.
 """
 

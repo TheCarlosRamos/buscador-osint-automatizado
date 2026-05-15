@@ -27,7 +27,7 @@ from storage.services import fazer_upload_evidencia
 from database.connection import SessionLocal
 from database.models import Evidence, EvidencePerson
 from src.audit.service import record_audit
-from src.coleta.service import persist_evidencia
+from src.collection.service import persist_evidencia
 from src.core.celery_app import app
 from src.etl import confidence, dedupe, entities, minimize, normalize
 from src.etl.schemas import ScraperResult

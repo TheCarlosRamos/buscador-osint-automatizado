@@ -7,7 +7,7 @@ linkage, atomic criteria persistence, eager-loaded relationships) are
 enforced at the application boundary.
 """
 
-from src.investigacao.service import (
+from src.investigation.service import (
     _INQUIRY_STATUSES,
     InvalidCriterionError,
     InvestigacaoError,

@@ -5,7 +5,7 @@ that hands the PDF generation engine (#17) every fact it needs to render a
 report.
 
 Pattern matches :mod:`src.audit.service`, :mod:`src.persons.service`,
-:mod:`src.investigacao.service`, and :mod:`src.coleta.service`:
+:mod:`src.investigation.service`, and :mod:`src.collection.service`:
 module-level functions, sync ``Session``, ORM returns, caller owns
 ``commit()``. Side effects are audit-logged.
 
