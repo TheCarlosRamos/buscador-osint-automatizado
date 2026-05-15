@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import pytest
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 
+from database.models import AuditLog
 from src.audit.hash_chain import (
     CHAIN_START_SENTINEL,
     compute_row_hash,
     serialize_audit_row,
     verify_hash_chain,
 )
-from database.models import AuditLog
 
 
 class TestComputeRowHash:
@@ -176,8 +175,6 @@ class TestVerifyHashChain:
     def test_verify_detects_row_hash_mismatch(self):
         """Tampering with row_hash is detected."""
         prev_hash = CHAIN_START_SENTINEL
-        row_data = {"id": 1, "action": "test"}
-        correct_hash = compute_row_hash(prev_hash, row_data)
         wrong_hash = "0" * 64
 
         row = AuditLog(
@@ -289,6 +286,57 @@ class TestVerifyHashChain:
 
         assert is_valid is False
         assert "Prev-hash mismatch" in message
+
+    def test_verify_subchain_without_anchor_fails(self):
+        """A middle slice must not verify with the global sentinel only."""
+        rows: list[AuditLog] = []
+        prev_hash = CHAIN_START_SENTINEL
+        for i in range(1, 4):
+            row = AuditLog(
+                id=i,
+                actor=f"user:{i}",
+                action=f"act{i}",
+                target_table="t",
+                entity_id=str(i),
+                payload={},
+                prev_hash=prev_hash,
+                row_hash="",
+                created_at=datetime(2026, 1, i, 12, 0, 0, tzinfo=UTC),
+            )
+            row.row_hash = compute_row_hash(prev_hash, serialize_audit_row(row))
+            rows.append(row)
+            prev_hash = row.row_hash
+
+        is_valid, message = verify_hash_chain(rows[1:])
+
+        assert is_valid is False
+        assert "Prev-hash mismatch" in message
+
+    def test_verify_subchain_with_anchor_succeeds(self):
+        """Anchored to the predecessor of the first row in the slice."""
+        rows: list[AuditLog] = []
+        prev_hash = CHAIN_START_SENTINEL
+        for i in range(1, 4):
+            row = AuditLog(
+                id=i,
+                actor=f"user:{i}",
+                action=f"act{i}",
+                target_table="t",
+                entity_id=str(i),
+                payload={},
+                prev_hash=prev_hash,
+                row_hash="",
+                created_at=datetime(2026, 1, i, 12, 0, 0, tzinfo=UTC),
+            )
+            row.row_hash = compute_row_hash(prev_hash, serialize_audit_row(row))
+            rows.append(row)
+            prev_hash = row.row_hash
+
+        anchor = rows[0].row_hash
+        is_valid, message = verify_hash_chain(rows[1:], initial_prev_hash=anchor)
+
+        assert is_valid is True
+        assert "verified" in message.lower()
 
 
 class TestChainStartSentinel:

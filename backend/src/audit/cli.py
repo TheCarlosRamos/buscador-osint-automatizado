@@ -8,6 +8,11 @@ Usage:
         --date-to 2026-12-31 \\
         --actor user:42
 
+When ``--date-from``, ``--date-to``, or ``--actor`` narrow the row set, the
+first row may link to a predecessor outside the window; the tool anchors the
+first link using that predecessor's ``row_hash`` (or the chain-start sentinel
+if the window begins at the table origin).
+
 Exit codes:
 
 - 0 — chain is valid (all hashes verified)
@@ -24,9 +29,9 @@ import structlog
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from src.audit.hash_chain import verify_hash_chain
-from database.connection import Base
 from database.models import AuditLog
+from src.audit.hash_chain import verify_hash_chain
+from src.audit.service import resolve_chain_anchor_prev_hash
 
 logger = structlog.get_logger(__name__)
 
@@ -83,8 +88,8 @@ def verify_chain_command(args: argparse.Namespace) -> int:
             print("✓ Empty chain (no rows to verify)")
             return 0
 
-        # Verify chain
-        is_valid, message = verify_hash_chain(rows)
+        anchor = resolve_chain_anchor_prev_hash(session, rows[0])
+        is_valid, message = verify_hash_chain(rows, initial_prev_hash=anchor)
 
         if is_valid:
             print(f"✓ Chain verified: {message}")
@@ -114,7 +119,7 @@ Examples:
   # Verify entire chain
   python -m src.audit.cli verify-chain --db-url postgresql://localhost/buscador
 
-  # Verify specific date range
+  # Verify specific date range (anchored to the global predecessor of the first row)
   python -m src.audit.cli verify-chain \\
     --db-url postgresql://localhost/buscador \\
     --date-from 2026-05-01 \\

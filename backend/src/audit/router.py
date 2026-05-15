@@ -26,15 +26,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src.audit.hash_chain import verify_hash_chain
 from database.models import AuditLog, User
-from src.audit import list_audit_logs, record_audit
+from src.audit.hash_chain import verify_hash_chain
 from src.audit.schemas import (
     AuditLogItemResponse,
     AuditLogListResponse,
     VerifyHashChainRequest,
     VerifyHashChainResponse,
 )
+from src.audit.service import list_audit_logs, record_audit, resolve_chain_anchor_prev_hash
 from src.auth.dependencies import get_current_user, get_db
 
 logger = structlog.get_logger(__name__)
@@ -151,15 +151,21 @@ def verify_hash_chain_endpoint(
     """Verify the integrity of the audit log hash chain (#183).
 
     Only SUPERVISOR and ADMINISTRATOR can call this endpoint. Verifies that
-    all rows in the specified date range form an unbroken SHA-256 chain where
+    all rows in the specified window form an unbroken SHA-256 chain where
     each row_hash = SHA-256(prev_hash || canonical_json(row)).
+
+    Rows are ordered globally by ``(created_at, id)`` ascending. When
+    ``date_from``, ``date_to``, or ``actor`` narrow the set, the first row may
+    point to a predecessor **outside** the window; the verifier anchors the
+    first link using that predecessor's ``row_hash`` (or the chain-start
+    sentinel if the window begins at the table origin).
 
     Status codes:
 
     - **403** — caller is not SUPERVISOR / ADMINISTRATOR.
     - **200** — verification result (is_valid + message).
 
-    Query parameters:
+    Request body:
 
     - ``date_from`` — start of verification window (UTC, inclusive).
     - ``date_to`` — end of verification window (UTC, inclusive).
@@ -198,8 +204,8 @@ def verify_hash_chain_endpoint(
 
     rows = db.execute(query).scalars().all()
 
-    # Verify the chain
-    is_valid, message = verify_hash_chain(rows)
+    anchor = resolve_chain_anchor_prev_hash(db, rows[0]) if rows else None
+    is_valid, message = verify_hash_chain(rows, initial_prev_hash=anchor)
 
     # Log the verification attempt
     record_audit(

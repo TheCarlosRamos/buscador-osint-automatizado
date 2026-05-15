@@ -44,13 +44,38 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
-from src.audit.hash_chain import CHAIN_START_SENTINEL, compute_row_hash, get_latest_row_hash, serialize_audit_row
 from database.models import AuditLog, User
+from src.audit.hash_chain import CHAIN_START_SENTINEL, compute_row_hash, get_latest_row_hash, serialize_audit_row
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 logger = structlog.get_logger(__name__)
+
+
+def resolve_chain_anchor_prev_hash(db: Session, first_row: AuditLog) -> str:
+    """``row_hash`` of the audit row immediately before ``first_row`` in global order.
+
+    Used when verifying a filtered window: the first returned row may link to
+    a predecessor outside the filter. If there is no predecessor, returns
+    :data:`src.audit.hash_chain.CHAIN_START_SENTINEL` (same origin as
+    :func:`verify_hash_chain` with default ``initial_prev_hash``).
+
+    Semantics for ``actor`` (or any non-chronological filter): rows are still
+    ordered by ``(created_at, id)`` ascending; the anchor is always the global
+    predecessor of that first row, so intra-window ``prev_hash`` links remain
+    consistent with the global chain.
+    """
+    pred = db.execute(
+        select(AuditLog.row_hash)
+        .where(
+            (AuditLog.created_at < first_row.created_at)
+            | ((AuditLog.created_at == first_row.created_at) & (AuditLog.id < first_row.id))
+        )
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return pred if pred is not None else CHAIN_START_SENTINEL
 
 
 def record_audit(

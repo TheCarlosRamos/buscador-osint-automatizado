@@ -13,8 +13,17 @@ from sqlalchemy.pool import StaticPool
 
 from database.connection import Base
 from database.models import AuditLog, Team, User
+from src.audit.hash_chain import CHAIN_START_SENTINEL, compute_row_hash, serialize_audit_row
 from src.auth.dependencies import get_current_user, get_db
 from src.main import create_app
+
+
+def _seal_audit_row_hash(row: AuditLog, prev_hash: str) -> str:
+    """Set ``prev_hash`` / ``row_hash`` on ``row`` so it matches the global chain algorithm."""
+    row.prev_hash = prev_hash
+    digest = compute_row_hash(prev_hash, serialize_audit_row(row))
+    row.row_hash = digest
+    return digest
 
 
 @pytest.fixture
@@ -88,47 +97,49 @@ def app_client() -> Iterator[tuple[TestClient, sessionmaker, dict[str, int]]]:
     seed.flush()
 
     base = datetime.now(UTC) - timedelta(days=1)
-    seed.add_all(
-        [
-            AuditLog(
-                actor=f"user:{investigator_a.id}",
-                action="dossier.create",
-                user_id=investigator_a.id,
-                entity_type="dossiers",
-                entity_id="1",
-                payload={"trace": "inv-a-row"},
-                created_at=base + timedelta(minutes=10),
-            ),
-            AuditLog(
-                actor=f"user:{investigator_b.id}",
-                action="dossier.create",
-                user_id=investigator_b.id,
-                entity_type="dossiers",
-                entity_id="2",
-                payload={"trace": "inv-b-row"},
-                created_at=base + timedelta(minutes=20),
-            ),
-            AuditLog(
-                actor=f"user:{supervisor_a.id}",
-                action="dossier.access_denied",
-                user_id=supervisor_a.id,
-                entity_type="dossiers",
-                entity_id="3",
-                payload={"trace": "sup-a-row"},
-                created_at=base + timedelta(minutes=30),
-            ),
-            # System-emitted row (no user_id) — only ADMIN should see it.
-            AuditLog(
-                actor="system:etl",
-                action="etl.start",
-                user_id=None,
-                entity_type="etl_runs",
-                entity_id="42",
-                payload={"trace": "system-row"},
-                created_at=base + timedelta(minutes=40),
-            ),
-        ]
-    )
+    prev = CHAIN_START_SENTINEL
+    seed_rows = [
+        AuditLog(
+            actor=f"user:{investigator_a.id}",
+            action="dossier.create",
+            user_id=investigator_a.id,
+            entity_type="dossiers",
+            entity_id="1",
+            payload={"trace": "inv-a-row"},
+            created_at=base + timedelta(minutes=10),
+        ),
+        AuditLog(
+            actor=f"user:{investigator_b.id}",
+            action="dossier.create",
+            user_id=investigator_b.id,
+            entity_type="dossiers",
+            entity_id="2",
+            payload={"trace": "inv-b-row"},
+            created_at=base + timedelta(minutes=20),
+        ),
+        AuditLog(
+            actor=f"user:{supervisor_a.id}",
+            action="dossier.access_denied",
+            user_id=supervisor_a.id,
+            entity_type="dossiers",
+            entity_id="3",
+            payload={"trace": "sup-a-row"},
+            created_at=base + timedelta(minutes=30),
+        ),
+        # System-emitted row (no user_id) — only ADMIN should see it.
+        AuditLog(
+            actor="system:etl",
+            action="etl.start",
+            user_id=None,
+            entity_type="etl_runs",
+            entity_id="42",
+            payload={"trace": "system-row"},
+            created_at=base + timedelta(minutes=40),
+        ),
+    ]
+    for row in seed_rows:
+        prev = _seal_audit_row_hash(row, prev)
+    seed.add_all(seed_rows)
     seed.commit()
 
     user_ids = {

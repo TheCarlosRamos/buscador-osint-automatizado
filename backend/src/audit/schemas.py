@@ -13,10 +13,10 @@ class AuditLogItemResponse(BaseModel):
 
     The ``audit_logs`` table is partitioned + write-only by trigger
     (migrations 0005 / 0006), so each row surfaced here is structurally
-    immutable. The ``row_hash`` and ``prev_hash`` fields (added by
-    migration 0030) enable external verification of chain integrity.
-    The frontend can render a "chain-verified" state when the verification
-    endpoint confirms the hashes form an unbroken chain.
+    immutable.     The ``row_hash`` and ``prev_hash`` fields (added by
+    migration 0030) enable external verification of chain integrity via
+    ``POST /api/audit-logs/verify-chain`` (global / windowed check), not
+    implied by a single list row alone.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -69,13 +69,27 @@ class VerifyHashChainRequest(BaseModel):
     """Request body for POST /api/audit-logs/verify-chain (#183)."""
 
     date_from: datetime | None = Field(
-        default=None, description="Start of verification window (inclusive, UTC)."
+        default=None,
+        description=(
+            "Start of verification window (inclusive, UTC). The first returned row is "
+            "anchored to its global predecessor so the chain remains verifiable when "
+            "this date omits earlier history."
+        ),
     )
     date_to: datetime | None = Field(
-        default=None, description="End of verification window (inclusive, UTC)."
+        default=None,
+        description=(
+            "End of verification window (inclusive, UTC). Ordering is always global "
+            "(created_at, id ascending) within the window."
+        ),
     )
     actor: str | None = Field(
-        default=None, description="Optional filter: verify only rows with this actor."
+        default=None,
+        description=(
+            "Optional filter: only rows whose ``actor`` matches are verified, still "
+            "ordered globally; the first row is anchored to its predecessor in the "
+            "full table (which may have a different actor)."
+        ),
     )
 
 

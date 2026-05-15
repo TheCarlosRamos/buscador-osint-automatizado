@@ -356,6 +356,24 @@
   max-width: 720px;
 }
 
+.audit-log-verify-intro {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  grid-column: 1 / -1;
+  margin: 0 0 var(--space-2);
+  max-width: 720px;
+}
+
+.audit-log-verify-message {
+  margin: 0 0 var(--space-1);
+}
+
+.audit-log-verify-meta {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  margin: 0;
+}
+
 .audit-log-actor-mono {
   color: var(--color-text-secondary);
   font-family: var(--font-mono);

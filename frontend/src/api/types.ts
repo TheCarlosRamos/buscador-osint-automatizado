@@ -177,11 +177,8 @@ export interface SearchListResponse {
  *
  * The ``audit_logs`` table is partitioned + write-only by trigger
  * (migrations 0005 / 0006), so each row is structurally immutable.
- * Starting with migration 0030, each row also carries a hash chain:
- * prev_hash (hash of previous row) + row_hash (SHA-256 of current row).
- * The frontend displays "Estruturalmente imutável" for all rows, and
- * "Verificado" when the backend's verify-chain endpoint confirms the
- * hashes form an unbroken chain.
+ * The ``row_hash`` / ``prev_hash`` fields support cryptographic verification of the
+ * global chain via ``POST /api/audit-logs/verify-chain`` (not inferred per row in the grid).
  */
 export interface AuditLogItem {
   id: number;
@@ -215,6 +212,14 @@ export interface AuditLogListResponse {
   total: number;
   page: number;
   pageSize: number;
+}
+
+/** Response from ``POST /api/audit-logs/verify-chain`` (#183). */
+export interface VerifyHashChainResult {
+  isValid: boolean;
+  message: string;
+  rowsVerified: number;
+  tamperingDetails: string | null;
 }
 
 /**

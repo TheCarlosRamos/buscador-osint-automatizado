@@ -22,13 +22,17 @@ import { AuditLogPage } from './AuditLogPage';
 
 vi.mock('../api/audit', () => ({
   listAuditLogs: vi.fn(),
+  verifyAuditLogChain: vi.fn(),
 }));
 
 vi.mock('../auth/use-inactivity-timeout', () => ({
   useInactivityTimeout: () => undefined,
 }));
 
-import { listAuditLogs } from '../api/audit';
+import { listAuditLogs, verifyAuditLogChain } from '../api/audit';
+
+const MOCK_ROW_HASH = `${'a'.repeat(62)}01`;
+const MOCK_PREV_HASH = `${'b'.repeat(62)}02`;
 
 function makeItem(overrides: Partial<AuditLogItem> = {}): AuditLogItem {
   return {
@@ -43,6 +47,8 @@ function makeItem(overrides: Partial<AuditLogItem> = {}): AuditLogItem {
     sourceIp: '10.0.0.1',
     userAgent: 'Mozilla/5.0',
     payload: { trace: 'item-row' },
+    rowHash: MOCK_ROW_HASH,
+    prevHash: MOCK_PREV_HASH,
     ...overrides,
   };
 }
@@ -73,6 +79,7 @@ function renderPage() {
 describe('AuditLogPage', () => {
   beforeEach(() => {
     vi.mocked(listAuditLogs).mockReset();
+    vi.mocked(verifyAuditLogChain).mockReset();
   });
 
   it('renders rows returned by listAuditLogs', async () => {
@@ -98,9 +105,39 @@ describe('AuditLogPage', () => {
     const table = screen.getByRole('table');
     expect(within(table).getByText('dossier.create')).toBeInTheDocument();
     expect(within(table).getByText('auth.login')).toBeInTheDocument();
-    // Both rows show the immutability badge with hash chain reference.
-    expect(within(table).getAllByText('Estruturalmente imutável')).toHaveLength(2);
+    // Both rows show the DB immutability badge with hash chain reference.
+    expect(within(table).getAllByText('Imutável (DB)')).toHaveLength(2);
     expect(within(table).getAllByText(/^Hash: /)).toHaveLength(2);
+  });
+
+  it('calls verifyAuditLogChain when the SHA-256 verify button is clicked', async () => {
+    vi.mocked(listAuditLogs).mockResolvedValueOnce(
+      makeResponse([
+        makeItem({ id: 1, action: 'dossier.create', userName: 'Ana Silva' }),
+      ]),
+    );
+    vi.mocked(verifyAuditLogChain).mockResolvedValueOnce({
+      isValid: true,
+      message: 'All hashes verified successfully',
+      rowsVerified: 12,
+      tamperingDetails: null,
+    });
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Ana Silva')).toBeInTheDocument();
+    });
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Verificar cadeia SHA-256' }),
+    );
+
+    await waitFor(() => {
+      expect(verifyAuditLogChain).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Cadeia íntegra')).toBeInTheDocument();
+      expect(screen.getByText(/Linhas analisadas: 12/)).toBeInTheDocument();
+    });
   });
 
   it('renders the actor mono fallback when userName is null', async () => {

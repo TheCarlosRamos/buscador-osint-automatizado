@@ -94,7 +94,11 @@ def get_latest_row_hash(rows: list[Any]) -> str:
     return latest.row_hash if hasattr(latest, "row_hash") else str(latest)
 
 
-def verify_hash_chain(rows: list[AuditLog]) -> tuple[bool, str]:
+def verify_hash_chain(
+    rows: list[AuditLog],
+    *,
+    initial_prev_hash: str | None = None,
+) -> tuple[bool, str]:
     """Verify the integrity of a hash chain.
 
     Walks through the rows in order and recomputes each row_hash to ensure
@@ -102,6 +106,11 @@ def verify_hash_chain(rows: list[AuditLog]) -> tuple[bool, str]:
 
     Args:
         rows: A list of AuditLog rows ordered chronologically (oldest first).
+        initial_prev_hash: Expected ``prev_hash`` for the first row in ``rows``.
+            Use ``None`` for a full-table verification from the chain origin
+            (sentinel). For a filtered window, pass the ``row_hash`` of the
+            global predecessor of ``rows[0]`` so links that continue from
+            outside the window still validate.
 
     Returns:
         A tuple (is_valid, message) where is_valid is True if all hashes
@@ -110,7 +119,7 @@ def verify_hash_chain(rows: list[AuditLog]) -> tuple[bool, str]:
     if not rows:
         return True, "Empty chain (no rows to verify)"
 
-    prev_hash = CHAIN_START_SENTINEL
+    prev_hash = CHAIN_START_SENTINEL if initial_prev_hash is None else initial_prev_hash
     for i, row in enumerate(rows):
         row_data = serialize_audit_row(row)
         expected_hash = compute_row_hash(prev_hash, row_data)
