@@ -35,6 +35,7 @@ from typing import Any
 
 import structlog
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from storage.services import fazer_upload_dossier
 
@@ -225,7 +226,11 @@ def request_dossier_revision(
     excluded_result_ids: list[int] | None = None,
 ) -> Dossier:
     """Create a pending revision row and supersede the previous latest version."""
-    dossier = db.execute(select(Dossier).where(Dossier.id == dossier_id, Dossier.search_id == search_id)).scalar_one_or_none()
+    dossier = db.execute(
+        select(Dossier)
+        .where(Dossier.id == dossier_id, Dossier.search_id == search_id)
+        .with_for_update()
+    ).scalar_one_or_none()
     if dossier is None:
         raise UnknownDossierError(f"dossier id={dossier_id} for search id={search_id} not found")
 
@@ -267,7 +272,12 @@ def request_dossier_revision(
         sha256="",
     )
     db.add(new_dossier)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        raise InvalidDossierRevisionStateError(
+            f"dossier id={dossier_id} was superseded by another concurrent revision"
+        ) from exc
 
     record_audit(
         db,

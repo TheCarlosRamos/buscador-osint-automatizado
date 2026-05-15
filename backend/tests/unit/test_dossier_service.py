@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import create_engine, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
@@ -372,6 +373,42 @@ class TestRequestDossierRevision:
                 excluded_result_ids=[foreign_result.id],
             )
         assert exc_info.value.field == "excluded_evidence_ids"
+
+    def test_maps_concurrent_latest_conflict_to_state_error(
+        self,
+        db: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        search = _make_search(db, code="INQ-REV-RACE")
+        owner = _make_user(db, email="race@example.com")
+        _patch_upload(monkeypatch)
+        original = create_dossier(db, search.id, owner.id, b"x", "PUBLIC")
+        original.status = "FINAL"
+        db.flush()
+
+        real_flush = db.flush
+        flush_calls = {"count": 0}
+
+        def guarded_flush(*args, **kwargs):
+            flush_calls["count"] += 1
+            # Session autoflush may fire once before the SELECT ... FOR UPDATE;
+            # raise on the final flush that persists the new latest-version row.
+            if flush_calls["count"] == 3:
+                raise IntegrityError("latest dossier conflict", None, None)
+            return real_flush(*args, **kwargs)
+
+        monkeypatch.setattr(db, "flush", guarded_flush)
+
+        with pytest.raises(InvalidDossierRevisionStateError) as exc_info:
+            request_dossier_revision(
+                db,
+                search_id=search.id,
+                dossier_id=original.id,
+                requested_by_user_id=owner.id,
+                justification="Concurrente",
+            )
+
+        assert "concurrent revision" in str(exc_info.value)
 
     def test_audits_revision_with_old_new_ids(self, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
         search = _make_search(db, code="INQ-REV-AUDIT")

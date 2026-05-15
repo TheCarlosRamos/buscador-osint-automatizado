@@ -30,6 +30,7 @@ from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 from storage.services import gerar_url_download_dossier
 
@@ -69,6 +70,27 @@ logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["dossiers"])
 
 _require_investigator = require_role("INVESTIGATOR", "SUPERVISOR", "ADMINISTRATOR")
+
+
+def _dispatch_after_commit(db: Session, dispatcher: object | None, *args: object) -> None:
+    """Run a Celery dispatch only after the surrounding DB commit succeeds.
+
+    The request-scoped session commits in ``get_db`` teardown, after the route
+    function returns. Revision requests create the new dossier row with
+    ``flush()`` only, so dispatching immediately can let a worker race ahead of
+    the eventual commit and miss the ``dossier_id`` entirely. Registering a
+    one-shot ``after_commit`` hook keeps the queue handoff aligned with durable
+    state.
+    """
+    if dispatcher is None:
+        return
+
+    delay = getattr(dispatcher, "delay", dispatcher)
+
+    def _run_after_commit(_session: Session) -> None:
+        delay(*args)
+
+    event.listen(db, "after_commit", _run_after_commit, once=True)
 
 
 def get_dossier_dispatcher() -> object | None:
@@ -177,10 +199,7 @@ def create_dossier_endpoint(
         details={"classification": payload.classification, "phase": "accepted"},
     )
 
-    if dispatcher is not None:
-        # ``.delay`` for the live Celery task; tests override to a recorder.
-        delay = getattr(dispatcher, "delay", dispatcher)
-        delay(payload.search_id, user.id, payload.classification)
+    _dispatch_after_commit(db, dispatcher, payload.search_id, user.id, payload.classification)
 
     return DossierAcceptedResponse(
         search_id=payload.search_id,
@@ -255,9 +274,7 @@ def revise_dossier_endpoint(
         },
     )
 
-    if dispatcher is not None:
-        delay = getattr(dispatcher, "delay", dispatcher)
-        delay(revised.id)
+    _dispatch_after_commit(db, dispatcher, revised.id)
 
     return DossierRevisionAcceptedResponse(
         search_id=search_id,
