@@ -191,7 +191,7 @@ describe('applyDossierListQuery', () => {
 import { afterEach, beforeEach, vi } from 'vitest';
 
 vi.mock('./client', () => ({
-  apiClient: { get: vi.fn() },
+  apiClient: { get: vi.fn(), post: vi.fn() },
 }));
 
 vi.mock('./runtime', () => ({
@@ -201,11 +201,14 @@ vi.mock('./runtime', () => ({
     mockDelayMs: 0,
     baseUrl: '/api',
   },
+  readMockDownloadErrorFlag: vi.fn(() => null),
+  readMockEmptyDossiersFlag: vi.fn(() => false),
 }));
 
 import { apiClient } from './client';
 import { ApiError, DossierForbiddenError } from './errors';
-import { getDossierById, listDossiers } from './dossiers';
+import { apiRuntime } from './runtime';
+import { getDossierById, listDossiers, reviseDossier } from './dossiers';
 
 describe('listDossiers — real backend path (#153)', () => {
   beforeEach(() => {
@@ -438,5 +441,29 @@ describe('getDossierById — real backend path (#153)', () => {
     vi.mocked(apiClient.get).mockRejectedValueOnce(fivexx);
 
     await expect(getDossierById('42')).rejects.toBe(fivexx);
+  });
+});
+
+describe('reviseDossier — mock parity with real status endpoint', () => {
+  afterEach(() => {
+    (apiRuntime as { useMockApi: boolean }).useMockApi = false;
+  });
+
+  it('returns search-id-keyed polling and stream URLs in mock mode', async () => {
+    (apiRuntime as { useMockApi: boolean }).useMockApi = true;
+    const record = MOCK_DOSSIER_DETAILS[0];
+
+    const result = await reviseDossier({
+      dossierId: record.id,
+      justification: 'Remoção de item fora de escopo',
+      omittedEvidenceIds: [],
+      omittedCollectionResultIds: [1],
+    });
+
+    expect(result).toEqual({
+      searchId: record.searchId,
+      statusUrl: `/api/dossiers/${record.searchId}/status`,
+      streamUrl: `/api/events/stream?search_id=${record.searchId}`,
+    });
   });
 });

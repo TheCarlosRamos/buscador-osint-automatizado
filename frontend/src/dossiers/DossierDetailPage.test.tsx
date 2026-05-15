@@ -23,6 +23,7 @@ import { DossierDetailPage } from './DossierDetailPage';
 vi.mock('../api/dossiers', () => ({
   getDossierById: vi.fn(),
   getDossierDownloadUrl: vi.fn(),
+  getDossierStatusBySearchId: vi.fn(),
   reviseDossier: vi.fn(),
 }));
 
@@ -34,7 +35,12 @@ vi.mock('../auth/use-inactivity-timeout', () => ({
   useInactivityTimeout: () => undefined,
 }));
 
-import { getDossierById, getDossierDownloadUrl } from '../api/dossiers';
+import {
+  getDossierById,
+  getDossierDownloadUrl,
+  getDossierStatusBySearchId,
+  reviseDossier,
+} from '../api/dossiers';
 
 function renderAt(path: string) {
   return render(
@@ -59,7 +65,9 @@ function makeDetailFixture(): import('../api/types').DossierDetail {
     searchTerms: ['12345678901'],
     status: 'completed',
     createdByAgentName: 'Alice',
-    evidenceItems: [{ id: 'e1', title: 'DODF', sha256: 'a'.repeat(64), personIds: [] }],
+    evidenceItems: [
+      { id: 'e1', title: 'DODF', sha256: 'a'.repeat(64), personIds: [] },
+    ],
     sources: [],
     persons: [],
     versions: [
@@ -69,6 +77,45 @@ function makeDetailFixture(): import('../api/types').DossierDetail {
         status: 'completed',
         backendStatus: 'FINAL',
         isLatestVersion: true,
+        createdAt: '2026-04-01T12:00:00Z',
+        sha256: 'b'.repeat(64),
+      },
+    ],
+  };
+}
+
+function makeInProgressDetailFixture(): import('../api/types').DossierDetail {
+  return {
+    ...makeDetailFixture(),
+    status: 'in_progress',
+    evidenceItems: [
+      { id: '100', title: 'DODF', sha256: 'a'.repeat(64), personIds: [] },
+    ],
+  };
+}
+
+function makeSecondVersionFixture(): import('../api/types').DossierDetail {
+  return {
+    ...makeDetailFixture(),
+    id: '43',
+    versionNumber: 2,
+    supersedesDossierId: 42,
+    versions: [
+      {
+        id: '43',
+        versionNumber: 2,
+        status: 'completed',
+        backendStatus: 'FINAL',
+        isLatestVersion: true,
+        createdAt: '2026-04-01T12:05:00Z',
+        sha256: 'c'.repeat(64),
+      },
+      {
+        id: '42',
+        versionNumber: 1,
+        status: 'completed',
+        backendStatus: 'SUPERSEDED',
+        isLatestVersion: false,
         createdAt: '2026-04-01T12:00:00Z',
         sha256: 'b'.repeat(64),
       },
@@ -99,7 +146,9 @@ describe('DossierDetailPage empty-state branches', () => {
       screen.getByText(/Você não tem permissão para visualizar/),
     ).toBeInTheDocument();
     // The 404 message must NOT also render — issue #155's whole point.
-    expect(screen.queryByText('Dossier nao encontrado')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Dossier nao encontrado'),
+    ).not.toBeInTheDocument();
   });
 
   it('renders the "não encontrado" branch when getDossierById returns null', async () => {
@@ -132,7 +181,9 @@ describe('DossierDetailPage empty-state branches', () => {
       expect(screen.getByText('Erro ao carregar')).toBeInTheDocument();
     });
     expect(screen.queryByText('Acesso negado')).not.toBeInTheDocument();
-    expect(screen.queryByText('Dossier nao encontrado')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Dossier nao encontrado'),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -208,6 +259,73 @@ describe('DossierDetailPage real-API PDF download (#154)', () => {
       expect(
         screen.getByText(/permissão para baixar este dossiê/i),
       ).toBeInTheDocument();
+    });
+  });
+});
+
+describe('DossierDetailPage revision workflow', () => {
+  beforeEach(() => {
+    vi.mocked(getDossierById).mockReset();
+    vi.mocked(getDossierDownloadUrl).mockReset();
+    vi.mocked(getDossierStatusBySearchId).mockReset();
+    vi.mocked(reviseDossier).mockReset();
+  });
+
+  it('does not expose revision controls until the latest dossier is completed', async () => {
+    vi.mocked(getDossierById).mockResolvedValueOnce(
+      makeInProgressDetailFixture(),
+    );
+
+    renderAt('/dossiers/42');
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/disponível após a finalização/i),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByLabelText(/Omitir na nova versão/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Gerar Versão/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('polls status and loads the new dossier version after revision is accepted', async () => {
+    vi.mocked(getDossierById)
+      .mockResolvedValueOnce(makeDetailFixture())
+      .mockResolvedValue(makeSecondVersionFixture());
+    vi.mocked(reviseDossier).mockResolvedValueOnce({
+      searchId: 7,
+      statusUrl: '/api/dossiers/7/status',
+      streamUrl: '/api/events/stream?search_id=7',
+    });
+    vi.mocked(getDossierStatusBySearchId).mockResolvedValueOnce({
+      searchId: 7,
+      state: 'final',
+      dossierId: 43,
+      classification: 'PUBLIC',
+      sha256: 'c'.repeat(64),
+      createdAt: '2026-04-01T12:05:00Z',
+    });
+
+    renderAt('/dossiers/42');
+
+    await userEvent.click(
+      await screen.findByLabelText(/Omitir na nova versão/i),
+    );
+    await userEvent.type(
+      screen.getByLabelText(/Justificativa técnica/i),
+      'Remoção de resultado fora de escopo',
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: /Gerar Versão 2/i }),
+    );
+
+    await waitFor(() => {
+      expect(getDossierStatusBySearchId).toHaveBeenCalledWith(7);
+      expect(getDossierById).toHaveBeenCalledWith('43');
+      expect(screen.getByText('V2')).toBeInTheDocument();
     });
   });
 });

@@ -313,6 +313,53 @@ class TestGenerateDossierFailurePaths:
         assert len(failed) == 1
         assert failed[0]["details"]["type"] == "InvalidClassificationError"
 
+    def test_revoked_transition_targets_latest_draft_deterministically(
+        self,
+        stub_session: Session,
+    ) -> None:
+        search, user = _seed_search_with_user(stub_session)
+        old_draft = Dossier(
+            search_id=search.id,
+            generated_by=user.id,
+            status="DRAFT",
+            classification="PUBLIC",
+            version_number=1,
+            is_latest_version=False,
+            size_bytes=10,
+            storage_path="s3://old-draft.pdf",
+            sha256="a" * 64,
+        )
+        latest_draft = Dossier(
+            search_id=search.id,
+            generated_by=user.id,
+            status="DRAFT",
+            classification="PUBLIC",
+            version_number=2,
+            is_latest_version=True,
+            size_bytes=10,
+            storage_path="s3://latest-draft.pdf",
+            sha256="b" * 64,
+        )
+        final_dossier = Dossier(
+            search_id=search.id,
+            generated_by=user.id,
+            status="FINAL",
+            classification="PUBLIC",
+            version_number=3,
+            is_latest_version=True,
+            size_bytes=10,
+            storage_path="s3://final.pdf",
+            sha256="c" * 64,
+        )
+        stub_session.add_all([old_draft, latest_draft, final_dossier])
+        stub_session.flush()
+
+        dossier_tasks._mark_existing_dossier_revoked(stub_session, search.id)
+
+        assert old_draft.status == "DRAFT"
+        assert latest_draft.status == "REVOKED"
+        assert final_dossier.status == "FINAL"
+
 
 @pytest.mark.unit
 class TestRendererIntegration:

@@ -623,10 +623,18 @@ export async function reviseDossier(
 
   if (apiRuntime.useMockApi) {
     await mockDelay();
+    const catalog = await loadMockCatalog();
+    const record = catalog.find((d) => d.id === payload.dossierId);
+    const searchId = record?.searchId ?? 0;
+    if (searchId > 0) {
+      const { startMockDossierGeneration } =
+        await import('./mock-search-events');
+      startMockDossierGeneration(searchId, 'RESTRICTED', Number(record?.id));
+    }
     return {
-      searchId: Number(payload.dossierId.replace(/\D+/g, '')) || 0,
-      statusUrl: `/api/dossiers/${payload.dossierId}/status`,
-      streamUrl: `/api/events/stream?dossier_id=${payload.dossierId}`,
+      searchId,
+      statusUrl: `/api/dossiers/${searchId}/status`,
+      streamUrl: `/api/events/stream?search_id=${searchId}`,
     };
   }
 
@@ -652,9 +660,8 @@ export async function getDossierStatusBySearchId(
 ): Promise<DossierLifecycleStatusResponse> {
   if (apiRuntime.useMockApi) {
     await mockDelay();
-    const { getMockDossierLifecycleStatus } = await import(
-      './mock-search-events'
-    );
+    const { getMockDossierLifecycleStatus } =
+      await import('./mock-search-events');
     return getMockDossierLifecycleStatus(searchId);
   }
 

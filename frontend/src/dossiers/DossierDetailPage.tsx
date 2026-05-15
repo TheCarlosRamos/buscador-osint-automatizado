@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import {
   getDossierById,
   getDossierDownloadUrl,
+  getDossierStatusBySearchId,
   reviseDossier,
 } from '../api/dossiers';
 import {
@@ -22,6 +23,15 @@ import {
   sourceConsultLabel,
 } from './dossier-present';
 import './dossiers-pages.css';
+
+const REVISION_STATUS_POLL_INTERVAL_MS = 2000;
+const REVISION_STATUS_MAX_ATTEMPTS = 30;
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
 
 function triggerMockPdfDownload(detail: DossierDetail): void {
   const lines = [
@@ -85,6 +95,7 @@ function sourceChipClass(status: SourceConsultStatus): string {
 export function DossierDetailPage() {
   useInactivityTimeout();
   const params = useParams();
+  const navigate = useNavigate();
   const dossierId = params.id?.trim() ?? '';
   const missingId = dossierId.length === 0;
   const [detail, setDetail] = useState<DossierDetail | null | undefined>(
@@ -174,27 +185,57 @@ export function DossierDetailPage() {
       return;
     }
     if (selectedEvidenceIds.size === 0 && selectedSourceIds.size === 0) {
-      setRevisionError('Selecione ao menos uma evidência ou fonte para omitir.');
+      setRevisionError(
+        'Selecione ao menos uma evidência ou fonte para omitir.',
+      );
       return;
     }
 
     setRevisionSubmitting(true);
     try {
-      await reviseDossier({
+      const accepted = await reviseDossier({
         dossierId: detailToRevise.id,
         justification,
         omittedEvidenceIds: [...selectedEvidenceIds].map(Number),
         omittedCollectionResultIds: [...selectedSourceIds].map(Number),
       });
       setRevisionNotice(
-        'Revisão solicitada. A nova versão será exibida no histórico quando o worker finalizar.',
+        'Revisão solicitada. Aguardando finalização da nova versão...',
       );
       setRevisionJustification('');
       setSelectedEvidenceIds(new Set());
       setSelectedSourceIds(new Set());
+
+      for (
+        let attempt = 0;
+        attempt < REVISION_STATUS_MAX_ATTEMPTS;
+        attempt += 1
+      ) {
+        const status = await getDossierStatusBySearchId(accepted.searchId);
+        if (status.state === 'final' && status.dossierId !== null) {
+          const nextDossierId = String(status.dossierId);
+          const nextDetail = await getDossierById(nextDossierId);
+          if (nextDetail !== null) {
+            setDetail(nextDetail);
+            setRevisionNotice('Nova versão finalizada e carregada.');
+            if (nextDossierId !== detailToRevise.id) {
+              navigate(`/dossiers/${nextDossierId}`, { replace: true });
+            }
+          }
+          return;
+        }
+        if (status.state === 'revoked') {
+          throw new Error('revision_revoked');
+        }
+        await wait(REVISION_STATUS_POLL_INTERVAL_MS);
+      }
+
+      setRevisionNotice(
+        'Revisão solicitada. A geração ainda está em andamento; atualize a página em instantes.',
+      );
     } catch {
       setRevisionError(
-        'Não foi possível solicitar a revisão. Verifique se este dossiê é a versão final mais recente.',
+        'Não foi possível concluir a revisão. Verifique se este dossiê é a versão final mais recente e tente novamente.',
       );
     } finally {
       setRevisionSubmitting(false);
@@ -243,6 +284,9 @@ export function DossierDetailPage() {
 
   const loading = !missingId && detail === undefined;
   const resolvedDetail = missingId ? null : detail;
+  const canRequestRevision =
+    resolvedDetail?.isLatestVersion === true &&
+    resolvedDetail.status === 'completed';
 
   return (
     <main className="dossiers-shell">
@@ -385,7 +429,7 @@ export function DossierDetailPage() {
             <ol className="dossiers-evidence-list">
               {resolvedDetail.evidenceItems.map((item, index) => (
                 <li key={item.id}>
-                  {resolvedDetail.isLatestVersion ? (
+                  {canRequestRevision ? (
                     <label className="dossiers-review-option">
                       <input
                         type="checkbox"
@@ -425,7 +469,7 @@ export function DossierDetailPage() {
                       {sourceConsultLabel(source.status)}
                     </span>
                   </div>
-                  {resolvedDetail.isLatestVersion ? (
+                  {canRequestRevision ? (
                     <label className="dossiers-review-option">
                       <input
                         type="checkbox"
@@ -449,21 +493,26 @@ export function DossierDetailPage() {
             </ul>
           </Card>
 
-          {resolvedDetail.isLatestVersion ? (
+          {canRequestRevision ? (
             <Card>
               <h2 className="dossiers-empty__title">Revisão do dossiê</h2>
               <p className="dossiers-empty__body">
                 Selecione itens acima para omitir apenas na nova versão do PDF.
                 A versão atual permanece preservada para auditoria.
               </p>
-              <label className="dossiers-review-label" htmlFor="revision-justification">
+              <label
+                className="dossiers-review-label"
+                htmlFor="revision-justification"
+              >
                 Justificativa técnica
               </label>
               <textarea
                 id="revision-justification"
                 className="dossiers-review-textarea"
                 value={revisionJustification}
-                onChange={(event) => setRevisionJustification(event.target.value)}
+                onChange={(event) =>
+                  setRevisionJustification(event.target.value)
+                }
                 rows={4}
               />
               <div className="dossiers-card-actions">
@@ -489,6 +538,14 @@ export function DossierDetailPage() {
                 </Alert>
               ) : null}
             </Card>
+          ) : resolvedDetail.isLatestVersion ? (
+            <Card>
+              <h2 className="dossiers-empty__title">Revisão do dossiê</h2>
+              <p className="dossiers-empty__body">
+                A revisão fica disponível após a finalização do PDF oficial.
+                Aguarde a geração terminar antes de solicitar uma nova versão.
+              </p>
+            </Card>
           ) : null}
 
           <Card>
@@ -499,10 +556,15 @@ export function DossierDetailPage() {
                   <div className="dossiers-source-head">
                     <p className="dossiers-source-name">
                       V{version.versionNumber}
-                      {version.isLatestVersion ? ' · atual' : ' · antiga/substituída'}
+                      {version.isLatestVersion
+                        ? ' · atual'
+                        : ' · antiga/substituída'}
                     </p>
                     <div className="dossiers-nav__actions">
-                      <Link className="dossiers-nav__link" to={`/dossiers/${version.id}`}>
+                      <Link
+                        className="dossiers-nav__link"
+                        to={`/dossiers/${version.id}`}
+                      >
                         Abrir
                       </Link>
                       <Button

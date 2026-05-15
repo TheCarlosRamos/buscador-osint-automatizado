@@ -229,7 +229,16 @@ def _mark_existing_dossier_revoked(session, search_id: int) -> None:
     from database.models import Dossier  # noqa: PLC0415
 
     try:
-        existing = session.query(Dossier).filter(Dossier.search_id == search_id).first()
+        existing = (
+            session.query(Dossier)
+            .filter(
+                Dossier.search_id == search_id,
+                Dossier.status == "DRAFT",
+                Dossier.is_latest_version.is_(True),
+            )
+            .order_by(Dossier.id.desc())
+            .first()
+        )
         if existing is not None and existing.status == "DRAFT":
             existing.status = "REVOKED"
             session.commit()
