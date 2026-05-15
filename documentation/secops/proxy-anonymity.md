@@ -160,7 +160,7 @@ grows beyond one exit IP in the future.
 | Issue | What it tracks                                                              |
 |-------|------------------------------------------------------------------------------|
 | #196  | Restore Playwright SERP fallback for Google + the social-media scrapers.    |
-| #203  | Automated egress-IP smoke test (currently manual).                           |
+| #203  | Automated egress-IP test — see [anonymity-verification.md](./anonymity-verification.md). |
 | #204  | CI grep gate forbidding direct `requests`/`httpx` imports in `workers/scrapers/`. |
 | #206  | Live demo: validate proxy-cheap residential IP via Instagram + Facebook.    |
 | #207  | Per-domain delay multipliers (Instagram/Facebook may want longer delays).   |
