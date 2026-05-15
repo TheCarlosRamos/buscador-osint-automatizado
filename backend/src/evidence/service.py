@@ -14,7 +14,7 @@ Two service-layer entry points:
   hash, and TSR stay immutable, satisfying #69 §5.
 
 Pattern matches the rest of the service layer
-(:mod:`src.audit.service`, :mod:`src.coleta.service`,
+(:mod:`src.audit.service`, :mod:`src.collection.service`,
 :mod:`src.dossier.service`): module-level functions, sync ``Session``,
 ORM returns, caller owns commit, audit-logged side effects.
 
@@ -47,7 +47,7 @@ VerificationResult = Literal["VALID", "TAMPERED"]
 
 
 # Required metadata keys for :func:`amend_evidence`. Mirror of the set in
-# :mod:`src.coleta.service` (the original capture path) so amendments
+# :mod:`src.collection.service` (the original capture path) so amendments
 # carry the same forensic fields the original did.
 _REQUIRED_AMEND_METADATA: tuple[str, ...] = (
     "source",

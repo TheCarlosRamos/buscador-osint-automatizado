@@ -44,7 +44,7 @@ from src.audit import record_audit
 from src.dossier import preparar_dados_para_relatorio
 from src.events import EventType, publish_event
 from src.events.kafka import KafkaEventPublisher
-from src.investigacao import create_busca
+from src.investigation import create_busca
 from src.orchestration.rate_limiter import (
     ConcurrencyRateLimiter,
     RateLimitExceeded,
@@ -210,7 +210,7 @@ def start_search(
                 # known to them), the procedural inquiry code, and a
                 # frontend-relative path. NO CPF, NO search criteria,
                 # NO personal data sourced from this dispatch.
-                from src.notificacao import create_notificacao  # noqa: PLC0415
+                from src.notification import create_notificacao  # noqa: PLC0415
 
                 create_notificacao(
                     db,

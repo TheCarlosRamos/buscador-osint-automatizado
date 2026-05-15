@@ -1,4 +1,4 @@
-"""Unit tests for :mod:`src.fonte.service` (issues #90 + #105).
+"""Unit tests for :mod:`src.source.service` (issues #90 + #105).
 
 In-memory SQLite. Covers: create + UNIQUE name violation, ordering by
 priority then id, telemetry math + threshold transitions, toggle + missing
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
 from database.models import Source
-from src.fonte.service import (
+from src.source.service import (
     DuplicateSourceNameError,
     FonteServiceError,
     SourceNotFoundError,

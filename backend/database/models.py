@@ -510,7 +510,7 @@ class Notification(Base):
 class Source(Base):
     """Catalogue entry for a scraping target (search engine, social platform,
     public registry, third-party API). Health telemetry is updated by
-    :func:`src.fonte.service.update_telemetria_fonte` after each scrape attempt.
+    :func:`src.source.service.update_telemetria_fonte` after each scrape attempt.
 
     Maps to FONTE in the modelling document; ``tipo`` is renamed to ``type``
     everywhere (column + Python attribute) — the renaming convention applied
