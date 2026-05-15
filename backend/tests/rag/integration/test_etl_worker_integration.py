@@ -96,9 +96,7 @@ class TestProcessETLScrapsLogic:
     ):
         """Result includes timing metrics for all stages."""
         mock_chunker_cls.return_value.chunk_all.return_value = [{"text": "c", "metadata": {}}]
-        mock_extractor_cls.return_value.enrich_chunks.return_value = [
-            {"text": "c", "metadata": {}, "rag_text": "c"}
-        ]
+        mock_extractor_cls.return_value.enrich_chunks.return_value = [{"text": "c", "metadata": {}, "rag_text": "c"}]
         mock_embedder_cls.return_value.generate_embeddings.return_value = [
             {"text": "c", "metadata": {}, "embedding": [0.1]}
         ]
@@ -137,9 +135,7 @@ class TestProcessETLScrapsLogic:
     ):
         """search_id from caller appears in the result."""
         mock_chunker_cls.return_value.chunk_all.return_value = [{"text": "c", "metadata": {}}]
-        mock_extractor_cls.return_value.enrich_chunks.return_value = [
-            {"text": "c", "metadata": {}, "rag_text": "c"}
-        ]
+        mock_extractor_cls.return_value.enrich_chunks.return_value = [{"text": "c", "metadata": {}, "rag_text": "c"}]
         mock_embedder_cls.return_value.generate_embeddings.return_value = [
             {"text": "c", "metadata": {}, "embedding": [0.1]}
         ]
@@ -233,9 +229,7 @@ class TestProcessLoadedScrapsLogicWithRealComponents:
         components["indexer"].index_chunks(with_emb, collection_name, inquiry_id, components["embedder"].vector_size)
 
         # Verify indexed data
-        points, _ = components["qdrant_client"].scroll(
-            collection_name=collection_name, limit=100, with_payload=True
-        )
+        points, _ = components["qdrant_client"].scroll(collection_name=collection_name, limit=100, with_payload=True)
         assert len(points) == len(chunks)
 
         # Every indexed chunk should have entities (from NER enrichment)

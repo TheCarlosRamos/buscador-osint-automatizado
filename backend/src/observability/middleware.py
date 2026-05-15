@@ -54,10 +54,7 @@ class RequestIdMiddleware:
             await self.app(scope, receive, send)
             return
 
-        headers = {
-            key.decode("latin-1").lower(): value.decode("latin-1")
-            for key, value in scope.get("headers", [])
-        }
+        headers = {key.decode("latin-1").lower(): value.decode("latin-1") for key, value in scope.get("headers", [])}
         request_id = headers.get(_REQUEST_ID_HEADER.lower()) or str(uuid.uuid4())
         scope.setdefault("state", {})["request_id"] = request_id
 

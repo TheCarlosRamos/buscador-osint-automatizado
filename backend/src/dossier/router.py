@@ -135,9 +135,7 @@ def create_dossier_endpoint(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
     latest_dossier = (
-        db.query(Dossier)
-        .filter(Dossier.search_id == payload.search_id, Dossier.is_latest_version.is_(True))
-        .first()
+        db.query(Dossier).filter(Dossier.search_id == payload.search_id, Dossier.is_latest_version.is_(True)).first()
     )
     if latest_dossier is not None:
         raise HTTPException(
