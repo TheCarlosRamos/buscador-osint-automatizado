@@ -1,25 +1,58 @@
-# CI temporarily disabled on pull requests
+# PR-time CI is currently disabled for main
 
 The `pull_request` triggers were removed from the two PR-time workflows
 (`ci-quality.yml` and `frontend-e2e.yml`) on **2026-05-05** to stay under
-the GitHub Actions spending cap. Push-to-`main` triggers stay enabled so
-regressions still surface after merge — they just don't gate the PR.
+the GitHub Actions spending cap.
+
+On **2026-05-07**, `ci-quality.yml` was partially re-enabled for pull
+requests that touch `workers/**`, `documentation/secops/**`, or
+`.github/workflows/ci-quality.yml`.
+
+On **2026-05-14**, `ci-quality.yml` was disabled again for pull requests
+targeting `main`, because the project exceeded the GitHub Actions usage
+limit and PR checks were failing for lack of quota. The workflow remains
+available for pull requests targeting non-`main` branches.
+
+Push-to-`main` triggers stay enabled so regressions still surface after
+merge. `frontend-e2e.yml` remains push/manual only until the cap resets.
 
 The repository ruleset's required-status-checks rule was removed at the
-same time so PRs aren't permanently blocked waiting on checks that no
+same time so PRs are not permanently blocked waiting on checks that no
 longer fire. The 1-approval review requirement is **unchanged**.
 
 ## What still runs
 
 | Trigger | Workflow | Effect |
 |---|---|---|
+| Pull request targeting non-`main` branches and touching `workers/**`, `documentation/secops/**`, or `.github/workflows/ci-quality.yml` | `ci-quality.yml` | Keeps PR-time coverage available away from `main` while the Actions cap is exhausted. |
 | Push to `main` | `ci-quality.yml`, `frontend-e2e.yml` | Catches regressions on already-merged code. Low volume. |
 | Manual `workflow_dispatch` | both | Run ad hoc against any branch when you want a sanity check. |
 
+## Pre-commit gate
+
+Install the local hook once per clone:
+
+```bash
+python3 -m pip install pre-commit
+pre-commit install
+```
+
+Run every hook manually when needed:
+
+```bash
+pre-commit run --all-files
+```
+
+The pre-commit gate runs Ruff, Ruff format checks, Bandit, the workers
+ProxyClient-only HTTP import gate, backend/workers unit tests, ESLint,
+TypeScript type-check, and Vitest before accepting a commit.
+
 ## Local checks to run before pushing
 
-Until the cap resets, treat your machine as the gate. The same commands
-CI used to run:
+Until the cap fully resets, treat your machine as the gate for areas that
+still do not run on pull requests. The pre-commit hook covers the common
+checks; the same commands CI used to run are listed below for manual
+debugging:
 
 ```bash
 # Backend
@@ -49,14 +82,17 @@ docker run --rm --ipc=host \
 
 ## Revert recipe (when the cap resets)
 
-1. **Re-enable the workflow triggers.** In each of the two files, replace
-   the `workflow_dispatch:` placeholder with the original `pull_request`
-   block. The previous block was:
+1. **Broaden the workflow triggers back to full PR coverage.** Update the
+   `pull_request` blocks in the two workflow files as follows:
 
    ```yaml
+   # ci-quality.yml
    pull_request:
      branches: ['**']
-     # frontend-e2e.yml additionally had:
+
+   # frontend-e2e.yml
+   pull_request:
+     branches: ['**']
      paths:
        - 'frontend/**'
        - '.github/workflows/frontend-e2e.yml'

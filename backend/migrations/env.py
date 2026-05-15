@@ -1,6 +1,7 @@
 import os
 from logging.config import fileConfig
 
+import sqlalchemy as sa
 from alembic import context
 from dotenv import load_dotenv
 from sqlalchemy import engine_from_config, pool
@@ -31,6 +32,52 @@ config.set_main_option("sqlalchemy.url", DATABASE_URL)
 target_metadata = Base.metadata
 
 
+# Alembic's default ``alembic_version.version_num`` is VARCHAR(32), which
+# crashes on revision ids longer than 32 chars (e.g.
+# ``0014_search_creator_inquiry_agent`` is 33). Alembic 1.18 doesn't expose a
+# kwarg for this width, so we pre-create / widen the table ourselves before
+# alembic touches it. See issue #259.
+def _ensure_version_table_width(connection: sa.engine.Connection) -> None:
+    """Make sure alembic_version.version_num is at least VARCHAR(64).
+
+    - Fresh DB: CREATE TABLE IF NOT EXISTS with the wide column. Alembic
+      finds it on first ``run_migrations`` and uses it.
+    - Legacy DB (column was VARCHAR(32) from a prior alembic-default
+      install): ALTER TABLE widens in place.
+    Both branches are idempotent, so re-running is safe.
+    """
+    connection.execute(
+        sa.text(
+            """
+            CREATE TABLE IF NOT EXISTS alembic_version (
+                version_num VARCHAR(64) NOT NULL,
+                CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)
+            )
+            """
+        )
+    )
+    connection.execute(
+        sa.text(
+            """
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_name = 'alembic_version'
+                      AND column_name = 'version_num'
+                      AND character_maximum_length < 64
+                ) THEN
+                    ALTER TABLE alembic_version
+                        ALTER COLUMN version_num TYPE VARCHAR(64);
+                END IF;
+            END
+            $$
+            """
+        )
+    )
+    connection.commit()
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
     url = config.get_main_option("sqlalchemy.url")
@@ -54,6 +101,7 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        _ensure_version_table_width(connection)
         context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():

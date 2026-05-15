@@ -1,4 +1,4 @@
-"""Unit tests for :mod:`src.investigacao.service` (issue #72)."""
+"""Unit tests for :mod:`src.investigation.service` (issue #72)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
 from database.models import AuditLog, Search, SearchCriterion, User
-from src.investigacao.service import (
+from src.investigation.service import (
     InvalidCriterionError,
     InvestigacaoError,
     UnknownInquiryError,

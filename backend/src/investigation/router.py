@@ -1,4 +1,4 @@
-"""FastAPI investigacao endpoints — issue #216.
+"""FastAPI investigation endpoints — issue #216.
 
 Currently exposes:
 
@@ -23,12 +23,12 @@ from sqlalchemy.orm import Session
 from database.models import User
 from src.audit import record_audit
 from src.auth.dependencies import get_db, require_role
-from src.investigacao import _INQUIRY_STATUSES, list_inqueritos
-from src.investigacao.schemas import InquiryListItemResponse, InquiryListResponse
+from src.investigation import _INQUIRY_STATUSES, list_inqueritos
+from src.investigation.schemas import InquiryListItemResponse, InquiryListResponse
 
 logger = structlog.get_logger(__name__)
 
-router = APIRouter(tags=["investigacao"])
+router = APIRouter(tags=["investigation"])
 
 _require_investigator = require_role("INVESTIGATOR", "SUPERVISOR", "ADMINISTRATOR")
 

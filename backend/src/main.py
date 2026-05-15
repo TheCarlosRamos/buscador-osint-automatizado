@@ -35,7 +35,7 @@ from src.events.consumer import KafkaEventConsumer
 from src.events.kafka import KafkaEventPublisher
 from src.events.router import router as events_router
 from src.evidence.router import router as evidence_router
-from src.investigacao.router import router as investigacao_router
+from src.investigation.router import router as investigation_router
 from src.observability.middleware import RequestIdMiddleware
 from src.orchestration.router import router as orchestration_router
 from src.queue.router import router as dlq_router
@@ -186,7 +186,7 @@ def create_app(
     app.include_router(dossier_router)
     app.include_router(evidence_router)
     app.include_router(events_router)
-    app.include_router(investigacao_router)
+    app.include_router(investigation_router)
     app.include_router(orchestration_router)
     app.include_router(rag_router)
     app.include_router(scrapers_router)

@@ -1,4 +1,4 @@
-"""Unit tests for :mod:`src.coleta.service` (issue #73)."""
+"""Unit tests for :mod:`src.collection.service` (issue #73)."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from database.models import (
     Search,
     User,
 )
-from src.coleta import service as coleta_service
-from src.coleta.service import (
+from src.collection import service as collection_service
+from src.collection.service import (
     ColetaError,
     EvidenceError,
     UnknownEvidenceError,
@@ -190,7 +190,7 @@ class TestCreateEvidencia:
                 "tsa_token": "BASE64TSR=",
             }
 
-        monkeypatch.setattr(coleta_service, "fazer_upload_evidencia", fake_upload)
+        monkeypatch.setattr(collection_service, "fazer_upload_evidencia", fake_upload)
 
         evidence = create_evidencia(
             db,
@@ -220,7 +220,7 @@ class TestCreateEvidencia:
     def test_unknown_collection_result_raises(self, db: Session, monkeypatch: pytest.MonkeyPatch):
         # Upload mock should not be called — fail loudly if it is.
         monkeypatch.setattr(
-            coleta_service,
+            collection_service,
             "fazer_upload_evidencia",
             lambda *a, **kw: pytest.fail("upload should not be called"),
         )
@@ -245,7 +245,7 @@ class TestCreateEvidencia:
         user = _make_user(db, email="strict@example.com")
 
         monkeypatch.setattr(
-            coleta_service,
+            collection_service,
             "fazer_upload_evidencia",
             lambda *a, **kw: pytest.fail("upload should not be called"),
         )
@@ -265,7 +265,7 @@ class TestCreateEvidencia:
         durable = _make_durable_result(db, search)
         user = _make_user(db, email="pub@example.com")
         monkeypatch.setattr(
-            coleta_service,
+            collection_service,
             "fazer_upload_evidencia",
             lambda id_busca, nome, arquivo_bytes: {
                 "caminho_storage": "p",
@@ -308,7 +308,7 @@ class TestCreateEvidencia:
         durable = _make_durable_result(db, search)
         user = _make_user(db, email="audited-evidence@example.com")
         monkeypatch.setattr(
-            coleta_service,
+            collection_service,
             "fazer_upload_evidencia",
             lambda id_busca, nome, arquivo_bytes, **kw: {
                 "caminho_storage": "path",
