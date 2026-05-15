@@ -386,6 +386,80 @@ class TestBrowserFallback:
 
 
 @pytest.mark.unit
+def test_dou_demo_results_include_synthetic_media():
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dou")
+    instance = cls(http_client=_http_client(_make_response(404), _make_response(404)))
+    results = instance.search({"type": "NAME", "value": "Maria"})
+    assert all(len(r["media"]) == 1 for r in results)
+    assert all(r["media"][0]["content_type"] == "text/html" for r in results)
+
+
+@pytest.mark.unit
+def test_wikipedia_real_result_includes_media():
+    _import_all_plugins()
+    cls = get_plugin("wikipedia")
+    api_payload = json.dumps({
+        "query": {
+            "search": [{"title": "Maria da Silva", "pageid": 1, "snippet": "Maria", "timestamp": ""}],
+            "searchinfo": {"totalhits": 1},
+        }
+    })
+    instance = cls(http_client=_http_client(_make_response(text=api_payload)))
+    results = instance.search({"type": "NAME", "value": "Maria", "search_id": 7})
+    assert len(results) == 1
+    assert len(results[0]["media"]) == 1
+    assert results[0]["media"][0]["content_b64"]
+
+
+@pytest.mark.unit
+def test_instagram_result_includes_media():
+    _import_all_plugins()
+    cls = get_plugin("instagram")
+    instance = cls(http_client=_http_client(_make_response(200)))
+    results = instance.search({"type": "NAME", "value": "maria.silva"})
+    assert len(results) == 1
+    assert len(results[0]["media"]) == 1
+
+
+@pytest.mark.unit
+def test_tiktok_result_includes_media():
+    _import_all_plugins()
+    cls = get_plugin("tiktok")
+    body = "<html>profile mariasilva is here</html>"
+    instance = cls(http_client=_http_client(_make_response(text=body)))
+    results = instance.search({"type": "NAME", "value": "Maria Silva"})
+    assert len(results) >= 1
+    assert all(len(r["media"]) == 1 for r in results)
+
+
+@pytest.mark.unit
+def test_facebook_result_includes_media():
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("facebook")
+    html = """<html><body>
+        <a class="result__a" href="https://www.facebook.com/maria.silva">Maria Silva</a>
+    </body></html>"""
+    instance = cls(http_client=_http_client(_make_response(text=html)))
+    results = instance.search({"type": "NAME", "value": "Maria"})
+    assert len(results) >= 1
+    assert all(len(r["media"]) == 1 for r in results)
+
+
+@pytest.mark.unit
+def test_google_demo_results_include_synthetic_media():
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("google")
+    instance = cls(http_client=_http_client(_make_response(text="<html></html>")))
+    results = instance.search({"type": "NAME", "value": "Maria"})
+    assert all(len(r["media"]) == 1 for r in results)
+    assert all(r["media"][0]["content_type"] == "text/html" for r in results)
+
+
+@pytest.mark.unit
 def test_empty_intent_value_returns_empty_for_all():
     """Every migrated scraper must short-circuit on empty input."""
     _import_all_plugins()
