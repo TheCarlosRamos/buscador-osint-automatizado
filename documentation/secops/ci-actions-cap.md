@@ -1,4 +1,4 @@
-# PR-time CI is currently scoped
+# PR-time CI is currently disabled for main
 
 The `pull_request` triggers were removed from the two PR-time workflows
 (`ci-quality.yml` and `frontend-e2e.yml`) on **2026-05-05** to stay under
@@ -6,9 +6,12 @@ the GitHub Actions spending cap.
 
 On **2026-05-07**, `ci-quality.yml` was partially re-enabled for pull
 requests that touch `workers/**`, `documentation/secops/**`, or
-`.github/workflows/ci-quality.yml`. That narrow scope restores the
-ProxyClient-only HTTP import gate for worker scrapers before merge
-without fully restoring high-volume PR CI.
+`.github/workflows/ci-quality.yml`.
+
+On **2026-05-14**, `ci-quality.yml` was disabled again for pull requests
+targeting `main`, because the project exceeded the GitHub Actions usage
+limit and PR checks were failing for lack of quota. The workflow remains
+available for pull requests targeting non-`main` branches.
 
 Push-to-`main` triggers stay enabled so regressions still surface after
 merge. `frontend-e2e.yml` remains push/manual only until the cap resets.
@@ -21,14 +24,35 @@ longer fire. The 1-approval review requirement is **unchanged**.
 
 | Trigger | Workflow | Effect |
 |---|---|---|
-| Pull request touching `workers/**`, `documentation/secops/**`, or `.github/workflows/ci-quality.yml` | `ci-quality.yml` | Restores PR-time coverage for workers lint/tests and the direct-HTTP-import guard while keeping Actions volume bounded. |
+| Pull request targeting non-`main` branches and touching `workers/**`, `documentation/secops/**`, or `.github/workflows/ci-quality.yml` | `ci-quality.yml` | Keeps PR-time coverage available away from `main` while the Actions cap is exhausted. |
 | Push to `main` | `ci-quality.yml`, `frontend-e2e.yml` | Catches regressions on already-merged code. Low volume. |
 | Manual `workflow_dispatch` | both | Run ad hoc against any branch when you want a sanity check. |
+
+## Pre-commit gate
+
+Install the local hook once per clone:
+
+```bash
+python3 -m pip install pre-commit
+pre-commit install
+```
+
+Run every hook manually when needed:
+
+```bash
+pre-commit run --all-files
+```
+
+The pre-commit gate runs Ruff, Ruff format checks, Bandit, the workers
+ProxyClient-only HTTP import gate, backend/workers unit tests, ESLint,
+TypeScript type-check, and Vitest before accepting a commit.
 
 ## Local checks to run before pushing
 
 Until the cap fully resets, treat your machine as the gate for areas that
-still do not run on pull requests. The same commands CI used to run:
+still do not run on pull requests. The pre-commit hook covers the common
+checks; the same commands CI used to run are listed below for manual
+debugging:
 
 ```bash
 # Backend
