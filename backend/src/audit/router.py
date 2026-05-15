@@ -26,7 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from audit.hash_chain import verify_hash_chain
+from src.audit.hash_chain import verify_hash_chain
 from database.models import AuditLog, User
 from src.audit import list_audit_logs, record_audit
 from src.audit.schemas import (

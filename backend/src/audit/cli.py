@@ -24,7 +24,7 @@ import structlog
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from audit.hash_chain import verify_hash_chain
+from src.audit.hash_chain import verify_hash_chain
 from database.connection import Base
 from database.models import AuditLog
 

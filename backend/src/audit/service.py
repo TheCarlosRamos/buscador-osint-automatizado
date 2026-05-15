@@ -44,7 +44,7 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
-from audit.hash_chain import CHAIN_START_SENTINEL, compute_row_hash, get_latest_row_hash, serialize_audit_row
+from src.audit.hash_chain import CHAIN_START_SENTINEL, compute_row_hash, get_latest_row_hash, serialize_audit_row
 from database.models import AuditLog, User
 
 if TYPE_CHECKING:
@@ -287,6 +287,8 @@ def list_audit_logs(
             "source_ip": row.source_ip,
             "user_agent": row.user_agent,
             "payload": row.payload or {},
+            "row_hash": row.row_hash,
+            "prev_hash": row.prev_hash,
         }
         for row, user_name in rows
     ]

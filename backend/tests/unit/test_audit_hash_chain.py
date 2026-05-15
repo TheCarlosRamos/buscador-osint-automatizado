@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from datetime import datetime, UTC
 
-from audit.hash_chain import (
+from src.audit.hash_chain import (
     CHAIN_START_SENTINEL,
     compute_row_hash,
     serialize_audit_row,
