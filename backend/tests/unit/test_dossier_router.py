@@ -19,6 +19,7 @@ from sqlalchemy.pool import StaticPool
 
 from database.connection import Base
 from database.models import (
+    AuditLog,
     CollectionResult,
     Dossier,
     Evidence,
@@ -31,7 +32,7 @@ from database.models import (
     User,
 )
 from src.auth.dependencies import get_current_user, get_db
-from src.dossier.router import get_dossier_dispatcher
+from src.dossier.router import get_dossier_dispatcher, get_dossier_revision_dispatcher
 from src.main import create_app
 
 
@@ -95,6 +96,7 @@ def app_client() -> Iterator[tuple[TestClient, sessionmaker, User, list]]:
     app.dependency_overrides[get_db] = _override_get_db
     app.dependency_overrides[get_current_user] = _override_current_user
     app.dependency_overrides[get_dossier_dispatcher] = _recording_dispatcher
+    app.dependency_overrides[get_dossier_revision_dispatcher] = _recording_dispatcher
 
     client = TestClient(app)
     try:
@@ -229,6 +231,183 @@ class TestPostDossiers:
 
 
 @pytest.mark.unit
+class TestReviseDossiers:
+    def test_returns_202_and_dispatches_new_dossier_id(self, app_client) -> None:
+        client, SessionLocal, user, dispatch_calls = app_client
+        search_id = user._test_search_id  # type: ignore[attr-defined]
+
+        with SessionLocal() as s:
+            current = Dossier(
+                search_id=search_id,
+                generated_by=user.id,
+                status="FINAL",
+                classification="PUBLIC",
+                size_bytes=10,
+                storage_path="s3://old.pdf",
+                sha256="a" * 64,
+            )
+            evidence = Evidence(
+                search_id=search_id,
+                source="receita",
+                source_url="https://example.test/receita",
+                storage_path="buscas/1/evidence",
+                sha256="b" * 64,
+                content_type="application/pdf",
+                read_only=True,
+            )
+            result = CollectionResult(
+                search_id=search_id,
+                source_id=None,
+                status="success",
+                content_hash="c" * 64,
+                collected_at=datetime.now(UTC),
+            )
+            s.add_all([current, evidence, result])
+            s.commit()
+            current_id = current.id
+            evidence_id = evidence.id
+            result_id = result.id
+
+        resp = client.post(
+            f"/api/searches/{search_id}/dossiers/{current_id}/revise",
+            json={
+                "justification": "Remocao de falsos positivos",
+                "excluded_evidence_ids": [evidence_id],
+                "excluded_result_ids": [result_id],
+            },
+        )
+
+        assert resp.status_code == 202
+        body = resp.json()
+        assert body["search_id"] == search_id
+        assert body["revised_from_dossier_id"] == current_id
+        assert body["status_url"] == f"/api/dossiers/{search_id}/status"
+        assert body["stream_url"] == f"/api/events/stream?search_id={search_id}"
+        assert dispatch_calls == [(body["dossier_id"],)]
+
+        with SessionLocal() as s:
+            old_row = s.get(Dossier, current_id)
+            new_row = s.get(Dossier, body["dossier_id"])
+            assert old_row is not None
+            assert new_row is not None
+            assert old_row.status == "SUPERSEDED"
+            assert old_row.is_latest_version is False
+            assert new_row.parent_dossier_id == current_id
+            assert new_row.status == "DRAFT"
+            assert new_row.is_latest_version is True
+            assert new_row.revision_metadata["excluded_evidence_ids"] == [evidence_id]
+            assert new_row.revision_metadata["excluded_result_ids"] == [result_id]
+
+            audit = s.query(AuditLog).filter(AuditLog.action == "dossier.revised").one()
+            assert audit.payload["old_dossier_id"] == current_id
+            assert audit.payload["new_dossier_id"] == new_row.id
+            assert audit.payload["justification"] == "Remocao de falsos positivos"
+
+    def test_rejects_non_final_or_non_latest_target(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        search_id = user._test_search_id  # type: ignore[attr-defined]
+
+        with SessionLocal() as s:
+            current = Dossier(
+                search_id=search_id,
+                generated_by=user.id,
+                status="DRAFT",
+                classification="PUBLIC",
+                size_bytes=10,
+                storage_path="s3://draft.pdf",
+                sha256="a" * 64,
+            )
+            s.add(current)
+            s.commit()
+            current_id = current.id
+
+        resp = client.post(
+            f"/api/searches/{search_id}/dossiers/{current_id}/revise",
+            json={"justification": "Estado invalido"},
+        )
+
+        assert resp.status_code == 409
+        assert "must be FINAL and latest" in resp.json()["detail"]
+
+    def test_rejects_exclusion_ids_from_other_search(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        search_id = user._test_search_id  # type: ignore[attr-defined]
+
+        with SessionLocal() as s:
+            current = Dossier(
+                search_id=search_id,
+                generated_by=user.id,
+                status="FINAL",
+                classification="PUBLIC",
+                size_bytes=10,
+                storage_path="s3://old.pdf",
+                sha256="a" * 64,
+            )
+            other_inquiry = Inquiry(code="INQ-OTHER-REV")
+            s.add(other_inquiry)
+            s.flush()
+            other_search = Search(inquiry_id=other_inquiry.id, query="*", status="completed", created_by=user.id)
+            s.add(other_search)
+            s.flush()
+            foreign_evidence = Evidence(
+                search_id=other_search.id,
+                source="outra",
+                source_url="https://example.test/outra",
+                storage_path="buscas/outra/evidence",
+                sha256="d" * 64,
+                content_type="application/pdf",
+                read_only=True,
+            )
+            s.add_all([current, foreign_evidence])
+            s.commit()
+            current_id = current.id
+            foreign_evidence_id = foreign_evidence.id
+
+        resp = client.post(
+            f"/api/searches/{search_id}/dossiers/{current_id}/revise",
+            json={
+                "justification": "Id invalido",
+                "excluded_evidence_ids": [foreign_evidence_id],
+            },
+        )
+
+        assert resp.status_code == 400
+        assert "invalid_revision_targets:excluded_evidence_ids" in resp.json()["detail"]
+
+    def test_returns_404_when_dossier_does_not_belong_to_search(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        search_id = user._test_search_id  # type: ignore[attr-defined]
+
+        with SessionLocal() as s:
+            inquiry = Inquiry(code="INQ-MISMATCH-REV")
+            s.add(inquiry)
+            s.flush()
+            other_search = Search(inquiry_id=inquiry.id, query="*", status="completed", created_by=user.id)
+            s.add(other_search)
+            s.flush()
+            foreign = Dossier(
+                search_id=other_search.id,
+                generated_by=user.id,
+                status="FINAL",
+                classification="PUBLIC",
+                size_bytes=10,
+                storage_path="s3://foreign.pdf",
+                sha256="e" * 64,
+            )
+            s.add(foreign)
+            s.commit()
+            foreign_id = foreign.id
+
+        resp = client.post(
+            f"/api/searches/{search_id}/dossiers/{foreign_id}/revise",
+            json={"justification": "Nao pertence"},
+        )
+
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "dossier_not_found"
+
+
+@pytest.mark.unit
 class TestGetDossierStatus:
     def test_pending_when_dossier_not_yet_created(self, app_client) -> None:
         client, _SessionLocal, user, _ = app_client
@@ -268,6 +447,44 @@ class TestGetDossierStatus:
         assert body["dossier_id"] == dossier_id
         assert body["classification"] == "RESTRICTED"
         assert body["sha256"] == "b" * 64
+
+    def test_prefers_latest_version_when_search_has_history(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        search_id = user._test_search_id  # type: ignore[attr-defined]
+
+        with SessionLocal() as s:
+            old = Dossier(
+                search_id=search_id,
+                generated_by=user.id,
+                status="SUPERSEDED",
+                classification="PUBLIC",
+                is_latest_version=False,
+                size_bytes=10,
+                storage_path="s3://old.pdf",
+                sha256="c" * 64,
+            )
+            s.add(old)
+            s.flush()
+            new = Dossier(
+                search_id=search_id,
+                generated_by=user.id,
+                parent_dossier_id=old.id,
+                status="DRAFT",
+                classification="PUBLIC",
+                size_bytes=0,
+                storage_path="",
+                sha256="",
+            )
+            s.add(new)
+            s.commit()
+            new_id = new.id
+
+        resp = client.get(f"/api/dossiers/{search_id}/status")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["dossier_id"] == new_id
+        assert body["state"] == "draft"
 
     def test_rejects_unknown_search(self, app_client) -> None:
         client, *_ = app_client
