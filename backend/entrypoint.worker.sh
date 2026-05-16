@@ -47,6 +47,11 @@ else
     echo "[entrypoint.worker] Wazuh agent disabled (SIEM_TRANSPORT=${SIEM_TRANSPORT:-noop})"
 fi
 
+if [ "${RUN_STORAGE_BOOTSTRAP:-true}" = "true" ]; then
+    echo "[entrypoint.worker] ensuring S3 buckets exist"
+    python -c "from storage.bootstrap import ensure_buckets; ensure_buckets()"
+fi
+
 # Drop privileges before running celery. The Wazuh agent (if started above)
 # runs under its own `wazuh` user, registered by the .deb postinstall.
 if id osint >/dev/null 2>&1; then

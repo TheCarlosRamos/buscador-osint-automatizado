@@ -56,18 +56,23 @@ def _object_lock_kwargs(retencao_anos: int) -> dict[str, Any]:
     }
 
 
-def _is_object_lock_access_denied(exc: ClientError) -> bool:
+def _is_object_lock_rejected(exc: ClientError) -> bool:
+    """True when the store refuses Object Lock headers on put_object.
+
+    SeaweedFS in docker-compose has been observed to return either
+    ``AccessDenied`` or ``InvalidRequest`` depending on version/config.
+    """
     error_code = exc.response.get("Error", {}).get("Code", "")
-    return error_code == "AccessDenied"
+    return error_code in ("AccessDenied", "InvalidRequest")
 
 
 def _may_retry_without_object_lock() -> bool:
     """Allow local/dev S3-compatible stores to run without Object Lock.
 
     Production must keep WORM enforcement loud: ``ENVIRONMENT=prod`` never
-    falls back. The docker-compose SeaweedFS service currently rejects
-    Object Lock headers with AccessDenied, so dev/test retries the same
-    upload without those headers while keeping SHA-256/TSA guarantees.
+    falls back. The docker-compose SeaweedFS service rejects Object Lock
+    headers, so dev/test retries the same upload without those headers while
+    keeping SHA-256/TSA guarantees.
     """
     return os.getenv("ENVIRONMENT", "dev") != "prod"
 
@@ -89,7 +94,7 @@ def _put_object_with_retention(
     try:
         s3.put_object(**kwargs)
     except ClientError as exc:
-        if not (_is_object_lock_access_denied(exc) and _may_retry_without_object_lock()):
+        if not (_is_object_lock_rejected(exc) and _may_retry_without_object_lock()):
             raise
         logger.warning(
             "storage_object_lock_fallback",

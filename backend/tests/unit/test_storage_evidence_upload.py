@@ -41,13 +41,17 @@ class _RecordingS3:
         return {"ETag": "fake"}
 
 
-class _AccessDeniedOnObjectLockS3(_RecordingS3):
+class _ObjectLockRejectedS3(_RecordingS3):
+    def __init__(self, *, error_code: str = "AccessDenied") -> None:
+        super().__init__()
+        self.error_code = error_code
+
     def put_object(self, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(kwargs)
         if "ObjectLockMode" in kwargs:
             raise ClientError(
                 {
-                    "Error": {"Code": "AccessDenied", "Message": "Access Denied."},
+                    "Error": {"Code": self.error_code, "Message": "Object Lock not supported."},
                     "ResponseMetadata": {"HTTPStatusCode": 403},
                 },
                 "PutObject",
@@ -124,12 +128,14 @@ class TestFazerUploadEvidencia:
         # binds to the same content that landed on disk.
         assert seen["bytes"] == b"hello world"
 
-    def test_dev_seaweedfs_access_denied_retries_without_object_lock(
+    @pytest.mark.parametrize("error_code", ["AccessDenied", "InvalidRequest"])
+    def test_dev_seaweedfs_object_lock_rejection_retries_without_lock(
         self,
         monkeypatch: pytest.MonkeyPatch,
         fixed_tsa: bytes,
+        error_code: str,
     ):
-        s3 = _AccessDeniedOnObjectLockS3()
+        s3 = _ObjectLockRejectedS3(error_code=error_code)
         monkeypatch.setattr(storage_services, "get_s3_client", lambda: s3)
         monkeypatch.setenv("ENVIRONMENT", "dev")
         assert fixed_tsa

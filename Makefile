@@ -45,6 +45,7 @@ build: setup-env ## Builda as imagens Docker do stack principal
 
 up: setup-env ## Sobe o stack principal em background
 	$(COMPOSE) up --build -d
+	@$(COMPOSE) run --rm kafka-init
 	@$(MAKE) --no-print-directory health
 
 up-headed: setup-env ## Sobe tambem workers com Playwright/Chromium
@@ -113,6 +114,7 @@ smoke: ## Faz checagens HTTP rapidas no stack em execucao
 
 test-user: setup-env ## Sobe tudo sem mocks e imprime URLs para teste manual de usuario
 	VITE_USE_MOCK_API=false VITE_MOCK_API_DELAY_MS=0 $(COMPOSE) up --build -d
+	@$(COMPOSE) run --rm kafka-init
 	@$(MAKE) --no-print-directory health
 	@$(MAKE) --no-print-directory smoke
 	@printf "\nAmbiente pronto para teste de usuario.\n"
