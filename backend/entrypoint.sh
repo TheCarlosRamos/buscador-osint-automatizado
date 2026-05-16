@@ -30,6 +30,11 @@ else
     echo "[entrypoint] Wazuh agent disabled (SIEM_TRANSPORT=${SIEM_TRANSPORT:-noop})"
 fi
 
+if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
+    echo "[entrypoint] running database migrations"
+    alembic upgrade head
+fi
+
 # Drop privileges before running uvicorn. The Wazuh agent (if started above)
 # runs under its own `wazuh` user, registered by the .deb postinstall.
 #

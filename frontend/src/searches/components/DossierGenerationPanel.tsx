@@ -34,6 +34,7 @@ export interface DossierGenerationPanelProps {
     classification: DossierClassification,
     accepted: { searchId: number; statusUrl: string; streamUrl: string },
   ) => void;
+  onStatusRefreshed?: (status: DossierLifecycleStatusResponse) => void;
 }
 
 const CLASSIFICATIONS: { value: DossierClassification; label: string }[] = [
@@ -57,6 +58,7 @@ export function DossierGenerationPanel({
   state,
   dossier,
   onGenerationStarted,
+  onStatusRefreshed,
 }: DossierGenerationPanelProps) {
   const [classification, setClassification] =
     useState<DossierClassification>('RESTRICTED');
@@ -121,7 +123,8 @@ export function DossierGenerationPanel({
   async function handleRefresh() {
     setError(null);
     try {
-      await getDossierStatusBySearchId(searchId);
+      const status = await getDossierStatusBySearchId(searchId);
+      onStatusRefreshed?.(status);
     } catch {
       setError('Não foi possível atualizar o status. Tente novamente.');
     }

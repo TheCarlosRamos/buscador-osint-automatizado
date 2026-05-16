@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
+import redis as redis_lib
 from celery import chain
 from pydantic import ValidationError
 from sqlalchemy import insert, update
@@ -28,12 +29,14 @@ from database.connection import SessionLocal
 from database.models import Evidence, EvidencePerson
 from src.audit.service import record_audit
 from src.collection.service import persist_evidencia
+from src.core.config import RedisSettings
 from src.core.celery_app import app
 from src.etl import confidence, dedupe, entities, minimize, normalize
 from src.etl.schemas import ScraperResult
 from src.events import EventType, publish_event
 from src.events.kafka import KafkaEventPublisher
 from src.persons.service import process_person
+from src.orchestration.service import maybe_mark_search_completed
 from src.queue.etl_base import BaseETLTask
 from src.queue.monitoring import EVIDENCE_PERSON_LINK_TOTAL
 from src.rag.services.ingestion.etl_adapter import build_rag_scrap_from_etl_state, rag_alvo_id
@@ -46,6 +49,7 @@ logger = structlog.get_logger(__name__)
 # build one on first use and reuse it for the worker's lifetime;
 # ``Producer`` instances are thread-safe per librdkafka.
 _publisher: KafkaEventPublisher | None = None
+_redis_client: redis_lib.Redis | None = None
 
 
 def _get_publisher() -> KafkaEventPublisher | None:
@@ -64,6 +68,43 @@ def _get_publisher() -> KafkaEventPublisher | None:
         logger.warning("etl_publisher_init_failed", error=str(exc))
         return None
     return _publisher
+
+
+def _get_redis_client() -> redis_lib.Redis | None:
+    """Build the Redis client used to reconcile scraper and ETL completion."""
+    global _redis_client
+    if _redis_client is not None:
+        return _redis_client
+    try:
+        settings = RedisSettings()
+        _redis_client = redis_lib.from_url(settings.url, decode_responses=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("etl_redis_init_failed", error=str(exc))
+        return None
+    return _redis_client
+
+
+def _try_complete_search(search_id: int) -> None:
+    redis_client = _get_redis_client()
+    if redis_client is None:
+        return
+    session = SessionLocal()
+    try:
+        completed = maybe_mark_search_completed(
+            session,
+            search_id,
+            redis_client=redis_client,
+            publisher=_get_publisher(),
+        )
+        if completed:
+            session.commit()
+        else:
+            session.rollback()
+    except Exception as exc:  # noqa: BLE001
+        session.rollback()
+        logger.warning("etl_search_completion_check_failed", search_id=search_id, error=str(exc))
+    finally:
+        session.close()
 
 
 def _audit(state: dict[str, Any], action: str, payload: dict[str, Any]) -> None:
@@ -562,10 +603,12 @@ def trigger_rag_ingestion(self, load_result: dict[str, Any]) -> dict[str, Any]:
     if not inquiry_id:
         result = {"status": "skipped", "reason": "missing_inquiry_id"}
         _record_rag_trigger_audit(int(search_id), "rag.ingestion_skipped", result)
+        _try_complete_search(int(search_id))
         return _rag_trigger_output(load_result, rag_scrap_count=len(rag_scraps), rag_ingestion=result)
     if not rag_scraps:
         result = {"status": "skipped", "reason": "empty_rag_scraps"}
         _record_rag_trigger_audit(int(search_id), "rag.ingestion_skipped", result)
+        _try_complete_search(int(search_id))
         return _rag_trigger_output(load_result, rag_scrap_count=0, rag_ingestion=result)
 
     alvo_id = str(load_result.get("rag_alvo_id") or rag_alvo_id(int(search_id)))
@@ -581,6 +624,7 @@ def trigger_rag_ingestion(self, load_result: dict[str, Any]) -> dict[str, Any]:
             "scrap_count": len(rag_scraps),
         }
         _record_rag_trigger_audit(int(search_id), "rag.ingestion_skipped", result)
+        _try_complete_search(int(search_id))
         return _rag_trigger_output(load_result, rag_scrap_count=len(rag_scraps), rag_ingestion=result)
 
     try:
@@ -607,6 +651,7 @@ def trigger_rag_ingestion(self, load_result: dict[str, Any]) -> dict[str, Any]:
         }
         logger.warning("rag_ingestion_dispatch_failed", search_id=search_id, error=str(exc))
         _record_rag_trigger_audit(int(search_id), "rag.ingestion_dispatch_failed", result)
+        _try_complete_search(int(search_id))
         return _rag_trigger_output(load_result, rag_scrap_count=len(rag_scraps), rag_ingestion=result)
 
     result = {
@@ -623,6 +668,7 @@ def trigger_rag_ingestion(self, load_result: dict[str, Any]) -> dict[str, Any]:
         search_id=int(search_id),
         details={"stage": "rag_ingestion_dispatched", **result},
     )
+    _try_complete_search(int(search_id))
     return _rag_trigger_output(load_result, rag_scrap_count=len(rag_scraps), rag_ingestion=result)
 
 

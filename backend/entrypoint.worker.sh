@@ -14,6 +14,16 @@
 
 set -eu
 
+mkdir -p \
+    "${HF_HOME:-/tmp/hf-cache}" \
+    "${HF_HUB_CACHE:-/tmp/hf-cache/hub}" \
+    "${SENTENCE_TRANSFORMERS_HOME:-/tmp/hf-cache/sentence-transformers}" \
+    "${TRANSFORMERS_CACHE:-/tmp/hf-cache/transformers}" \
+    "${XDG_CACHE_HOME:-/tmp/.cache}"
+chown -R osint:osint \
+    "${HF_HOME:-/tmp/hf-cache}" \
+    "${XDG_CACHE_HOME:-/tmp/.cache}" 2>/dev/null || true
+
 if [ "${SIEM_TRANSPORT:-noop}" != "noop" ] && [ -x /var/ossec/bin/wazuh-control ]; then
     if [ -n "${WAZUH_MANAGER:-}" ]; then
         # The wazuh-agent .deb already wrote ossec.conf with the manager
@@ -40,7 +50,7 @@ fi
 # Drop privileges before running celery. The Wazuh agent (if started above)
 # runs under its own `wazuh` user, registered by the .deb postinstall.
 if id osint >/dev/null 2>&1; then
-    exec su -s /bin/sh osint -c "$(printf '%q ' "$@")"
+    exec gosu osint "$@"
 fi
 
 exec "$@"
