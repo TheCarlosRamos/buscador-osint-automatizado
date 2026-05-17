@@ -5,7 +5,7 @@ registries, APIs) and their telemetry. Function names retain the Portuguese
 form mandated by issue #90; the ORM model uses English (``Source`` /
 ``sources``) per the project's column-naming convention.
 
-Pattern matches :mod:`src.audit.service`, :mod:`src.coleta.service`, etc.:
+Pattern matches :mod:`src.audit.service`, :mod:`src.collection.service`, etc.:
 module-level functions, sync ``Session``, ORM returns (no Pydantic), caller
 owns ``commit()``. Strictly framework-free.
 

@@ -1,9 +1,9 @@
-"""Unit tests for :mod:`src.notificacao.dispatcher` — issue #215.
+"""Unit tests for :mod:`src.notification.dispatcher` — issue #215.
 
 Recording stub for the SMTP transport so tests don't open real
 sockets. Each test seeds the DB directly via ``Notification(...)`` +
 ``db.add`` to keep the fixture orthogonal to ``create_notificacao``
-(which has its own coverage in ``test_notificacao_service.py``).
+(which has its own coverage in ``test_notification_service.py``).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
 from database.models import Notification, User
-from src.notificacao.dispatcher import (
+from src.notification.dispatcher import (
     LogOnlyTransport,
     SmtpCreds,
     build_transport,

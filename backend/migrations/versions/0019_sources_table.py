@@ -21,7 +21,7 @@ Column-name mapping vs. ``documentation/database/MODELAGEM_BANCO_DADOS.md``:
 Two extra columns past the modelling document:
 
 - ``total_attempts`` and ``total_successes`` — running counters used by
-  :func:`src.fonte.service.update_telemetria_fonte` for O(1) telemetry
+  :func:`src.source.service.update_telemetria_fonte` for O(1) telemetry
   updates. The cumulative running mean stays numerically stable and avoids
   divide-by-zero on the first sample, which a moving-window approach over
   ``success_rate`` alone could not guarantee.

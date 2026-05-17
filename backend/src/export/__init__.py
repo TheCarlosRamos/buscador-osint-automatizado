@@ -1,6 +1,6 @@
 """LGPD data-export service (issue #92)."""
 
-from src.exportacao.service import (
+from src.export.service import (
     ExportacaoServiceError,
     ExportNotFoundError,
     InvalidExportTransitionError,

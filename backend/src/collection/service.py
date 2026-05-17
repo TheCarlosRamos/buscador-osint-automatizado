@@ -10,7 +10,7 @@ Owns the OSINT capture pipeline:
   the MinIO WORM bucket.
 
 Pattern matches :mod:`src.audit.service` / :mod:`src.persons.service` /
-:mod:`src.investigacao.service`: module-level functions, sync ``Session``,
+:mod:`src.investigation.service`: module-level functions, sync ``Session``,
 ORM returns (no Pydantic), caller owns ``commit()``. Side effects are
 audit-logged.
 

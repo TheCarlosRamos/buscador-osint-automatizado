@@ -1,15 +1,9 @@
-"""Unit tests for the #108 dossiers table.
-
-Validates the SQLAlchemy model declaration for ``dossiers`` (DOSSIE in the
-modelling document). Pins the 1:1 relationship with ``searches`` via
-``search_id`` UNIQUE so that breaking it surfaces a test failure instead
-of silently allowing duplicate dossiers per search (#74).
-"""
+"""Unit tests for the dossiers table."""
 
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text
 
 from database.models import Dossier
 
@@ -19,12 +13,16 @@ class TestDossier:
     def test_table_name(self):
         assert Dossier.__tablename__ == "dossiers"
 
-    def test_search_id_is_required_unique_fk(self):
-        """1:1 with searches per #74 — UNIQUE pins the cardinality."""
+    def test_search_id_is_required_fk_but_not_globally_unique(self):
         col = Dossier.__table__.columns["search_id"]
         assert col.nullable is False
-        assert col.unique is True
+        assert col.unique is None
         assert any(isinstance(c, ForeignKey) and c.column.table.name == "searches" for c in col.foreign_keys)
+
+    def test_parent_dossier_id_is_nullable_self_fk(self):
+        col = Dossier.__table__.columns["parent_dossier_id"]
+        assert col.nullable is True
+        assert any(isinstance(c, ForeignKey) and c.column.table.name == "dossiers" for c in col.foreign_keys)
 
     def test_generated_by_is_required_indexed_fk_to_users(self):
         col = Dossier.__table__.columns["generated_by"]
@@ -44,13 +42,22 @@ class TestDossier:
         assert isinstance(col.type, String)
         assert col.type.length == 32
 
+    def test_is_latest_version_is_required_boolean(self):
+        col = Dossier.__table__.columns["is_latest_version"]
+        assert col.nullable is False
+        assert isinstance(col.type, Boolean)
+
+    def test_revision_metadata_is_required_json(self):
+        col = Dossier.__table__.columns["revision_metadata"]
+        assert col.nullable is False
+        assert isinstance(col.type, JSON)
+
     def test_size_bytes_is_required_int(self):
         col = Dossier.__table__.columns["size_bytes"]
         assert col.nullable is False
         assert isinstance(col.type, Integer)
 
     def test_tsa_token_is_nullable_text(self):
-        """Filled async after the TSA round-trip — initially null."""
         col = Dossier.__table__.columns["tsa_token"]
         assert col.nullable is True
         assert isinstance(col.type, Text)
@@ -70,3 +77,7 @@ class TestDossier:
         col = Dossier.__table__.columns["created_at"]
         assert col.nullable is False
         assert isinstance(col.type, DateTime)
+
+    def test_declares_unique_partial_index_for_latest_version(self):
+        index = next(idx for idx in Dossier.__table__.indexes if idx.name == "uq_dossiers_latest_per_search")
+        assert index.unique is True

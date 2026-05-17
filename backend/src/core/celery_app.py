@@ -47,6 +47,7 @@ app.conf.update(
     imports=(
         "src.queue.etl_tasks",
         "src.queue.dossier_tasks",
+        "src.orchestration.timeout_watchdog",
     ),
     **beat_conf,
 )

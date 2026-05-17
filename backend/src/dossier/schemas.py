@@ -26,6 +26,16 @@ class CreateDossierRequest(BaseModel):
     )
 
 
+class ReviseDossierRequest(BaseModel):
+    """Request body for ``POST /api/searches/{search_id}/dossiers/{dossier_id}/revise``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    justification: str = Field(min_length=1, max_length=4000)
+    excluded_evidence_ids: list[int] = Field(default_factory=list)
+    excluded_result_ids: list[int] = Field(default_factory=list)
+
+
 class DossierAcceptedResponse(BaseModel):
     """202-Accepted response shape for ``POST /api/dossiers``."""
 
@@ -40,6 +50,16 @@ class DossierAcceptedResponse(BaseModel):
     stream_url: str = Field(
         description="SSE endpoint that streams dossier lifecycle events for this search.",
     )
+
+
+class DossierRevisionAcceptedResponse(BaseModel):
+    """202-response shape for an accepted dossier revision request."""
+
+    search_id: int
+    dossier_id: int
+    revised_from_dossier_id: int
+    status_url: str
+    stream_url: str
 
 
 class DossierStatusResponse(BaseModel):

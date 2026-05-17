@@ -1,0 +1,99 @@
+minimum_pre_commit_version: "3.5.0"
+
+default_install_hook_types:
+  - pre-commit
+
+fail_fast: false
+
+repos:
+  - repo: local
+    hooks:
+      - id: block-key-material
+        name: Block PKCS12 / keystore files
+        entry: bash -c 'matches=$(git diff --cached --name-only --diff-filter=ACMR | grep -Ei "\.(pfx|p12|jks|keystore)$" || true); if [ -n "$matches" ]; then echo "Key material files cannot be committed:"; echo "$matches" | sed "s/^/  - /"; exit 1; fi'
+        language: system
+        pass_filenames: false
+
+      - id: backend-ruff-check
+        name: Backend + shared Ruff lint
+        entry: ruff check backend/ shared/ --config documentation/secops/pyproject.toml
+        language: system
+        pass_filenames: false
+        files: ^(backend/|shared/|documentation/secops/pyproject\.toml$)
+
+      - id: backend-ruff-format-check
+        name: Backend + shared Ruff format check
+        entry: ruff format --check backend/ shared/ --config documentation/secops/pyproject.toml
+        language: system
+        pass_filenames: false
+        files: ^(backend/|shared/|documentation/secops/pyproject\.toml$)
+
+      - id: backend-bandit
+        name: Backend + shared Bandit security scan
+        entry: bandit -r backend/src backend/database shared/src --severity-level medium --confidence-level medium
+        language: system
+        pass_filenames: false
+        files: ^(backend/|shared/|documentation/secops/pyproject\.toml$)
+
+      - id: backend-unit-tests
+        name: Backend unit tests
+        entry: bash -c 'cd backend && python3 -m pytest tests/unit/ -m unit'
+        language: system
+        pass_filenames: false
+        files: ^(backend/|shared/)
+
+      - id: workers-ruff-check
+        name: Workers Ruff lint
+        entry: ruff check workers/ --config documentation/secops/pyproject.toml
+        language: system
+        pass_filenames: false
+        files: ^(workers/|documentation/secops/pyproject\.toml$)
+
+      - id: workers-ruff-format-check
+        name: Workers Ruff format check
+        entry: ruff format --check workers/ --config documentation/secops/pyproject.toml
+        language: system
+        pass_filenames: false
+        files: ^(workers/|documentation/secops/pyproject\.toml$)
+
+      - id: workers-proxyclient-only
+        name: Workers scraper direct HTTP import gate
+        entry: scripts/check_workers_http_imports.sh
+        language: system
+        pass_filenames: false
+        files: ^workers/scrapers/.*\.py$
+
+      - id: workers-bandit
+        name: Workers Bandit security scan
+        entry: bandit -r workers/ --severity-level medium --confidence-level medium
+        language: system
+        pass_filenames: false
+        files: ^(workers/|documentation/secops/pyproject\.toml$)
+
+      - id: workers-unit-tests
+        name: Workers unit tests
+        entry: bash -c 'cd workers && python3 -m pytest tests/unit/ -m unit'
+        language: system
+        pass_filenames: false
+        files: ^workers/
+
+      - id: frontend-eslint
+        name: Frontend ESLint
+        entry: npm --prefix frontend run lint
+        language: system
+        pass_filenames: false
+        files: ^frontend/
+
+      - id: frontend-type-check
+        name: Frontend TypeScript type-check
+        entry: npm --prefix frontend run type-check
+        language: system
+        pass_filenames: false
+        files: ^frontend/
+
+      - id: frontend-vitest
+        name: Frontend Vitest
+        entry: npm --prefix frontend run test:run
+        language: system
+        pass_filenames: false
+        files: ^frontend/

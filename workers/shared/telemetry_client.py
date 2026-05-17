@@ -2,7 +2,7 @@
 
 Workers cannot reach Postgres directly (``scraper-net`` is internal). They
 report per-scrape outcomes to ``POST /api/internal/sources/{name}/telemetry``
-which calls the existing :func:`src.fonte.service.update_telemetria_fonte`
+which calls the existing :func:`src.source.service.update_telemetria_fonte`
 on the backend side. Every call is best-effort — a backend outage must
 never crash a worker.
 

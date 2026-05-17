@@ -12,7 +12,7 @@ class ScraperHealthItemResponse(BaseModel):
 
     Reads from the ``sources`` table (not ``scraper_health``) — the
     ``Source`` row carries the live telemetry maintained by
-    :func:`src.fonte.service.update_telemetria_fonte` after each scrape
+    :func:`src.source.service.update_telemetria_fonte` after each scrape
     attempt. ``ScraperHealth`` is the modelling-doc name for the same
     concept; the live data lives on ``Source`` per #90 / #105.
     """

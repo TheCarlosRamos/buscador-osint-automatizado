@@ -54,7 +54,7 @@ USER appuser
 
 # Default queue is ``scrapers`` (slim plugins). The headed variant overrides
 # this to ``scrapers-headed`` via WORKER_QUEUES.
-ENV WORKER_CONCURRENCY=4 \
+ENV WORKER_CONCURRENCY=2 \
     WORKER_QUEUES=scrapers \
     WORKER_LOGLEVEL=info
 

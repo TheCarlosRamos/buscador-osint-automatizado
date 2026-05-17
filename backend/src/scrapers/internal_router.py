@@ -12,7 +12,7 @@ Two endpoints:
   this once per plugin on boot so a fresh deploy materialises ``Source``
   rows for every plugin without an Alembic seed.
 - ``POST /api/internal/sources/{name}/telemetry`` — increments the
-  source's running stats via :func:`src.fonte.service.update_telemetria_fonte`.
+  source's running stats via :func:`src.source.service.update_telemetria_fonte`.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from database.models import Source
 from src.audit import record_audit
 from src.auth.dependencies import get_db
-from src.fonte.service import (
+from src.source.service import (
     SourceNotFoundError,
     update_telemetria_fonte,
 )

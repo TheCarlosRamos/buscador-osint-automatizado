@@ -14,7 +14,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
-from database.models import Dossier, Inquiry, Search, User
+from datetime import UTC, datetime
+
+from database.models import CollectionResult, Dossier, Evidence, Inquiry, Search, User
 from src.dossier import service as dossier_service
 from src.events import EventType
 from src.queue import dossier_tasks
@@ -174,6 +176,143 @@ class TestGenerateDossierHappyPath:
         dossier = stub_session.query(Dossier).filter(Dossier.search_id == search.id).first()
         assert dossier is not None
         assert dossier.status == "FINAL"
+
+
+@pytest.mark.unit
+class TestGenerateDossierRevision:
+    def test_completes_pending_revision_and_publishes_completed(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+    ) -> None:
+        search, user = _seed_search_with_user(stub_session)
+        original = Dossier(
+            search_id=search.id,
+            generated_by=user.id,
+            status="SUPERSEDED",
+            classification="PUBLIC",
+            is_latest_version=False,
+            size_bytes=10,
+            storage_path="s3://old.pdf",
+            sha256="o" * 64,
+        )
+        evidence_keep = Evidence(
+            search_id=search.id,
+            source="keep",
+            source_url="https://example.test/keep",
+            storage_path="buscas/keep",
+            sha256="1" * 64,
+            content_type="application/pdf",
+            read_only=True,
+        )
+        evidence_drop = Evidence(
+            search_id=search.id,
+            source="drop",
+            source_url="https://example.test/drop",
+            storage_path="buscas/drop",
+            sha256="2" * 64,
+            content_type="application/pdf",
+            read_only=True,
+        )
+        result_keep = CollectionResult(
+            search_id=search.id,
+            source_id=None,
+            status="success",
+            content_hash="3" * 64,
+            collected_at=datetime.now(UTC),
+        )
+        result_drop = CollectionResult(
+            search_id=search.id,
+            source_id=None,
+            status="success",
+            content_hash="4" * 64,
+            collected_at=datetime.now(UTC),
+        )
+        stub_session.add_all([original, evidence_keep, evidence_drop, result_keep, result_drop])
+        stub_session.flush()
+        revised = Dossier(
+            search_id=search.id,
+            parent_dossier_id=original.id,
+            generated_by=user.id,
+            status="DRAFT",
+            classification="PUBLIC",
+            revision_metadata={
+                "requested_by_user_id": user.id,
+                "excluded_evidence_ids": [evidence_drop.id],
+                "excluded_result_ids": [result_drop.id],
+            },
+            size_bytes=0,
+            storage_path="",
+            sha256="",
+        )
+        stub_session.add(revised)
+        stub_session.commit()
+
+        result = dossier_tasks.generate_dossier_revision(revised.id)
+
+        stub_session.refresh(revised)
+        assert revised.status == "FINAL"
+        assert revised.is_latest_version is True
+        assert revised.sha256 == "c" * 64
+        assert result == {"dossier_id": revised.id, "search_id": search.id}
+        assert len(stub_upload) == 1
+        assert stub_upload[0]["id_busca"] == search.id
+
+        completed = captured_events[-1]
+        assert completed["event_type"] == EventType.DOSSIER_GENERATION_COMPLETED
+        assert completed["dossier_id"] == revised.id
+        assert completed["details"]["parent_dossier_id"] == original.id
+
+    def test_restores_parent_when_revision_render_fails(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        search, user = _seed_search_with_user(stub_session)
+        original = Dossier(
+            search_id=search.id,
+            generated_by=user.id,
+            status="SUPERSEDED",
+            classification="PUBLIC",
+            is_latest_version=False,
+            size_bytes=10,
+            storage_path="s3://old.pdf",
+            sha256="o" * 64,
+        )
+        revised = Dossier(
+            search_id=search.id,
+            parent_dossier_id=1,
+            generated_by=user.id,
+            status="DRAFT",
+            classification="PUBLIC",
+            revision_metadata={"requested_by_user_id": user.id},
+            size_bytes=0,
+            storage_path="",
+            sha256="",
+        )
+        stub_session.add(original)
+        stub_session.flush()
+        revised.parent_dossier_id = original.id
+        stub_session.add(revised)
+        stub_session.commit()
+
+        monkeypatch.setattr(dossier_tasks, "render_dossier_pdf", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom")))
+
+        with pytest.raises(RuntimeError):
+            dossier_tasks.generate_dossier_revision(revised.id)
+
+        stub_session.refresh(original)
+        stub_session.refresh(revised)
+        assert original.status == "FINAL"
+        assert original.is_latest_version is True
+        assert revised.status == "REVOKED"
+        assert revised.is_latest_version is False
+        failed = captured_events[-1]
+        assert failed["event_type"] == EventType.DOSSIER_GENERATION_FAILED
+        assert failed["dossier_id"] == revised.id
 
 
 @pytest.mark.unit
