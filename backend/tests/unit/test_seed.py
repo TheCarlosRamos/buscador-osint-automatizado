@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from database.connection import Base
 from database.models import User
 from database.seed import SeedConfigError, seed_admin_user
+from src.auth.security import verify_password
 
 
 @pytest.fixture
@@ -45,9 +46,10 @@ class TestSeedAdminUser:
         monkeypatch.setenv("BOOTSTRAP_ADMIN_PASSWORD", "s3cure-pw")
         monkeypatch.setenv("BOOTSTRAP_ADMIN_NAME", "Test Admin")
 
-        user, created = seed_admin_user(session)
+        user, created, updated = seed_admin_user(session)
 
         assert created is True
+        assert updated is False
         assert user.email == "admin@example.com"
         assert user.role == "ADMINISTRATOR"
         assert user.status == "active"
@@ -59,13 +61,37 @@ class TestSeedAdminUser:
         monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "admin@example.com")
         monkeypatch.setenv("BOOTSTRAP_ADMIN_PASSWORD", "s3cure-pw")
 
-        first, first_created = seed_admin_user(session)
-        second, second_created = seed_admin_user(session)
+        first, first_created, first_updated = seed_admin_user(session)
+        second, second_created, second_updated = seed_admin_user(session)
 
         assert first_created is True
+        assert first_updated is False
         assert second_created is False
+        assert second_updated is False
         assert first.id == second.id
         assert session.query(User).filter(User.email == "admin@example.com").count() == 1
+
+    def test_reset_password_updates_existing_admin_when_requested(self, monkeypatch, session):
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "admin@example.com")
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_PASSWORD", "old-password")
+
+        first, first_created, first_updated = seed_admin_user(session)
+
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_PASSWORD", "new-password")
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_NAME", "Updated Admin")
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_RESET_PASSWORD", "true")
+
+        second, second_created, second_updated = seed_admin_user(session)
+
+        assert first_created is True
+        assert first_updated is False
+        assert second_created is False
+        assert second_updated is True
+        assert first.id == second.id
+        assert second.name == "Updated Admin"
+        assert second.role == "ADMINISTRATOR"
+        assert second.status == "active"
+        assert verify_password("new-password", second.password_hash) is True
 
     def test_missing_email_raises_config_error(self, monkeypatch, session):
         monkeypatch.delenv("BOOTSTRAP_ADMIN_EMAIL", raising=False)

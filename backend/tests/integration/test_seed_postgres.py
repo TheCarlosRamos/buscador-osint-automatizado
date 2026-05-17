@@ -63,16 +63,18 @@ class TestSeedAdminUserAgainstPostgres:
         monkeypatch.setenv("BOOTSTRAP_ADMIN_NAME", "Postgres Seed Test")
 
         try:
-            user, created = seed_admin_user(session)
+            user, created, updated = seed_admin_user(session)
             assert created is True
+            assert updated is False
             assert user.role == "ADMINISTRATOR"
             assert user.status == "active"
             assert user.password_hash.startswith("$2")  # bcrypt prefix
             assert user.created_at is not None  # server default fired
 
             # Second invocation: idempotent no-op.
-            user_again, created_again = seed_admin_user(session)
+            user_again, created_again, updated_again = seed_admin_user(session)
             assert created_again is False
+            assert updated_again is False
             assert user_again.id == user.id
             assert session.query(User).filter(User.email == unique_admin_email).count() == 1
         finally:

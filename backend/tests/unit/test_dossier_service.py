@@ -389,6 +389,17 @@ class TestPrepararDadosParaRelatorio:
 
         report = preparar_dados_para_relatorio(db, search.id)
         assert report["sources"] == [{"id": source.id, "name": "receita", "status": "success"}]
+        assert report["source_results"] == [
+            {
+                "id": cr.id,
+                "source": "receita",
+                "status": "success",
+                "raw_data": {},
+                "content_hash": "0" * 64,
+                "size_bytes": 0,
+                "collected_at": cr.collected_at,
+            }
+        ]
 
 
 @pytest.mark.unit

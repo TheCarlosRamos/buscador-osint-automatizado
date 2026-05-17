@@ -78,6 +78,7 @@ def _baseline_data(**overrides: Any) -> dict[str, Any]:
             {"id": 1, "name": "dodf", "status": "success"},
             {"id": 2, "name": "jusbrasil", "status": "success"},
         ],
+        "source_results": [],
         "persons": [
             {
                 "id": 500,
@@ -230,6 +231,32 @@ class TestRendererEdgeCases:
         out = render_dossier_pdf(data, fetch_bytes=lambda _path: b"")
         text = _extract_text(out)
         assert "Sem evidências consolidadas" in text or "Nenhuma fonte com resultados consolidados" in text
+
+    def test_renders_textual_source_results_without_binary_evidence(self) -> None:
+        data = _baseline_data()
+        data["evidences"] = []
+        data["sources"] = [{"id": 1, "name": "dou", "status": "consolidated"}]
+        data["source_results"] = [
+            {
+                "id": 77,
+                "source": "dou",
+                "status": "consolidated",
+                "raw_data": {
+                    "title": "Portaria nº 123/2026 - Referente a Joao Silva",
+                    "url": "https://www.in.gov.br/web/dou/-/portaria-123",
+                    "tipo": "diario_oficial",
+                    "data": "02/04/2026",
+                },
+                "content_hash": "c" * 64,
+                "size_bytes": 180,
+                "collected_at": datetime(2026, 5, 1, 12, 20, 0, tzinfo=UTC),
+            }
+        ]
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: b"")
+        text = _extract_text(out)
+        assert "Portaria nº 123/2026" in text
+        assert "diario_oficial" in text
+        assert "Sem evidências binárias consolidadas" in text
 
     def test_renders_when_inquiry_and_agent_are_none(self) -> None:
         data = _baseline_data()

@@ -8,16 +8,18 @@ Object Lock fallback is enabled (issue seen in local Docker Compose runs).
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 
 import structlog
-
 from storage.client import get_s3_client
 from storage.services import NOME_DO_BUCKET
 
 logger = structlog.get_logger(__name__)
 
 _DEFAULT_EXPORTS_BUCKET = "osint-exports"
+_DEFAULT_BOOTSTRAP_RETRIES = 10
+_DEFAULT_BOOTSTRAP_RETRY_DELAY_SECONDS = 2.0
 
 
 def _bucket_exists(s3: Any, bucket: str) -> bool:
@@ -45,16 +47,46 @@ def _create_bucket(s3: Any, bucket: str) -> None:
         raise
 
 
+def _is_transient_connection_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return (
+        "could not connect to the endpoint url" in msg
+        or "failed to establish a new connection" in msg
+        or "connection refused" in msg
+        or "endpointconnectionerror" in msg
+    )
+
+
 def ensure_buckets(*, s3: Any | None = None) -> list[str]:
     """Create application buckets when missing. Idempotent."""
     client = s3 or get_s3_client()
     exports_bucket = os.environ.get("EXPORTS_BUCKET", _DEFAULT_EXPORTS_BUCKET).strip() or _DEFAULT_EXPORTS_BUCKET
     targets = [NOME_DO_BUCKET, exports_bucket]
-    ensured: list[str] = []
-    for bucket in targets:
-        if _bucket_exists(client, bucket):
-            logger.debug("storage_bucket_exists", bucket=bucket)
-        else:
-            _create_bucket(client, bucket)
-        ensured.append(bucket)
-    return ensured
+    retries = int(os.environ.get("STORAGE_BOOTSTRAP_RETRIES", _DEFAULT_BOOTSTRAP_RETRIES))
+    delay_seconds = float(
+        os.environ.get("STORAGE_BOOTSTRAP_RETRY_DELAY_SECONDS", _DEFAULT_BOOTSTRAP_RETRY_DELAY_SECONDS)
+    )
+
+    for attempt in range(1, retries + 1):
+        ensured: list[str] = []
+        try:
+            for bucket in targets:
+                if _bucket_exists(client, bucket):
+                    logger.debug("storage_bucket_exists", bucket=bucket)
+                else:
+                    _create_bucket(client, bucket)
+                ensured.append(bucket)
+            return ensured
+        except Exception as exc:  # noqa: BLE001
+            if attempt >= retries or not _is_transient_connection_error(exc):
+                raise
+            logger.warning(
+                "storage_bootstrap_retrying",
+                attempt=attempt,
+                retries=retries,
+                delay_seconds=delay_seconds,
+                error=str(exc),
+            )
+            time.sleep(delay_seconds)
+
+    return []

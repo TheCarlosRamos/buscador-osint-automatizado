@@ -13,30 +13,32 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import json
 import os
 import sys
 from datetime import UTC, datetime
 from typing import Any
 
-import structlog
 import redis as redis_lib
+import structlog
 from celery import chain
 from pydantic import ValidationError
-from sqlalchemy import insert, update
+from sqlalchemy import insert, select, update
 from storage.services import fazer_upload_evidencia
 
 from database.connection import SessionLocal
-from database.models import Evidence, EvidencePerson
+from database.models import CollectionResult, Evidence, EvidencePerson, Source
 from src.audit.service import record_audit
 from src.collection.service import persist_evidencia
-from src.core.config import RedisSettings
 from src.core.celery_app import app
+from src.core.config import RedisSettings
 from src.etl import confidence, dedupe, entities, minimize, normalize
 from src.etl.schemas import ScraperResult
 from src.events import EventType, publish_event
 from src.events.kafka import KafkaEventPublisher
-from src.persons.service import process_person
 from src.orchestration.service import maybe_mark_search_completed
+from src.persons.service import process_person
 from src.queue.etl_base import BaseETLTask
 from src.queue.monitoring import EVIDENCE_PERSON_LINK_TOTAL
 from src.rag.services.ingestion.etl_adapter import build_rag_scrap_from_etl_state, rag_alvo_id
@@ -115,6 +117,62 @@ def _audit(state: dict[str, Any], action: str, payload: dict[str, Any]) -> None:
             "at": datetime.now(UTC).isoformat(),
         }
     )
+
+
+def _parse_scraped_at(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+        except ValueError:
+            pass
+    return datetime.now(UTC)
+
+
+def _persist_collection_result(session, state: dict[str, Any]) -> int:
+    """Persist one durable textual result for a ScraperResult.
+
+    Binary media becomes ``Evidence`` below. The structured raw payload also
+    needs a durable home so generated dossiers can include sources that found
+    results but did not produce screenshots/downloads.
+    """
+    raw_payload = dict(state.get("raw_payload") or {})
+    canonical = json.dumps(raw_payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    source_name = str(state.get("source") or "")
+    source_id = None
+    if source_name:
+        source_id = session.execute(select(Source.id).where(Source.name == source_name)).scalar_one_or_none()
+
+    row = CollectionResult(
+        search_id=state["search_id"],
+        source_id=source_id,
+        status="consolidated",
+        raw_data=raw_payload,
+        size_bytes=len(canonical),
+        content_hash=hashlib.sha256(canonical).hexdigest(),
+        attempts=1,
+        collected_at=_parse_scraped_at(state.get("scraped_at")),
+    )
+    session.add(row)
+    session.flush()
+    record_audit(
+        session,
+        actor="system:etl",
+        action="collection.persist_scraper_result",
+        target_table="collection_results",
+        target_id=row.id,
+        ip=None,
+        user_agent=None,
+        details={
+            "search_id": state["search_id"],
+            "source": source_name,
+            "content_hash": row.content_hash,
+            "size_bytes": row.size_bytes,
+        },
+    )
+    return row.id
 
 
 @app.task(base=BaseETLTask, name="src.queue.etl.extract", bind=True)
@@ -259,18 +317,32 @@ def transform_entities(self, state: dict[str, Any]) -> dict[str, Any]:
         }
 
     persons = state.get("persons") or []
-    if not persons and (found["phones"] or found["emails"]):
-        persons.append(
-            {
-                "full_name": "",
-                "name_dedup_key": "",
-                "aliases": [],
-                "phones": [],
-                "emails": [],
-                "addresses": [],
-                "extras": {},
-            }
-        )
+    if not persons:
+        if found["persons"]:
+            persons.extend(
+                {
+                    "full_name": name,
+                    "name_dedup_key": "",
+                    "aliases": [],
+                    "phones": [],
+                    "emails": [],
+                    "addresses": [],
+                    "extras": {"extracted_by": "ner"},
+                }
+                for name in found["persons"]
+            )
+        elif found["phones"] or found["emails"]:
+            persons.append(
+                {
+                    "full_name": "",
+                    "name_dedup_key": "",
+                    "aliases": [],
+                    "phones": [],
+                    "emails": [],
+                    "addresses": [],
+                    "extras": {},
+                }
+            )
 
     if persons:
         target = persons[0]
@@ -339,6 +411,7 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
     try:
         search_id = state["search_id"]
         publisher = _get_publisher()
+        collection_result_id = _persist_collection_result(session, state)
         evidence_ids: list[int] = []
         for ref in state.get("evidence_refs", []):
             # ``extract`` already uploaded the bytes via fazer_upload_evidencia
@@ -450,7 +523,11 @@ def load(self, state: dict[str, Any]) -> dict[str, Any]:
             target_id=search_id,
             ip=None,
             user_agent=None,
-            details={"evidence_ids": evidence_ids, "person_ids": person_ids},
+            details={
+                "collection_result_id": collection_result_id,
+                "evidence_ids": evidence_ids,
+                "person_ids": person_ids,
+            },
         )
         rag_scrap = build_rag_scrap_from_etl_state(state, evidence_ids=evidence_ids, person_ids=person_ids)
         rag_scraps = [rag_scrap] if rag_scrap is not None else []

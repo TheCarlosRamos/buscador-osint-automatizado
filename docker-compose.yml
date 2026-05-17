@@ -56,18 +56,23 @@ services:
       CELERY_RESULT_BACKEND: redis://redis:6379/0
       QDRANT_HOST: ${QDRANT_HOST:-qdrant}
       QDRANT_PORT: ${QDRANT_PORT:-6333}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-llama3.1:8b}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
+      LLM_NUM_PREDICT: ${LLM_NUM_PREDICT:-384}
+      LLM_POST_EXPLANATION_LIMIT: ${LLM_POST_EXPLANATION_LIMIT:-5}
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_INTERNAL_BOOTSTRAP_SERVERS:-kafka:29092}
       VAULT_ENABLED: ${VAULT_ENABLED:-false}
       VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
       VAULT_TOKEN: ${VAULT_TOKEN:-dev-only-token}
-      AUTH_JWT_SECRET_KEY: ${AUTH_JWT_SECRET_KEY:-dev-only-secret}
+      AUTH_JWT_SECRET_KEY: ${AUTH_JWT_SECRET_KEY:-change-me-dev-only-32-bytes-minimum}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@example.com}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-ChangeMeDev123!}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-change-me}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-change-me}
       AWS_REGION: ${AWS_REGION:-us-east-1}
-      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://seaweedfs:8333}
+      S3_ENDPOINT_URL: ${S3_INTERNAL_ENDPOINT_URL:-http://seaweedfs:8333}
       S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:8333}
       SIEM_TRANSPORT: ${SIEM_TRANSPORT:-noop}
       SIEM_WEBHOOK_URL: ${SIEM_WEBHOOK_URL:-}
@@ -120,6 +125,11 @@ services:
       CELERY_RESULT_BACKEND: redis://redis:6379/0
       QDRANT_HOST: ${QDRANT_HOST:-qdrant}
       QDRANT_PORT: ${QDRANT_PORT:-6333}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-llama3.1:8b}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
+      LLM_NUM_PREDICT: ${LLM_NUM_PREDICT:-384}
+      LLM_POST_EXPLANATION_LIMIT: ${LLM_POST_EXPLANATION_LIMIT:-5}
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_INTERNAL_BOOTSTRAP_SERVERS:-kafka:29092}
       VAULT_ENABLED: ${VAULT_ENABLED:-false}
       VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
@@ -127,7 +137,7 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-change-me}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-change-me}
       AWS_REGION: ${AWS_REGION:-us-east-1}
-      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://seaweedfs:8333}
+      S3_ENDPOINT_URL: ${S3_INTERNAL_ENDPOINT_URL:-http://seaweedfs:8333}
       S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:8333}
       EXPORTS_BUCKET: ${EXPORTS_BUCKET:-osint-exports}
       SIEM_TRANSPORT: ${SIEM_TRANSPORT:-noop}
@@ -161,6 +171,8 @@ services:
         condition: service_healthy
       backend:
         condition: service_healthy
+      seaweedfs:
+        condition: service_started
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: ${POSTGRES_PORT:-5432}
@@ -181,6 +193,8 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-change-me}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-change-me}
       AWS_REGION: ${AWS_REGION:-us-east-1}
+      S3_ENDPOINT_URL: ${S3_INTERNAL_ENDPOINT_URL:-http://seaweedfs:8333}
+      S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:8333}
       EXPORTS_BUCKET: ${EXPORTS_BUCKET:-osint-exports}
       SIEM_TRANSPORT: ${SIEM_TRANSPORT:-noop}
       WORKER_API_KEY: ${WORKER_API_KEY:-dev-only-worker-key}

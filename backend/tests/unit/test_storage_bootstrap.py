@@ -5,7 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-
+from storage import bootstrap
 from storage.bootstrap import ensure_buckets
 
 
@@ -33,3 +33,18 @@ class TestEnsureBuckets:
         s3.create_bucket.side_effect = Exception("BucketAlreadyOwnedByYou: ...")
         ensure_buckets(s3=s3)
         s3.create_bucket.assert_called_once()
+
+    def test_retries_transient_connection_refused(self, monkeypatch):
+        s3 = MagicMock()
+        s3.head_bucket.side_effect = [
+            Exception("Connection refused"),
+            None,
+            None,
+        ]
+        sleep = MagicMock()
+        monkeypatch.setattr(bootstrap.time, "sleep", sleep)
+
+        result = ensure_buckets(s3=s3)
+
+        assert result == ["bucket-evidencias-pcdf", "osint-exports"]
+        sleep.assert_called_once_with(2.0)

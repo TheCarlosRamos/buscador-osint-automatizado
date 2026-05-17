@@ -4,11 +4,13 @@ COMPOSE ?= docker compose
 FRONTEND_DIR := frontend
 BACKEND_DIR := backend
 WORKERS_DIR := workers
+RAG_SERVICES_DIR := backend/rag_services
+RAG_COMPOSE ?= $(COMPOSE) --project-directory $(RAG_SERVICES_DIR) -p buscador-rag -f $(RAG_SERVICES_DIR)/docker-compose.yml
 
 .DEFAULT_GOAL := help
 
 .PHONY: help check-tools setup-env setup install-frontend build up up-headed up-vault down restart reset \
-	logs logs-backend logs-frontend ps status health smoke test-user \
+	logs logs-backend logs-frontend ps status health smoke seed-admin test-user \
 	test test-backend test-workers test-frontend test-e2e lint lint-python lint-frontend format format-check
 
 help: ## Mostra os comandos disponiveis
@@ -32,6 +34,13 @@ check-tools: ## Verifica Docker, Node/npm e Python
 setup-env: ## Cria .env local a partir dos exemplos, sem sobrescrever
 	@test -f .env || cp .env.example .env
 	@test -f $(FRONTEND_DIR)/.env || cp $(FRONTEND_DIR)/.env.example $(FRONTEND_DIR)/.env
+	@test -f $(RAG_SERVICES_DIR)/.env || cp $(RAG_SERVICES_DIR)/.env.example $(RAG_SERVICES_DIR)/.env
+	@if grep -qx 'AUTH_JWT_SECRET_KEY=change-me-dev-only' .env; then \
+		tmpfile=$$(mktemp); \
+		sed 's/^AUTH_JWT_SECRET_KEY=change-me-dev-only$$/AUTH_JWT_SECRET_KEY=change-me-dev-only-32-bytes-minimum/' .env > "$$tmpfile"; \
+		mv "$$tmpfile" .env; \
+		echo "AUTH_JWT_SECRET_KEY dev atualizado para tamanho minimo de 32 bytes."; \
+	fi
 	@echo "Arquivos .env prontos."
 
 setup: check-tools setup-env install-frontend ## Prepara ambiente local do mac
@@ -58,11 +67,13 @@ up-vault: setup-env ## Sobe o stack incluindo Vault dev
 
 down: ## Para os containers, preservando volumes
 	$(COMPOSE) down
+	$(RAG_COMPOSE) down
 
 restart: down up ## Reinicia o stack principal
 
 reset: ## Para tudo e remove volumes locais de banco/cache/storage
 	$(COMPOSE) down -v --remove-orphans
+	$(RAG_COMPOSE) down -v --remove-orphans
 
 logs: ## Acompanha logs de todos os servicos
 	$(COMPOSE) logs -f --tail=200
@@ -77,6 +88,7 @@ ps: status ## Alias para status
 
 status: ## Lista containers e estado dos servicos
 	$(COMPOSE) ps
+	$(RAG_COMPOSE) ps
 
 health: ## Aguarda backend e frontend responderem
 	@printf "Aguardando backend em http://localhost:8000/health"
@@ -112,16 +124,24 @@ smoke: ## Faz checagens HTTP rapidas no stack em execucao
 	@$(COMPOSE) ps
 	@echo "Smoke test OK."
 
-test-user: setup-env ## Sobe tudo sem mocks e imprime URLs para teste manual de usuario
+seed-admin: ## Garante o admin dev e redefine a senha conforme .env
+	$(COMPOSE) exec -T -e BOOTSTRAP_ADMIN_RESET_PASSWORD=true backend python -m database.seed
+
+test-user: setup-env ## Sobe tudo sem mocks, incluindo servicos RAG, e imprime URLs para teste manual de usuario
+	$(RAG_COMPOSE) up -d
 	VITE_USE_MOCK_API=false VITE_MOCK_API_DELAY_MS=0 $(COMPOSE) up --build -d
 	@$(COMPOSE) run --rm kafka-init
 	@$(MAKE) --no-print-directory health
+	@$(MAKE) --no-print-directory seed-admin
 	@$(MAKE) --no-print-directory smoke
 	@printf "\nAmbiente pronto para teste de usuario.\n"
 	@printf "  Modo mock: DESLIGADO (VITE_USE_MOCK_API=false)\n"
 	@printf "  Frontend: https://localhost:8443 ou http://localhost:8080\n"
 	@printf "  Backend:  http://localhost:8000\n"
 	@printf "  Docs API: http://localhost:8000/docs\n"
+	@printf "  RAG Qdrant: http://localhost:16333\n"
+	@printf "  RAG Ollama: http://localhost:11434\n"
+	@printf "  RAG SeaweedFS: http://localhost:18333\n"
 	@printf "  Admin dev: admin@example.com / ChangeMeDev123!\n\n"
 	@printf "Para acompanhar erros durante o teste: make logs\n"
 
