@@ -176,10 +176,13 @@ services:
       - "8200:8200"
     networks: [default, scraper-net]
     healthcheck:
-      test: ["CMD", "vault", "status"]
+      # Dev server listens on HTTP; the Vault CLI defaults to https://127.0.0.1:8200
+      # and would never pass the check without an explicit -address.
+      test: ["CMD", "vault", "status", "-address=http://127.0.0.1:8200"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 15s
 
   # NOTE: there is intentionally no in-tree proxy container. The current
   # path is the contracted residential static IP via proxy-cheap (#198) —
@@ -272,7 +275,11 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server ${KAFKA_BOOTSTRAP_SERVERS:-localhost:9092} --list >/dev/null 2>&1"]
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/kafka/bin/kafka-topics.sh --bootstrap-server ${KAFKA_BOOTSTRAP_SERVERS:-localhost:9092} --list >/dev/null 2>&1",
+        ]
       interval: 10s
       timeout: 10s
       retries: 10

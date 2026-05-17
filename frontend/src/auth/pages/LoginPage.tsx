@@ -74,7 +74,7 @@ export function LoginPage() {
         <div className="auth-card__brand">
           <img src={brasaoPCDF} alt="Brasão PCDF" className="auth-card__logo" />
           <p className="auth-card__eyebrow">CORF / PCDF</p>
-          <h1 className="auth-card__title">DIFRAUDES</h1>
+          <h1 className="auth-card__title">Difraudes</h1>
           <p className="auth-card__subtitle">
             Acesse com suas credenciais institucionais.
           </p>
