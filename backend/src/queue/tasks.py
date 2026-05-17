@@ -186,12 +186,12 @@ def dispatch_pending_emails() -> dict[str, int]:
     """Drain the email-notification outbox (#215).
 
     Runs every 30s via Beat. Thin Celery wrapper around
-    :func:`src.notificacao.dispatcher.dispatch_pending_emails_session`.
+    :func:`src.notification.dispatcher.dispatch_pending_emails_session`.
     Per-row commits are handled inside the session helper so a single
     bad recipient doesn't block the rest of the batch.
     """
     from database.connection import SessionLocal  # noqa: PLC0415
-    from src.notificacao.dispatcher import (  # noqa: PLC0415
+    from src.notification.dispatcher import (  # noqa: PLC0415
         build_transport,
         dispatch_pending_emails_session,
         resolve_smtp_credentials,

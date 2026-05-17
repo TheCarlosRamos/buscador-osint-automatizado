@@ -19,7 +19,7 @@ the slow-burn "60% success" degradation that 3-in-a-row would miss.
 
 NOT NULL with a server-side default of 0 backfills existing rows
 correctly (a source with no recent failure history starts at 0). The
-writer in :func:`src.fonte.service.update_telemetria_fonte`
+writer in :func:`src.source.service.update_telemetria_fonte`
 increments on failure and resets to 0 on success.
 
 Revision ID: 0028_source_consecutive_failures

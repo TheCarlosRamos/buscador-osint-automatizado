@@ -26,7 +26,6 @@ COPY backend/src ./src
 RUN python -m pip install --upgrade pip \
  && python -m pip install /shared \
  && python -m pip install . \
- && python -m pip install "uvicorn[standard]>=0.30.0" "alembic>=1.13.0" \
  && python -m spacy download pt_core_news_sm
 
 
@@ -51,11 +50,17 @@ RUN apt-get update \
         gnupg \
         gosu \
         lsb-release \
- && curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_amd64.deb" \
-        -o /tmp/wazuh-agent.deb \
- && WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='fastapi' \
-        dpkg -i /tmp/wazuh-agent.deb \
- && rm -f /tmp/wazuh-agent.deb \
+ && ARCH="$(dpkg --print-architecture)" \
+ && case "$$ARCH" in \
+      amd64|arm64) \
+        curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_$$ARCH.deb" \
+          -o /tmp/wazuh-agent.deb \
+        && WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='fastapi' \
+          dpkg -i /tmp/wazuh-agent.deb \
+        && rm -f /tmp/wazuh-agent.deb ;; \
+      *) \
+        echo "Skipping Wazuh agent on unsupported arch: $$ARCH" ;; \
+    esac \
  && apt-get purge -y --auto-remove gnupg \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system osint \

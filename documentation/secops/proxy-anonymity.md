@@ -148,11 +148,12 @@ code changes.
 
 ## Concurrency tuning for a single-IP pool
 
-`WORKER_CONCURRENCY` defaulted to 4 when the pool had 10 rotating exits
-— each worker had a different fingerprint. With one residential IP, four
-parallel workers all share the same fingerprint and ban risk compounds.
-Recommend `WORKER_CONCURRENCY=2` until per-domain rate-limits are
-modelled. (Tracked separately as a follow-up issue.)
+`WORKER_CONCURRENCY` used to default to 4 when the pool had 10 rotating
+exits — each worker had a different fingerprint. With one residential
+IP, four parallel workers all share the same fingerprint and ban risk
+compounds. The default is now `WORKER_CONCURRENCY=2`; keep the env var
+override in place so operators can scale back up if the residential pool
+grows beyond one exit IP in the future.
 
 ## Tech debt registered
 
@@ -163,7 +164,6 @@ modelled. (Tracked separately as a follow-up issue.)
 | #204  | CI grep gate forbidding direct `requests`/`httpx` imports in `workers/scrapers/`. |
 | #206  | Live demo: validate proxy-cheap residential IP via Instagram + Facebook.    |
 | #207  | Per-domain delay multipliers (Instagram/Facebook may want longer delays).   |
-| #208  | Lower default `WORKER_CONCURRENCY` for single-IP pool.                       |
 
 ## Why not in-tree (Tor or self-hosted)
 

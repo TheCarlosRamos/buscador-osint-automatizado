@@ -35,7 +35,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -44,7 +44,7 @@ from src.audit import record_audit
 from src.dossier import preparar_dados_para_relatorio
 from src.events import EventType, publish_event
 from src.events.kafka import KafkaEventPublisher
-from src.investigacao import create_busca
+from src.investigation import create_busca
 from src.orchestration.rate_limiter import (
     ConcurrencyRateLimiter,
     RateLimitExceeded,
@@ -210,7 +210,7 @@ def start_search(
                 # known to them), the procedural inquiry code, and a
                 # frontend-relative path. NO CPF, NO search criteria,
                 # NO personal data sourced from this dispatch.
-                from src.notificacao import create_notificacao  # noqa: PLC0415
+                from src.notification import create_notificacao  # noqa: PLC0415
 
                 create_notificacao(
                     db,
@@ -878,7 +878,11 @@ def list_searches(
         select(Search, Inquiry, User.name, Dossier.id)
         .join(Inquiry, Inquiry.id == Search.inquiry_id, isouter=True)
         .join(User, User.id == Search.created_by, isouter=True)
-        .join(Dossier, Dossier.search_id == Search.id, isouter=True)
+        .join(
+            Dossier,
+            and_(Dossier.search_id == Search.id, Dossier.is_latest_version.is_(True)),
+            isouter=True,
+        )
         .where(*where_clauses)
         .order_by(order, Search.id.desc())
         .limit(page_size)

@@ -21,12 +21,16 @@ from typing import Any
 import structlog
 
 from database.connection import SessionLocal
+from database.models import Dossier
 from src.core.celery_app import app
 from src.dossier.pdf_renderer import render_dossier_pdf
 from src.dossier.service import (
     DossierAlreadyExistsError,
     DossierError,
+    UnknownDossierError,
+    attach_generated_pdf_to_dossier,
     create_dossier,
+    get_revision_filters,
     preparar_dados_para_relatorio,
 )
 from src.events import EventType, publish_event
@@ -155,6 +159,79 @@ def generate_dossier(
         session.close()
 
 
+@app.task(
+    name="src.queue.dossier.generate_dossier_revision",
+    bind=True,
+    autoretry_for=(),
+)
+def generate_dossier_revision(self, dossier_id: int) -> dict[str, Any]:
+    """Build the PDF bytes for a pre-created dossier revision row."""
+    publisher = _get_publisher()
+    session = SessionLocal()
+    try:
+        dossier = session.get(Dossier, dossier_id)
+        if dossier is None:
+            raise UnknownDossierError(f"dossier id={dossier_id} not found")
+
+        excluded_evidence_ids, excluded_result_ids = get_revision_filters(dossier)
+        data = preparar_dados_para_relatorio(
+            session,
+            dossier.search_id,
+            excluded_evidence_ids=excluded_evidence_ids,
+            excluded_result_ids=excluded_result_ids,
+        )
+        pdf_bytes = render_dossier_pdf(data)
+
+        attach_generated_pdf_to_dossier(session, dossier=dossier, arquivo_bytes=pdf_bytes)
+        dossier.status = "FINAL"
+        session.flush()
+        session.commit()
+
+        requested_by_user_id = _requested_by_user_id(dossier)
+        publish_event(
+            publisher,
+            event_type=EventType.DOSSIER_GENERATION_COMPLETED,
+            search_id=dossier.search_id,
+            dossier_id=dossier.id,
+            user_id=requested_by_user_id,
+            details={
+                "classification": dossier.classification,
+                "size_bytes": dossier.size_bytes,
+                "sha256": dossier.sha256,
+                "parent_dossier_id": dossier.parent_dossier_id,
+            },
+        )
+        return {"dossier_id": dossier.id, "search_id": dossier.search_id}
+
+    except DossierError as exc:
+        session.rollback()
+        search_id, requested_by_user_id = _restore_revision_parent(session, dossier_id)
+        publish_event(
+            publisher,
+            event_type=EventType.DOSSIER_GENERATION_FAILED,
+            search_id=search_id,
+            dossier_id=dossier_id,
+            user_id=requested_by_user_id,
+            details={"error": str(exc), "type": type(exc).__name__},
+        )
+        raise
+    except Exception as exc:
+        session.rollback()
+        search_id, requested_by_user_id = _restore_revision_parent(session, dossier_id)
+        logger.exception("dossier_revision_task_unexpected_failure", dossier_id=dossier_id)
+        publish_event(
+            publisher,
+            event_type=EventType.DOSSIER_GENERATION_FAILED,
+            search_id=search_id,
+            dossier_id=dossier_id,
+            user_id=requested_by_user_id,
+            details={"error": str(exc)[:512], "type": type(exc).__name__},
+        )
+        raise
+    finally:
+        session.close()
+
+
 def _mark_existing_dossier_revoked(session, search_id: int) -> None:
     """Best-effort transition to REVOKED on the failure path.
 
@@ -166,12 +243,47 @@ def _mark_existing_dossier_revoked(session, search_id: int) -> None:
     it. Swallow any error — the FAILED event is the source of truth for
     SSE consumers.
     """
-    from database.models import Dossier  # noqa: PLC0415
-
     try:
-        existing = session.query(Dossier).filter(Dossier.search_id == search_id).first()
+        existing = (
+            session.query(Dossier)
+            .filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True))
+            .first()
+        )
         if existing is not None and existing.status == "DRAFT":
             existing.status = "REVOKED"
             session.commit()
     except Exception as exc:  # noqa: BLE001
         logger.warning("dossier_status_revoked_transition_failed", search_id=search_id, error=str(exc))
+
+
+def _restore_revision_parent(session, dossier_id: int) -> tuple[int | None, int | None]:
+    """Best-effort rollback to the previous latest dossier after revision failure."""
+    try:
+        dossier = session.get(Dossier, dossier_id)
+        if dossier is None:
+            return None, None
+
+        requested_by_user_id = _requested_by_user_id(dossier)
+        search_id = dossier.search_id
+        parent_id = dossier.parent_dossier_id
+
+        dossier.status = "REVOKED"
+        dossier.is_latest_version = False
+
+        if parent_id is not None:
+            parent = session.get(Dossier, parent_id)
+            if parent is not None:
+                parent.status = "FINAL"
+                parent.is_latest_version = True
+
+        session.commit()
+        return search_id, requested_by_user_id
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("dossier_revision_parent_restore_failed", dossier_id=dossier_id, error=str(exc))
+        return None, None
+
+
+def _requested_by_user_id(dossier: Dossier) -> int | None:
+    metadata = dossier.revision_metadata or {}
+    raw = metadata.get("requested_by_user_id")
+    return int(raw) if raw is not None else dossier.generated_by
