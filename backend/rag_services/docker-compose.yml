@@ -2,7 +2,7 @@ services:
   qdrant:
     image: qdrant/qdrant:latest
     ports:
-      - "6333:6333"
+      - "${RAG_QDRANT_PORT:-16333}:6333"
     volumes:
       - qdrant-data:/qdrant/storage
     healthcheck:
@@ -30,7 +30,7 @@ services:
   ollama:
     image: ollama/ollama:latest
     ports:
-      - "11434:11434"
+      - "${RAG_OLLAMA_PORT:-11434}:11434"
     volumes:
       - ollama-data:/root/.ollama
     entrypoint: ["/bin/sh", "-c"]
@@ -51,8 +51,8 @@ services:
   seaweedfs:
     image: chrislusf/seaweedfs:latest
     ports:
-      - "127.0.0.1:8333:8333"
-      - "127.0.0.1:9333:9333"
+      - "${RAG_SEAWEEDFS_S3_PORT:-18333}:8333"
+      - "${RAG_SEAWEEDFS_MASTER_PORT:-19333}:9333"
     command: "server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json"
     volumes:
       - seaweedfs-data:/data

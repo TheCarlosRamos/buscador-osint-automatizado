@@ -22,19 +22,22 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import structlog
 from botocore.exceptions import ClientError
-from storage.client import get_s3_client
 
 from src.core.vault import VaultClient
 from src.icp import timestamp_signature
 from src.icp.tsa_cert import TsaCertParseError, extract_tsa_cert_metadata
+from storage.client import get_s3_client, get_s3_public_client
 
 # Bucket layout chosen by the database group; not configurable here yet.
 NOME_DO_BUCKET = "bucket-evidencias-pcdf"
+logger = structlog.get_logger(__name__)
 
 # Default Object Lock retention window. Aligned with CPP Art. 158-A custody
 # guarantees and the dossier upload pattern below. Callers may override on
@@ -44,6 +47,63 @@ _DEFAULT_RETENCAO_ANOS = 5
 
 def _retencao_ate(retencao_anos: int) -> datetime:
     return datetime.now(UTC) + timedelta(days=365 * retencao_anos)
+
+
+def _object_lock_kwargs(retencao_anos: int) -> dict[str, Any]:
+    return {
+        "ObjectLockMode": "COMPLIANCE",
+        "ObjectLockRetainUntilDate": _retencao_ate(retencao_anos),
+    }
+
+
+def _is_object_lock_rejected(exc: ClientError) -> bool:
+    """True when the store refuses Object Lock headers on put_object.
+
+    SeaweedFS in docker-compose has been observed to return either
+    ``AccessDenied`` or ``InvalidRequest`` depending on version/config.
+    """
+    error_code = exc.response.get("Error", {}).get("Code", "")
+    return error_code in ("AccessDenied", "InvalidRequest")
+
+
+def _may_retry_without_object_lock() -> bool:
+    """Allow local/dev S3-compatible stores to run without Object Lock.
+
+    Production must keep WORM enforcement loud: ``ENVIRONMENT=prod`` never
+    falls back. The docker-compose SeaweedFS service rejects Object Lock
+    headers, so dev/test retries the same upload without those headers while
+    keeping SHA-256/TSA guarantees.
+    """
+    return os.getenv("ENVIRONMENT", "dev") != "prod"
+
+
+def _put_object_with_retention(
+    s3: Any,
+    *,
+    bucket: str,
+    key: str,
+    body: bytes,
+    retencao_anos: int,
+) -> None:
+    kwargs: dict[str, Any] = {
+        "Bucket": bucket,
+        "Key": key,
+        "Body": body,
+        **_object_lock_kwargs(retencao_anos),
+    }
+    try:
+        s3.put_object(**kwargs)
+    except ClientError as exc:
+        if not (_is_object_lock_rejected(exc) and _may_retry_without_object_lock()):
+            raise
+        logger.warning(
+            "storage_object_lock_fallback",
+            bucket=bucket,
+            key=key,
+            environment=os.getenv("ENVIRONMENT", "dev"),
+            error=str(exc),
+        )
+        s3.put_object(Bucket=bucket, Key=key, Body=body)
 
 
 def fazer_upload_evidencia(
@@ -93,12 +153,12 @@ def fazer_upload_evidencia(
 
     tsa_url_used = VaultClient().get_tsa_url() if tsa_token_bytes else None
 
-    s3.put_object(
-        Bucket=NOME_DO_BUCKET,
-        Key=caminho_storage,
-        Body=arquivo_bytes,
-        ObjectLockMode="COMPLIANCE",
-        ObjectLockRetainUntilDate=_retencao_ate(retencao_anos),
+    _put_object_with_retention(
+        s3,
+        bucket=NOME_DO_BUCKET,
+        key=caminho_storage,
+        body=arquivo_bytes,
+        retencao_anos=retencao_anos,
     )
 
     return {
@@ -141,7 +201,7 @@ def gerar_url_download_dossier(
             return None
         raise
 
-    return s3.generate_presigned_url(
+    return get_s3_public_client().generate_presigned_url(
         "get_object",
         Params={"Bucket": NOME_DO_BUCKET, "Key": storage_path},
         ExpiresIn=ttl_seconds,
@@ -181,12 +241,12 @@ def fazer_upload_dossier(
     nome_seguro = f"dossier_{hash_sha256[:8]}.{extensao}"
     caminho_storage = f"buscas/{id_busca}/dossier/{nome_seguro}"
 
-    s3.put_object(
-        Bucket=NOME_DO_BUCKET,
-        Key=caminho_storage,
-        Body=arquivo_bytes,
-        ObjectLockMode="COMPLIANCE",
-        ObjectLockRetainUntilDate=_retencao_ate(_DEFAULT_RETENCAO_ANOS),
+    _put_object_with_retention(
+        s3,
+        bucket=NOME_DO_BUCKET,
+        key=caminho_storage,
+        body=arquivo_bytes,
+        retencao_anos=_DEFAULT_RETENCAO_ANOS,
     )
 
     return {"caminho_storage": caminho_storage, "hash": hash_sha256}

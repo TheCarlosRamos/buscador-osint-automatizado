@@ -79,6 +79,23 @@ def _record_task_audit(
                 details={"task_id": task_id, **details},
             )
             session.commit()
+    except ModuleNotFoundError as exc:
+        if exc.name and (exc.name == "database" or exc.name.startswith(("database.", "src.")) or exc.name == "src"):
+            logger.debug(
+                "task_audit_skipped_backend_unavailable",
+                task_name=task_name,
+                task_id=task_id,
+                action=action,
+                missing_module=exc.name,
+            )
+            return
+        logger.warning(
+            "task_audit_write_failed",
+            task_name=task_name,
+            task_id=task_id,
+            action=action,
+            error=str(exc),
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "task_audit_write_failed",

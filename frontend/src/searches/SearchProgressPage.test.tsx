@@ -216,6 +216,35 @@ describe('SearchProgressPage', () => {
     expect(screen.getByText('0.94')).toBeInTheDocument();
   });
 
+  it('uses scraper counters when the aggregated results payload has no source rows', async () => {
+    vi.mocked(getSearchStatus).mockResolvedValue({
+      searchId: 4271,
+      status: 'completed',
+      fetchedAt: '2026-05-05T00:00:00Z',
+      workers: {
+        dodf: { status: 'SUCCESS', resultCount: 8 },
+      },
+      auditTrail: [],
+    });
+    vi.mocked(getSearchResults).mockResolvedValue({
+      searchId: 4271,
+      status: 'completed',
+      sources: [],
+      totalResults: 0,
+      persons: [],
+      raw: {},
+    });
+
+    renderAt(4271);
+
+    expect(
+      await screen.findByText(/Resumo dos resultados/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Nenhuma fonte respondeu/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText('dodf').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('8')).toHaveLength(2);
+  });
+
   it('renders an error alert when searchId is invalid', () => {
     render(
       <MemoryRouter initialEntries={['/searches/abc']}>

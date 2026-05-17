@@ -23,6 +23,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from botocore.exceptions import ClientError
+
 import storage.services as storage_services
 from storage.services import fazer_upload_evidencia
 
@@ -36,6 +38,24 @@ class _RecordingS3:
 
     def put_object(self, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(kwargs)
+        return {"ETag": "fake"}
+
+
+class _ObjectLockRejectedS3(_RecordingS3):
+    def __init__(self, *, error_code: str = "AccessDenied") -> None:
+        super().__init__()
+        self.error_code = error_code
+
+    def put_object(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(kwargs)
+        if "ObjectLockMode" in kwargs:
+            raise ClientError(
+                {
+                    "Error": {"Code": self.error_code, "Message": "Object Lock not supported."},
+                    "ResponseMetadata": {"HTTPStatusCode": 403},
+                },
+                "PutObject",
+            )
         return {"ETag": "fake"}
 
 
@@ -107,3 +127,23 @@ class TestFazerUploadEvidencia:
         # Pin that the TSA saw exactly the bytes we uploaded — the TSR
         # binds to the same content that landed on disk.
         assert seen["bytes"] == b"hello world"
+
+    @pytest.mark.parametrize("error_code", ["AccessDenied", "InvalidRequest"])
+    def test_dev_seaweedfs_object_lock_rejection_retries_without_lock(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        fixed_tsa: bytes,
+        error_code: str,
+    ):
+        s3 = _ObjectLockRejectedS3(error_code=error_code)
+        monkeypatch.setattr(storage_services, "get_s3_client", lambda: s3)
+        monkeypatch.setenv("ENVIRONMENT", "dev")
+        assert fixed_tsa
+
+        result = fazer_upload_evidencia(1, "x.bin", b"hello")
+
+        assert result["hash"] == hashlib.sha256(b"hello").hexdigest()
+        assert len(s3.calls) == 2
+        assert s3.calls[0]["ObjectLockMode"] == "COMPLIANCE"
+        assert "ObjectLockMode" not in s3.calls[1]
+        assert s3.calls[1]["Body"] == b"hello"

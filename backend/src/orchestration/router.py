@@ -287,7 +287,7 @@ def get_search_results_endpoint(
     _check_read_rbac(search_row, user)
 
     try:
-        return get_search_results(db, search_id)
+        return get_search_results(db, search_id, redis_client=_resolve_redis_client())
     except UnknownSearchError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ResultsNotReadyError as exc:

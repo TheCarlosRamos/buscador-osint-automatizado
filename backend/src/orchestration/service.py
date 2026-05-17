@@ -71,6 +71,7 @@ __all__ = [
     "get_search_status",
     "handle_partial_completion",
     "list_searches",
+    "maybe_mark_search_completed",
     "start_search",
 ]
 
@@ -434,10 +435,9 @@ def _fan_out_to_scrapers(
     spot known-down plugins without running the search.
 
     Empty fan-out (no plugins matched ANY criterion's intent + role
-    after the health gate): close the search cleanly with status
-    ``completed``, audit ``search.no_plugins_matched``, and publish
-    ``SEARCH_COMPLETED`` so SSE subscribers don't hang waiting for
-    events that will never come.
+    after the health gate): mark the search as ``failed``, audit
+    ``search.no_plugins_matched``, and publish ``SEARCH_FAILED`` so SSE
+    subscribers don't hang waiting for events that will never come.
     """
     from src.core.celery_app import app as celery_app  # noqa: PLC0415 - avoid circular at module load
     from src.scrapers.service import (  # noqa: PLC0415
@@ -501,11 +501,11 @@ def _fan_out_to_scrapers(
     if not dispatched:
         # No plugins matched any criterion's intent + role after the
         # health gate. Don't leave the search hanging in ``dispatched``
-        # — flip to ``completed`` with zero results and audit the empty
-        # fan-out so an operator can spot a misconfigured registry.
-        # Keeps the existing status enum stable (no new
-        # ``completed_empty`` value).
-        search.status = "completed"
+        # — flip to ``failed`` and audit the empty fan-out so an
+        # operator can spot a misconfigured registry or worker boot
+        # registration failure. A no-scraper run is not a completed
+        # investigation.
+        search.status = "failed"
         db.flush()
         record_audit(
             db,
@@ -520,7 +520,7 @@ def _fan_out_to_scrapers(
         )
         publish_event(
             publisher,
-            event_type=EventType.SEARCH_COMPLETED,
+            event_type=EventType.SEARCH_FAILED,
             search_id=search.id,
             user_id=search.created_by,
             details={
@@ -603,6 +603,8 @@ def _fan_out_to_scrapers(
 # the assignees' branch (web_crawlers_/) can fold in without rework.
 _WORKER_STATUS_KEY_PREFIX = "task"
 _WORKER_STATUS_KEY_SUFFIX = "status"
+_WORKER_RUN_KEY_SUFFIX = "run"
+_TERMINAL_WORKER_STATUSES = frozenset({"SUCCESS", "FAILURE"})
 
 
 class _RedisReadProtocol:
@@ -614,6 +616,10 @@ class _RedisReadProtocol:
 
 def _worker_status_pattern(search_id: int) -> str:
     return f"{_WORKER_STATUS_KEY_PREFIX}:{search_id}:{_WORKER_STATUS_KEY_SUFFIX}:*"
+
+
+def _worker_run_pattern(search_id: int) -> str:
+    return f"{_WORKER_STATUS_KEY_PREFIX}:{search_id}:{_WORKER_RUN_KEY_SUFFIX}:*"
 
 
 def _worker_name_from_key(key: str | bytes, search_id: int) -> str:
@@ -638,6 +644,188 @@ def _decode_worker_status(value: str | bytes | None) -> dict[str, Any]:
     if not isinstance(decoded, dict):
         return {"status": "error", "raw": raw}
     return decoded
+
+
+def _worker_status_to_source_status(status: str | None) -> str:
+    match status:
+        case "SUCCESS":
+            return "success"
+        case "FAILURE":
+            return "failed"
+        case "RUNNING":
+            return "pending"
+        case _:
+            return "pending"
+
+
+def _source_summaries_from_workers(
+    redis_client: _RedisReadProtocol | None,
+    search_id: int,
+) -> list[dict[str, Any]]:
+    if redis_client is None:
+        return []
+    try:
+        keys = list(redis_client.keys(_worker_status_pattern(search_id)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("orchestrator_redis_result_keys_failed", search_id=search_id, error=str(exc))
+        return []
+
+    summaries: list[dict[str, Any]] = []
+    for key in keys:
+        name = _worker_name_from_key(key, search_id)
+        value = redis_client.get(key.decode() if isinstance(key, bytes) else key)
+        worker = _decode_worker_status(value)
+        status_value = str(worker.get("status") or "")
+        summaries.append(
+            {
+                "nome": name,
+                "name": name,
+                "status": _worker_status_to_source_status(status_value),
+                "total": int(worker.get("result_count") or 0),
+                "resultados": [],
+            }
+        )
+    return sorted(summaries, key=lambda item: str(item["nome"]).lower())
+
+
+def _source_summaries_from_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Best-effort source summary when Redis worker counters are gone."""
+    by_name: dict[str, dict[str, Any]] = {}
+
+    for source in payload.get("sources") or []:
+        name = str(source.get("name") or source.get("nome") or "(desconhecida)")
+        by_name.setdefault(
+            name,
+            {
+                "nome": name,
+                "name": name,
+                "status": source.get("status") or "pending",
+                "total": 0,
+                "resultados": [],
+            },
+        )
+
+    for evidence in payload.get("evidences") or []:
+        name = str(evidence.get("source") or "(desconhecida)")
+        row = by_name.setdefault(
+            name,
+            {"nome": name, "name": name, "status": "success", "total": 0, "resultados": []},
+        )
+        row["total"] += 1
+
+    for person in payload.get("persons") or []:
+        for source in person.get("sources") or []:
+            if not source:
+                continue
+            name = str(source)
+            by_name.setdefault(
+                name,
+                {"nome": name, "name": name, "status": "success", "total": 0, "resultados": []},
+            )
+
+    return sorted(by_name.values(), key=lambda item: str(item["nome"]).lower())
+
+
+def _count_audit_actions(db: Session, search_id: int, action: str) -> int:
+    search_id_str = str(search_id)
+    stmt = (
+        select(func.count(AuditLog.id))
+        .where(
+            AuditLog.action == action,
+            (AuditLog.search_id == search_id)
+            | ((AuditLog.entity_type == "searches") & (AuditLog.entity_id == search_id_str)),
+        )
+    )
+    return int(db.execute(stmt).scalar_one())
+
+
+def _load_worker_runs(redis_client: _RedisReadProtocol, search_id: int) -> list[dict[str, Any]]:
+    runs: list[dict[str, Any]] = []
+    try:
+        keys = list(redis_client.keys(_worker_run_pattern(search_id)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("orchestrator_redis_run_keys_failed", search_id=search_id, error=str(exc))
+        return runs
+    for key in keys:
+        value = redis_client.get(key.decode() if isinstance(key, bytes) else key)
+        decoded = _decode_worker_status(value)
+        if decoded:
+            runs.append(decoded)
+    return runs
+
+
+def maybe_mark_search_completed(
+    db: Session,
+    search_id: int,
+    *,
+    redis_client: _RedisReadProtocol | None = None,
+    publisher: KafkaEventPublisher | None = None,
+) -> bool:
+    """Complete a search once every dispatched scraper has reached a terminal state.
+
+    Scraper workers run outside the backend DB network, so they report
+    per-run status through Redis via the internal API. ETL writes one
+    ``etl.load`` audit row per ScraperResult. A search is complete when:
+
+    - the search is still ``running``/``dispatched``;
+    - all ``search.scraper_dispatched`` rows have a terminal worker run;
+    - the number of completed ETL loads has caught up with the total
+      successful result count reported by those runs.
+
+    This keeps the timeout watchdog reserved for genuinely stuck
+    searches instead of turning healthy completed searches into
+    ``partial`` after five minutes.
+    """
+    if redis_client is None:
+        return False
+
+    search = db.get(Search, search_id)
+    if search is None or search.status not in {"running", "dispatched"}:
+        return False
+
+    dispatched_count = _count_audit_actions(db, search_id, "search.scraper_dispatched")
+    if dispatched_count <= 0:
+        return False
+
+    runs = _load_worker_runs(redis_client, search_id)
+    terminal_runs = [run for run in runs if str(run.get("status")) in _TERMINAL_WORKER_STATUSES]
+    if len(terminal_runs) < dispatched_count:
+        return False
+
+    expected_etl_loads = sum(
+        int(run.get("result_count") or 0)
+        for run in terminal_runs
+        if str(run.get("status")) == "SUCCESS"
+    )
+    completed_etl_loads = _count_audit_actions(db, search_id, "etl.load")
+    if completed_etl_loads < expected_etl_loads:
+        return False
+
+    search.status = "completed"
+    db.flush()
+    record_audit(
+        db,
+        actor="system:orchestration",
+        action="search.completed",
+        target_table="searches",
+        target_id=search.id,
+        ip=None,
+        user_agent=None,
+        details={
+            "dispatched_scrapers": dispatched_count,
+            "terminal_scrapers": len(terminal_runs),
+            "expected_etl_loads": expected_etl_loads,
+            "completed_etl_loads": completed_etl_loads,
+        },
+    )
+    publish_event(
+        publisher,
+        event_type=EventType.SEARCH_COMPLETED,
+        search_id=search.id,
+        user_id=search.created_by,
+        details={"partial": False},
+    )
+    return True
 
 
 def get_search_status(
@@ -717,7 +905,12 @@ def get_search_status(
     }
 
 
-def get_search_results(db: Session, search_id: int) -> dict[str, Any]:
+def get_search_results(
+    db: Session,
+    search_id: int,
+    *,
+    redis_client: _RedisReadProtocol | None = None,
+) -> dict[str, Any]:
     """Return aggregated results for a completed search.
 
     Raises :class:`UnknownSearchError` for missing rows and
@@ -744,6 +937,10 @@ def get_search_results(db: Session, search_id: int) -> dict[str, Any]:
     payload = preparar_dados_para_relatorio(db, search_id)
     payload["status"] = search.status  # caller knows whether this is full or partial
     payload["persons"] = list_persons_for_search_results(db, search_id)
+    payload["fontes"] = _source_summaries_from_workers(
+        redis_client,
+        search_id,
+    ) or _source_summaries_from_payload(payload)
     return payload
 
 

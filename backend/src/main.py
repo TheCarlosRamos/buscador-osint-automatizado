@@ -2,7 +2,7 @@
 
 Run locally:
 
-    AUTH_JWT_SECRET_KEY=dev-only-secret \
+    AUTH_JWT_SECRET_KEY=change-me-dev-only-32-bytes-minimum \
     uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
 
 Swagger UI: http://localhost:8000/docs

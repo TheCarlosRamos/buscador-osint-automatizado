@@ -60,7 +60,7 @@ class AggregatedEntity:
 class EntityExtractor:
     """Extracts and aggregates named entities from indexed chunks."""
 
-    def __init__(self, model_name: str = "pt_core_news_lg", nlp: Language | None = None) -> None:
+    def __init__(self, model_name: str = "pt_core_news_sm", nlp: Language | None = None) -> None:
         self.model_name = model_name
         self.nlp = nlp or self._load_nlp(model_name)
         self.matcher = Matcher(self.nlp.vocab)

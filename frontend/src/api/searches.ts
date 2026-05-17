@@ -1,6 +1,9 @@
 import { apiClient } from './client';
 import { getCurrentMockUser } from './mock-data';
-import { MOCK_SEARCH_RECORDS, type MockSearchRecord } from './mock-searches-data';
+import {
+  MOCK_SEARCH_RECORDS,
+  type MockSearchRecord,
+} from './mock-searches-data';
 import { apiRuntime } from './runtime';
 import type {
   CreateSearchRequest,
@@ -319,19 +322,24 @@ export async function getSearchStatus(
   };
 }
 
+interface BackendSourceSummary {
+  nome?: string;
+  name?: string;
+  status?: string;
+  total?: number;
+  result_count?: number;
+  resultCount?: number;
+  resultados?: unknown[];
+}
+
 interface BackendSearchResultsEnvelope {
   search_id?: number;
   status?: SearchStatus;
   // Backend ``preparar_dados_para_relatorio`` returns a complex shape;
   // we only commit to the one field the summary panel reads. Everything
   // else flows through ``raw`` for consumers that want it.
-  fontes?: Array<{
-    nome?: string;
-    name?: string;
-    status?: string;
-    total?: number;
-    resultados?: unknown[];
-  }>;
+  fontes?: BackendSourceSummary[];
+  sources?: BackendSourceSummary[];
   // Issue #56 — entities-extracted array surfaced by the orchestration
   // wrapper (not by ``preparar_dados_para_relatorio``). Always present.
   persons?: BackendPersonResult[];
@@ -404,14 +412,18 @@ export async function getSearchResults(
   const response = await apiClient.get<BackendSearchResultsEnvelope>(
     `/searches/${searchId}/results`,
   );
-  const fontes = response.data.fontes || [];
+  const fontes = response.data.fontes || response.data.sources || [];
   const sources: SearchResultsSourceSummary[] = fontes.map((f) => {
     const resultsCount =
       typeof f.total === 'number'
         ? f.total
-        : Array.isArray(f.resultados)
-          ? f.resultados.length
-          : 0;
+        : typeof f.result_count === 'number'
+          ? f.result_count
+          : typeof f.resultCount === 'number'
+            ? f.resultCount
+            : Array.isArray(f.resultados)
+              ? f.resultados.length
+              : 0;
     return {
       name: (f.nome || f.name || 'fonte') as string,
       resultCount: resultsCount,

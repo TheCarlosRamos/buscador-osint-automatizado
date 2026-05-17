@@ -13,6 +13,7 @@ import type {
   SearchResultsResponse,
   SearchStatus,
   SearchWorkerStatus,
+  SourceConsultStatus,
 } from '../api/types';
 import { useEventStream } from '../lib/useEventStream';
 
@@ -116,6 +117,45 @@ function applyEvent(prev: ProgressState, event: SearchEvent): ProgressState {
     default:
       return prev;
   }
+}
+
+function mapScraperStatusToSourceStatus(
+  status: ScraperRunStatus,
+): SourceConsultStatus {
+  switch (status) {
+    case 'SUCCESS':
+      return 'success';
+    case 'FAILURE':
+      return 'failed';
+    case 'RUNNING':
+      return 'pending';
+    case 'PENDING':
+      return 'pending';
+  }
+}
+
+function withScraperSummaryFallback(
+  results: SearchResultsResponse,
+  scrapers: Record<string, SearchWorkerStatus>,
+): SearchResultsResponse {
+  if (results.sources.length > 0) {
+    return results;
+  }
+
+  const sources = Object.entries(scrapers).map(([name, worker]) => ({
+    name,
+    resultCount: worker.resultCount ?? 0,
+    status: mapScraperStatusToSourceStatus(worker.status),
+  }));
+  if (sources.length === 0) {
+    return results;
+  }
+
+  return {
+    ...results,
+    sources,
+    totalResults: sources.reduce((sum, source) => sum + source.resultCount, 0),
+  };
 }
 
 /**
@@ -289,6 +329,21 @@ export function SearchProgressPage() {
     setState((prev) => ({ ...prev, dossierState: 'pending' }));
   }
 
+  function handleDossierStatusRefreshed(status: DossierLifecycleStatusResponse) {
+    setState((prev) => ({
+      ...prev,
+      dossier: status,
+      dossierState:
+        status.state === 'final'
+          ? 'final'
+          : status.state === 'draft'
+            ? 'draft'
+            : status.state === 'pending'
+              ? 'pending'
+              : prev.dossierState,
+    }));
+  }
+
   if (validSearchId === null) {
     return (
       <main className="dossiers-shell">
@@ -325,6 +380,9 @@ export function SearchProgressPage() {
     };
     return order[a[1].status] - order[b[1].status];
   });
+  const resultsForDisplay = state.results
+    ? withScraperSummaryFallback(state.results, state.scrapers)
+    : null;
 
   return (
     <main className="dossiers-shell">
@@ -375,12 +433,12 @@ export function SearchProgressPage() {
         )}
       </Card>
 
-      {TERMINAL_STATUSES.has(state.searchStatus) && state.results ? (
-        <ResultsSummary data={state.results} />
+      {TERMINAL_STATUSES.has(state.searchStatus) && resultsForDisplay ? (
+        <ResultsSummary data={resultsForDisplay} />
       ) : null}
 
-      {TERMINAL_STATUSES.has(state.searchStatus) && state.results ? (
-        <PersonResultsList persons={state.results.persons} />
+      {TERMINAL_STATUSES.has(state.searchStatus) && resultsForDisplay ? (
+        <PersonResultsList persons={resultsForDisplay.persons} />
       ) : null}
 
       {TERMINAL_STATUSES.has(state.searchStatus) ? (
@@ -389,6 +447,7 @@ export function SearchProgressPage() {
           state={state.dossierState}
           dossier={state.dossier}
           onGenerationStarted={handleDossierStarted}
+          onStatusRefreshed={handleDossierStatusRefreshed}
         />
       ) : null}
     </main>

@@ -18,9 +18,11 @@ Two endpoints:
 from __future__ import annotations
 
 import hmac
+import json
 import os
 from typing import Annotated
 
+import redis as redis_lib
 import structlog
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -30,6 +32,9 @@ from sqlalchemy.orm import Session
 from database.models import Source
 from src.audit import record_audit
 from src.auth.dependencies import get_db
+from src.core.config import RedisSettings
+from src.events import EventType, publish_event
+from src.orchestration.service import maybe_mark_search_completed
 from src.source.service import (
     SourceNotFoundError,
     update_telemetria_fonte,
@@ -53,6 +58,15 @@ class TelemetryRequest(BaseModel):
     success: bool
     latency_ms: int = Field(ge=0)
     failure_reason: str | None = None
+
+
+class SearchScraperStatusRequest(BaseModel):
+    """Worker lifecycle payload for one scraper task within a search."""
+
+    task_id: str = Field(min_length=1)
+    status: str = Field(pattern="^(RUNNING|SUCCESS|FAILURE)$")
+    result_count: int = Field(default=0, ge=0)
+    error: str | None = None
 
 
 class SourceUpsertRequest(BaseModel):
@@ -109,6 +123,11 @@ def _require_worker_key(
         ua = request.headers.get("user-agent")
         logger.warning("worker_internal_auth_failed", ip=ip, user_agent=ua)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_worker_key")
+
+
+def _resolve_redis_client() -> redis_lib.Redis:
+    settings = RedisSettings()
+    return redis_lib.from_url(settings.url, decode_responses=True)
 
 
 @router.post(
@@ -269,3 +288,84 @@ def report_telemetry(
         "success_rate": float(updated.success_rate) if updated.success_rate is not None else None,
         "total_attempts": updated.total_attempts,
     }
+
+
+@router.post(
+    "/api/internal/searches/{search_id}/scrapers/{name}/status",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(_require_worker_key)],
+)
+def report_search_scraper_status(
+    search_id: int,
+    name: str,
+    payload: SearchScraperStatusRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, int | str | bool]:
+    """Record per-search scraper progress for polling, SSE, and completion.
+
+    Workers cannot write Postgres directly. This endpoint gives them a
+    narrow authenticated channel to:
+
+    - populate the Redis keys consumed by ``GET /api/searches/{id}/status``;
+    - publish SCRAPER_* lifecycle events to SSE/Kafka;
+    - let the backend mark a search ``completed`` once every dispatched
+      scraper and its ETL work has settled.
+    """
+    redis_client = _resolve_redis_client()
+    status_payload = {
+        "status": payload.status,
+        "result_count": payload.result_count,
+        "error": payload.error,
+        "task_id": payload.task_id,
+    }
+    redis_client.set(
+        f"task:{search_id}:status:{name}",
+        json.dumps(status_payload),
+        ex=60 * 60 * 24,
+    )
+    redis_client.set(
+        f"task:{search_id}:run:{payload.task_id}",
+        json.dumps({"source": name, **status_payload}),
+        ex=60 * 60 * 24,
+    )
+
+    event_type = {
+        "RUNNING": EventType.SCRAPER_STARTED,
+        "SUCCESS": EventType.SCRAPER_COMPLETED,
+        "FAILURE": EventType.SCRAPER_FAILED,
+    }[payload.status]
+    event_details = {
+        "scraper": name,
+        "task_id": payload.task_id,
+        "result_count": payload.result_count,
+    }
+    if payload.error:
+        event_details["error"] = payload.error
+    publish_event(
+        getattr(request.app.state, "kafka_publisher", None),
+        event_type=event_type,
+        search_id=search_id,
+        details=event_details,
+    )
+
+    record_audit(
+        db,
+        actor=f"system:worker:{name}",
+        action="search.scraper_status_reported",
+        target_table="searches",
+        target_id=search_id,
+        ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+        details=event_details | {"status": payload.status},
+    )
+    completed = False
+    if payload.status in {"SUCCESS", "FAILURE"}:
+        completed = maybe_mark_search_completed(
+            db,
+            search_id,
+            redis_client=redis_client,
+            publisher=getattr(request.app.state, "kafka_publisher", None),
+        )
+    db.commit()
+    return {"search_id": search_id, "name": name, "status": payload.status, "completed": completed}

@@ -234,24 +234,27 @@ def _section_per_source(
     flow: list[Any] = [Paragraph("Resultados por Fonte", styles["h1"])]
     sources = data.get("sources") or []
     evidences = data.get("evidences") or []
+    source_results = data.get("source_results") or []
 
-    if not sources and not evidences:
+    if not sources and not evidences and not source_results:
         flow.append(Paragraph("Nenhuma fonte com resultados consolidados.", styles["body"]))
         return flow
 
-    grouped = _group_evidences_by_source(evidences, sources)
+    grouped = _group_results_by_source(evidences, source_results, sources)
 
     if not grouped:
-        flow.append(Paragraph("Nenhuma evidência consolidada.", styles["body"]))
+        flow.append(Paragraph("Nenhum resultado consolidado.", styles["body"]))
         return flow
 
-    for source_name, source_status, source_evidences in grouped:
+    for source_name, source_status, source_evidences, textual_results in grouped:
         flow.append(Spacer(1, 0.4 * cm))
         flow.append(Paragraph(f"Fonte: {source_name}", styles["h2"]))
         flow.append(Paragraph(f"Status da coleta: {source_status or '—'}", styles["small"]))
-        if not source_evidences:
-            flow.append(Paragraph("Sem evidências consolidadas para esta fonte.", styles["body"]))
+        if not textual_results and not source_evidences:
+            flow.append(Paragraph("Sem resultados consolidados para esta fonte.", styles["body"]))
             continue
+        for result in textual_results:
+            flow.extend(_render_source_result_block(result, styles))
         for ev in source_evidences:
             flow.extend(_render_evidence_block(ev, styles, fetcher))
     return flow
@@ -260,22 +263,37 @@ def _section_per_source(
 def _section_timeline(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
     """Chronological table — every evidence row sorted by ``created_at``."""
     flow: list[Any] = [Paragraph("Linha do Tempo Cronológica", styles["h1"])]
-    evidences = sorted(
-        data.get("evidences") or [],
-        key=lambda e: e.get("created_at") or datetime.min,
+    events = [
+        {
+            "at": ev.get("created_at"),
+            "source": ev.get("source"),
+            "hash": _short_sha(ev.get("sha256")),
+            "url": ev.get("source_url"),
+        }
+        for ev in data.get("evidences") or []
+    ]
+    events.extend(
+        {
+            "at": result.get("collected_at"),
+            "source": result.get("source"),
+            "hash": _short_sha(result.get("content_hash")),
+            "url": _source_result_url(result),
+        }
+        for result in data.get("source_results") or []
     )
-    if not evidences:
+    events = sorted(events, key=lambda e: _sort_dt(e.get("at")))
+    if not events:
         flow.append(Paragraph("Sem eventos registrados.", styles["body"]))
         return flow
 
-    rows = [["Data/Hora (UTC)", "Fonte", "SHA-256 (16)", "URL"]]
-    for ev in evidences:
+    rows = [["Data/Hora (UTC)", "Fonte", "Hash (16)", "URL"]]
+    for event in events:
         rows.append(
             [
-                _format_dt(ev.get("created_at")),
-                ev.get("source") or "—",
-                _short_sha(ev.get("sha256")),
-                _truncate(ev.get("source_url"), 60),
+                _format_dt(event.get("at")),
+                event.get("source") or "—",
+                event.get("hash") or "—",
+                _truncate(event.get("url"), 60),
             ]
         )
     flow.append(_data_table(rows, col_widths=[3.4 * cm, 3 * cm, 3 * cm, 7.6 * cm]))
@@ -328,6 +346,15 @@ def _section_link_inference(data: dict[str, Any], styles: dict[str, ParagraphSty
                 styles["body"],
             )
         )
+        for person in single_source:
+            sources = ", ".join(person.get("sources") or []) or "—"
+            flow.append(
+                Paragraph(
+                    f"{_person_display_name(person)} — confiança "
+                    f"{float(person.get('confidence_score') or 0.0):.3f}; fontes: {sources}",
+                    styles["small"],
+                )
+            )
     return flow
 
 
@@ -336,7 +363,17 @@ def _section_evidence_summary(data: dict[str, Any], styles: dict[str, ParagraphS
     flow: list[Any] = [Paragraph("Resumo de Evidências", styles["h1"])]
     evidences = data.get("evidences") or []
     if not evidences:
-        flow.append(Paragraph("Sem evidências consolidadas.", styles["body"]))
+        result_count = len(data.get("source_results") or [])
+        if result_count:
+            flow.append(
+                Paragraph(
+                    f"Sem evidências binárias consolidadas. Há {result_count} resultado(s) textual(is) "
+                    "registrado(s) em Resultados por Fonte.",
+                    styles["body"],
+                )
+            )
+        else:
+            flow.append(Paragraph("Sem evidências consolidadas.", styles["body"]))
         return flow
 
     rows = [["#", "Fonte", "Tipo", "SHA-256", "Coletada em"]]
@@ -406,6 +443,27 @@ def _render_evidence_block(
                     styles["small"],
                 )
             )
+    flow.append(Spacer(1, 0.3 * cm))
+    return flow
+
+
+def _render_source_result_block(result: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
+    raw = result.get("raw_data") or {}
+    flow: list[Any] = []
+    title = _source_result_title(result)
+    flow.append(Paragraph(_truncate(title, 140), styles["body"]))
+
+    metadata = [
+        ("Tipo", raw.get("tipo") or raw.get("type") or "—"),
+        ("URL", _source_result_url(result)),
+        ("Hash do resultado", result.get("content_hash") or "—"),
+        ("Coletado em", _format_dt(result.get("collected_at"))),
+    ]
+    flow.append(_kv_table([(label, str(value or "—")) for label, value in metadata]))
+
+    summary = _source_result_summary(raw)
+    if summary:
+        flow.append(Paragraph(_truncate(summary, 600), styles["small"]))
     flow.append(Spacer(1, 0.3 * cm))
     return flow
 
@@ -501,28 +559,72 @@ def _data_table(rows: list[list[str]], col_widths: list[float]) -> Table:
     return table
 
 
-def _group_evidences_by_source(
+def _group_results_by_source(
     evidences: list[dict[str, Any]],
+    source_results: list[dict[str, Any]],
     sources: list[dict[str, Any]],
-) -> list[tuple[str, str | None, list[dict[str, Any]]]]:
+) -> list[tuple[str, str | None, list[dict[str, Any]], list[dict[str, Any]]]]:
     by_source: dict[str, list[dict[str, Any]]] = {}
+    textual_by_source: dict[str, list[dict[str, Any]]] = {}
     order: list[str] = []
+    for source in sources:
+        name = source.get("name")
+        if name and name not in order:
+            order.append(name)
     for ev in evidences:
         name = ev.get("source") or "(desconhecida)"
         if name not in by_source:
             by_source[name] = []
+        if name not in order:
             order.append(name)
         by_source[name].append(ev)
+    for result in source_results:
+        name = result.get("source") or "(desconhecida)"
+        if name not in textual_by_source:
+            textual_by_source[name] = []
+        if name not in order:
+            order.append(name)
+        textual_by_source[name].append(result)
 
     status_lookup = {s.get("name"): s.get("status") for s in sources}
-    grouped: list[tuple[str, str | None, list[dict[str, Any]]]] = []
+    for result in source_results:
+        name = result.get("source")
+        if name and name not in status_lookup:
+            status_lookup[name] = result.get("status")
+    grouped: list[tuple[str, str | None, list[dict[str, Any]], list[dict[str, Any]]]] = []
     for name in order:
-        grouped.append((name, status_lookup.get(name), by_source[name]))
-    for s in sources:
-        name = s.get("name")
-        if name and name not in by_source:
-            grouped.append((name, s.get("status"), []))
+        grouped.append((name, status_lookup.get(name), by_source.get(name, []), textual_by_source.get(name, [])))
     return grouped
+
+
+def _source_result_title(result: dict[str, Any]) -> str:
+    raw = result.get("raw_data") or {}
+    return str(
+        raw.get("title")
+        or raw.get("titulo")
+        or raw.get("name")
+        or raw.get("full_name")
+        or raw.get("query")
+        or f"Resultado #{result.get('id') or '—'}"
+    )
+
+
+def _source_result_url(result: dict[str, Any]) -> str:
+    raw = result.get("raw_data") or {}
+    return str(raw.get("url") or raw.get("source_url") or raw.get("link") or "—")
+
+
+def _source_result_summary(raw: dict[str, Any]) -> str:
+    for key in ("snippet", "description", "summary", "text", "conteudo"):
+        value = raw.get(key)
+        if value:
+            return str(value)
+    extras = []
+    for key in ("data", "date", "tipo", "type"):
+        value = raw.get(key)
+        if value:
+            extras.append(f"{key}: {value}")
+    return "; ".join(extras)
 
 
 def _person_display_name(person: dict[str, Any]) -> str:
@@ -537,6 +639,14 @@ def _format_dt(value: Any) -> str:
         return "—"
     if isinstance(value, datetime):
         return value.strftime("%d/%m/%Y %H:%M:%S UTC")
+    return str(value)
+
+
+def _sort_dt(value: Any) -> str:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if value is None:
+        return ""
     return str(value)
 
 

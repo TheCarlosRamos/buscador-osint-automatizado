@@ -425,13 +425,34 @@ def _collect_sources_for_search(
     ]
 
 
-def preparar_dados_para_relatorio(
-    db: Session,
-    id_busca: int,
-    *,
-    excluded_evidence_ids: list[int] | None = None,
-    excluded_result_ids: list[int] | None = None,
-) -> dict[str, Any]:
+def _collect_source_results_for_search(db: Session, id_busca: int) -> list[dict[str, Any]]:
+    """Durable textual scrape results for ``id_busca``.
+
+    Scrapers often return structured metadata without binary media. Those
+    rows are still investigation results, so the dossier renderer receives
+    them separately from chain-of-custody ``Evidence`` rows.
+    """
+    rows = db.execute(
+        select(CollectionResult, Source.name)
+        .join(Source, Source.id == CollectionResult.source_id, isouter=True)
+        .where(CollectionResult.search_id == id_busca)
+        .order_by(CollectionResult.collected_at.asc(), CollectionResult.id.asc())
+    ).all()
+    return [
+        {
+            "id": result.id,
+            "source": source_name or "(desconhecida)",
+            "status": result.status,
+            "raw_data": result.raw_data or {},
+            "content_hash": result.content_hash,
+            "size_bytes": result.size_bytes,
+            "collected_at": result.collected_at,
+        }
+        for result, source_name in rows
+    ]
+
+
+def preparar_dados_para_relatorio(db: Session, id_busca: int) -> dict[str, Any]:
     """Aggregate everything the PDF engine (#17) needs to render a dossier.
 
     Returns a plain dict so the rendering layer can stay free of ORM
@@ -469,6 +490,18 @@ def preparar_dados_para_relatorio(
             } | None,
             "agent": {"id": int, "name": str, "role": str} | None,
             "sources": [{"id": int, "name": str, "status": str}, ...],
+            "source_results": [
+                {
+                    "id": int,
+                    "source": str,
+                    "status": str,
+                    "raw_data": dict,
+                    "content_hash": str,
+                    "size_bytes": int,
+                    "collected_at": datetime,
+                },
+                ...
+            ],
             "persons": [
                 # Shape per ``list_persons_for_search_results``; ``sources`` is
                 # the list of scraper names that surfaced the person, used by
@@ -549,7 +582,8 @@ def preparar_dados_para_relatorio(
         ],
         "inquiry": inquiry_payload,
         "agent": agent_payload,
-        "sources": _collect_sources_for_search(db, id_busca, excluded_result_ids=excluded_result_ids),
+        "sources": _collect_sources_for_search(db, id_busca),
+        "source_results": _collect_source_results_for_search(db, id_busca),
         "persons": list_persons_for_search_results(db, id_busca),
     }
 
