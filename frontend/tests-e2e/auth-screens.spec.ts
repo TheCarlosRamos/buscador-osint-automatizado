@@ -28,13 +28,11 @@ test.describe('Auth screens', () => {
     await page.goto('/login');
 
     await expect(
-      page.getByRole('heading', { name: 'Buscador OSINT' }),
+      page.getByRole('heading', { name: 'Difraudes' }),
     ).toBeVisible();
     await expect(page.getByLabel('E-mail')).toBeVisible();
     await expect(page.getByLabel('Senha')).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Entrar' }),
-    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible();
 
     await expect(page).toHaveScreenshot('login-empty.png', {
       fullPage: true,
@@ -47,7 +45,7 @@ test.describe('Auth screens', () => {
     await page.goto('/');
     await expect(page).toHaveURL(/\/login$/);
     await expect(
-      page.getByRole('heading', { name: 'Buscador OSINT' }),
+      page.getByRole('heading', { name: 'Difraudes' }),
     ).toBeVisible();
   });
 
@@ -96,7 +94,7 @@ test.describe('Auth screens', () => {
     await page.reload();
     await expect(page).toHaveURL(/\/login$/);
     await expect(
-      page.getByRole('heading', { name: 'Buscador OSINT' }),
+      page.getByRole('heading', { name: 'Difraudes' }),
     ).toBeVisible();
   });
 });

@@ -1,7 +1,7 @@
-# Design System — Buscador OSINT Automatizado · PCDF
+# Design System — Difraudes · CORF / PCDF
 
 > **Disciplina:** Engenharia de Produto de Software (EPS) · UnB  
-> **Projeto:** Buscador OSINT Automatizado — Polícia Civil do Distrito Federal  
+> **Projeto:** Difraudes — Coordenação de Repressão a Fraudes (CORF) / PCDF  
 > **Versão:** 1.0.0
 
 ---
@@ -10,13 +10,17 @@
 
 <img src="./assets/01-design-system-cover-pcdf-osint.png" alt="Design System Cover — PCDF OSINT" width="100%">
 
-O design system do **Buscador OSINT Automatizado** garante consistência visual, acessibilidade e identidade institucional da PCDF em toda a interface. A identidade é construída sobre o azul institucional e o dourado da PCDF.
+O design system do **Difraudes** garante consistência visual, acessibilidade e identidade institucional da PCDF em toda a interface. A identidade operacional na aplicação web usa fundo preto (`#0a0a0a`), superfícies em escala de cinza e dourado institucional (`#c9a14a`). Os tokens em tempo de execução estão em `frontend/src/index.css`; os frames e tabelas abaixo refletem a especificação Figma original (podem divergir do bundle atual).
 
 ---
 
 ## 🎨 Design Tokens
 
-### Paleta de Cores — Primary (Azul Institucional PCDF)
+### Paleta de Cores — Primary (Dourado institucional · runtime)
+
+Na aplicação, `--color-brand-primary` e `--color-brand-gold` apontam para `#c9a14a` sobre fundos escuros. Veja `:root` em `frontend/src/index.css`.
+
+### Paleta de Cores — Primary (Azul Institucional PCDF · Figma legado)
 
 <img src="./assets/02-primary-color-scale.png" alt="Primary Color Scale" width="100%">
 
@@ -176,7 +180,7 @@ Alerts: `success · warning · error · info` | Badges: `ATIVO · INATIVO · PRI
 
 [Visualizar no Figma](https://www.figma.com/design/gAotIdNAKBThXKEZS1CyCb/EPS---PCDF?node-id=0-1&t=0wOZH1yc3o2loZtE-1)
 
-_Design system criado para o projeto Buscador OSINT Automatizado — EPS/UnB · Grupo 13 · PCDF._  
+_Design system criado para o projeto Difraudes (CORF / PCDF) — EPS/UnB · PCDF._  
 _Todas as cores validadas contra WCAG 2.1 AA. Todos os componentes construídos em Auto Layout no Figma._
 
 _Revisado por Alexandre Junior_

@@ -50,7 +50,7 @@ export function Sidebar() {
     <aside className="app-sidebar" aria-label="Navegação principal">
       <div className="app-sidebar__brand">
         <img src={brasaoPCDF} alt="Brasão PCDF" className="app-sidebar__logo" />
-        <p className="app-sidebar__eyebrow">DIFRAUDES · CORF / PCDF</p>
+        <p className="app-sidebar__eyebrow">Difraudes · CORF / PCDF</p>
         <p className="app-sidebar__user">{user.name}</p>
         <p className="app-sidebar__role">{user.role}</p>
       </div>
