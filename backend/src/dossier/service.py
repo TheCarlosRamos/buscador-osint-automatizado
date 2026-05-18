@@ -452,7 +452,13 @@ def _collect_source_results_for_search(db: Session, id_busca: int) -> list[dict[
     ]
 
 
-def preparar_dados_para_relatorio(db: Session, id_busca: int) -> dict[str, Any]:
+def preparar_dados_para_relatorio(
+    db: Session,
+    id_busca: int,
+    *,
+    excluded_evidence_ids: list[int] | None = None,
+    excluded_result_ids: list[int] | None = None,
+) -> dict[str, Any]:
     """Aggregate everything the PDF engine (#17) needs to render a dossier.
 
     Returns a plain dict so the rendering layer can stay free of ORM
@@ -582,7 +588,7 @@ def preparar_dados_para_relatorio(db: Session, id_busca: int) -> dict[str, Any]:
         ],
         "inquiry": inquiry_payload,
         "agent": agent_payload,
-        "sources": _collect_sources_for_search(db, id_busca),
+        "sources": _collect_sources_for_search(db, id_busca, excluded_result_ids=excluded_result_ids),
         "source_results": _collect_source_results_for_search(db, id_busca),
         "persons": list_persons_for_search_results(db, id_busca),
     }
