@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom';
 
 import { useSession } from '../auth/use-session';
 import type { UserRole } from '../api/types';
+import brasaoPCDF from '../design-system/assets/20-brasao_PCDF.png';
 
 interface NavItem {
   label: string;
@@ -48,7 +49,8 @@ export function Sidebar() {
   return (
     <aside className="app-sidebar" aria-label="Navegação principal">
       <div className="app-sidebar__brand">
-        <p className="app-sidebar__eyebrow">PCDF · OSINT</p>
+        <img src={brasaoPCDF} alt="Brasão PCDF" className="app-sidebar__logo" />
+        <p className="app-sidebar__eyebrow">Difraudes · CORF / PCDF</p>
         <p className="app-sidebar__user">{user.name}</p>
         <p className="app-sidebar__role">{user.role}</p>
       </div>

@@ -1,26 +1,26 @@
 :root {
-  --color-bg-primary: #060a12;
-  --color-bg-surface-1: #0e1520;
-  --color-bg-surface-2: #1c2533;
-  --color-bg-surface-3: #2e3a4e;
-  --color-brand-primary: #2e64c0;
-  --color-brand-primary-hover: #4178d4;
-  --color-brand-gold: #f5a623;
-  --color-brand-gold-hover: #ffb733;
+  --color-bg-primary: #0a0a0a;
+  --color-bg-surface-1: #141414;
+  --color-bg-surface-2: #1e1e1e;
+  --color-bg-surface-3: #2a2a2a;
+  --color-brand-primary: #c9a14a;
+  --color-brand-primary-hover: #d4af5a;
+  --color-brand-gold: #c9a14a;
+  --color-brand-gold-hover: #d4af5a;
   --color-text-primary: #ffffff;
-  --color-text-secondary: #a9b7c6;
-  --color-text-muted: #8193a8;
-  --color-text-inverse: #060a12;
-  --color-border-default: #2e3a4e;
-  --color-border-focus: #2e64c0;
+  --color-text-secondary: #b8b8b8;
+  --color-text-muted: #808080;
+  --color-text-inverse: #0a0a0a;
+  --color-border-default: #2a2a2a;
+  --color-border-focus: #c9a14a;
   --color-status-success: #2e9d6c;
   --color-status-success-bg: rgba(46, 157, 108, 0.12);
   --color-status-warning: #d69e2e;
   --color-status-warning-bg: rgba(214, 158, 46, 0.12);
   --color-status-error: #e54848;
   --color-status-error-bg: rgba(229, 72, 72, 0.12);
-  --color-status-info: #4178d4;
-  --color-status-info-bg: rgba(65, 120, 212, 0.12);
+  --color-status-info: #c9a14a;
+  --color-status-info-bg: rgba(201, 161, 74, 0.12);
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
@@ -29,6 +29,7 @@
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
+  --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
   --space-12: 48px;
@@ -52,11 +53,15 @@ body {
   font-family: var(--font-body);
   color: var(--color-text-secondary);
   background:
-    radial-gradient(circle at top right, #1a4a9e 0%, rgba(26, 74, 158, 0) 40%),
+    radial-gradient(
+      circle at top right,
+      rgba(201, 161, 74, 0.08) 0%,
+      transparent 40%
+    ),
     radial-gradient(
       circle at bottom left,
-      #c87200 0%,
-      rgba(200, 114, 0, 0) 35%
+      rgba(201, 161, 74, 0.05) 0%,
+      transparent 35%
     ),
     var(--color-bg-primary);
   background-attachment: fixed;

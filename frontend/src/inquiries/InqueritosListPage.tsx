@@ -3,7 +3,13 @@ import { Link } from 'react-router-dom';
 
 import { listInquiries } from '../api/inquiries';
 import type { InquiryListResponse, InquiryStatus } from '../api/types';
-import { Alert, Button, Card, FormField, Input } from '../design-system/components';
+import {
+  Alert,
+  Button,
+  Card,
+  FormField,
+  Input,
+} from '../design-system/components';
 import { formatDateTimePt } from '../dossiers/dossier-present';
 import '../dossiers/dossiers-pages.css';
 import { useFilterQueryParams } from '../lib/useFilterQueryParams';
@@ -165,7 +171,7 @@ export function InqueritosListPage() {
   return (
     <main className="dossiers-shell">
       <header className="dossiers-nav__brand">
-        <p className="dossiers-nav__eyebrow">PCDF · OSINT · #216</p>
+        <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
         <h1 className="dossiers-nav__title">Inquéritos</h1>
       </header>
 
@@ -195,7 +201,10 @@ export function InqueritosListPage() {
                 }
               />
             </FormField>
-            <FormField label="Número do inquérito" htmlFor="filter-inquiry-code">
+            <FormField
+              label="Número do inquérito"
+              htmlFor="filter-inquiry-code"
+            >
               <Input
                 id="filter-inquiry-code"
                 value={draft.code}
@@ -230,7 +239,9 @@ export function InqueritosListPage() {
                 className="dossiers-select"
                 value={sortDirection}
                 onChange={(event) =>
-                  queryState.setSortDirection(event.target.value as 'asc' | 'desc')
+                  queryState.setSortDirection(
+                    event.target.value as 'asc' | 'desc',
+                  )
                 }
               >
                 <option value="desc">Mais recentes primeiro</option>
@@ -238,10 +249,18 @@ export function InqueritosListPage() {
               </select>
             </FormField>
             <div className="dossiers-filters__actions dossiers-filters__full">
-              <Button type="button" variant="primary" onClick={handleApplyFilters}>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={handleApplyFilters}
+              >
                 Aplicar filtros
               </Button>
-              <Button type="button" variant="secondary" onClick={handleClearFilters}>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleClearFilters}
+              >
                 Limpar filtros
               </Button>
             </div>
@@ -260,16 +279,20 @@ export function InqueritosListPage() {
           <p className="dossiers-loading-line">Carregando inquéritos...</p>
         ) : emptyCatalog ? (
           <div className="dossiers-empty">
-            <h2 className="dossiers-empty__title">Você ainda não tem inquéritos</h2>
+            <h2 className="dossiers-empty__title">
+              Você ainda não tem inquéritos
+            </h2>
             <p className="dossiers-empty__body">
-              Inquéritos são registrados automaticamente na primeira busca
-              que faz referência a eles. Inicie uma nova busca para abrir
-              um inquérito.
+              Inquéritos são registrados automaticamente na primeira busca que
+              faz referência a eles. Inicie uma nova busca para abrir um
+              inquérito.
             </p>
           </div>
         ) : emptyBecauseFilters ? (
           <div className="dossiers-empty">
-            <h2 className="dossiers-empty__title">Nenhum resultado para os filtros</h2>
+            <h2 className="dossiers-empty__title">
+              Nenhum resultado para os filtros
+            </h2>
             <p className="dossiers-empty__body">
               Ajuste o intervalo de datas, o número do inquérito ou limpe os
               filtros para ver todos os inquéritos novamente.
@@ -319,8 +342,8 @@ export function InqueritosListPage() {
 
             <div className="dossiers-pagination">
               <p className="dossiers-pagination__meta">
-                Mostrando {data?.items.length ?? 0} de {total} inquéritos · Página{' '}
-                {page} de {totalPages}
+                Mostrando {data?.items.length ?? 0} de {total} inquéritos ·
+                Página {page} de {totalPages}
               </p>
               <div className="dossiers-pagination__buttons">
                 <Button

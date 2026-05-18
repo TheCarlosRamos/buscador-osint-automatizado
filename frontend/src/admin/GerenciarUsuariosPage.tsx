@@ -85,11 +85,7 @@ interface ModalShellProps {
 
 function ModalShell({ title, onClose, children }: ModalShellProps) {
   return (
-    <div
-      className="admin-modal-backdrop"
-      role="presentation"
-      onClick={onClose}
-    >
+    <div className="admin-modal-backdrop" role="presentation" onClick={onClose}>
       <div
         className="admin-modal"
         role="dialog"
@@ -101,12 +97,7 @@ function ModalShell({ title, onClose, children }: ModalShellProps) {
           <h2 id="admin-modal-title" className="admin-modal__title">
             {title}
           </h2>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={onClose}
-          >
+          <Button type="button" variant="secondary" size="sm" onClick={onClose}>
             Fechar
           </Button>
         </header>
@@ -135,8 +126,9 @@ export function GerenciarUsuariosPage() {
   const [refreshTick, setRefreshTick] = useState(0);
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [statusEditing, setStatusEditing] =
-    useState<AdminUserListItem | null>(null);
+  const [statusEditing, setStatusEditing] = useState<AdminUserListItem | null>(
+    null,
+  );
   const [resetEditing, setResetEditing] = useState<AdminUserListItem | null>(
     null,
   );
@@ -213,7 +205,7 @@ export function GerenciarUsuariosPage() {
     <main className="dossiers-shell">
       <header className="dossiers-nav">
         <div className="dossiers-nav__brand">
-          <p className="dossiers-nav__eyebrow">PCDF · OSINT · ADMIN</p>
+          <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
           <h1 className="dossiers-nav__title">Gerenciar usuários</h1>
         </div>
         <div className="dossiers-nav__actions">
@@ -465,9 +457,7 @@ export function GerenciarUsuariosPage() {
           onClose={() => setResetEditing(null)}
           onApplied={(target) => {
             setResetEditing(null);
-            setActionMessage(
-              `Senha de "${target.email}" foi redefinida.`,
-            );
+            setActionMessage(`Senha de "${target.email}" foi redefinida.`);
           }}
         />
       ) : null}
@@ -564,10 +554,7 @@ function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
             variant="primary"
             onClick={handleSubmit}
             disabled={
-              submitting ||
-              !name.trim() ||
-              !email.trim() ||
-              password.length < 8
+              submitting || !name.trim() || !email.trim() || password.length < 8
             }
           >
             {submitting ? 'Criando...' : 'Criar'}
@@ -674,9 +661,7 @@ function ResetPasswordModal({
       });
       onApplied(target);
     } catch {
-      setError(
-        'Não foi possível resetar a senha. Verifique sua confirmação.',
-      );
+      setError('Não foi possível resetar a senha. Verifique sua confirmação.');
     } finally {
       setSubmitting(false);
     }

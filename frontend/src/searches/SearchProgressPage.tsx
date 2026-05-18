@@ -2,10 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import { Alert, Card } from '../design-system/components';
-import {
-  getSearchResults,
-  getSearchStatus,
-} from '../api/searches';
+import { getSearchResults, getSearchStatus } from '../api/searches';
 import { getDossierStatusBySearchId } from '../api/dossiers';
 import { ApiError } from '../api/errors';
 import { apiRuntime } from '../api/runtime';
@@ -72,10 +69,7 @@ function readScraperFromEventDetails(
   return out;
 }
 
-function applyEvent(
-  prev: ProgressState,
-  event: SearchEvent,
-): ProgressState {
+function applyEvent(prev: ProgressState, event: SearchEvent): ProgressState {
   switch (event.eventType) {
     case 'SCRAPER_STARTED': {
       const info = readScraperFromEventDetails(event.details);
@@ -201,7 +195,8 @@ export function SearchProgressPage() {
     setState((prev) => applyEvent(prev, event));
   }, []);
 
-  const validSearchId = Number.isFinite(searchId) && searchId > 0 ? searchId : null;
+  const validSearchId =
+    Number.isFinite(searchId) && searchId > 0 ? searchId : null;
   const sseUrl = useMemo(() => {
     if (validSearchId === null) return null;
     return `${apiRuntime.baseUrl}/events/stream?search_id=${validSearchId}`;
@@ -392,7 +387,7 @@ export function SearchProgressPage() {
   return (
     <main className="dossiers-shell">
       <header className="dossiers-nav__brand">
-        <p className="dossiers-nav__eyebrow">PCDF · OSINT · RF01 / RF05</p>
+        <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
         <h1 className="dossiers-nav__title">Busca #{validSearchId}</h1>
         <p className="search-progress__connection" aria-live="polite">
           <span

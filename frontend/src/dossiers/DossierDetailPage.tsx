@@ -180,7 +180,7 @@ export function DossierDetailPage() {
     <main className="dossiers-shell">
       <nav className="dossiers-nav" aria-label="Navegacao do dossier">
         <div className="dossiers-nav__brand">
-          <p className="dossiers-nav__eyebrow">PCDF · OSINT · RF05</p>
+          <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
           <h1 className="dossiers-nav__title">Detalhe do dossier</h1>
         </div>
         <div className="dossiers-nav__actions">

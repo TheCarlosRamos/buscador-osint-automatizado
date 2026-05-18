@@ -10,7 +10,7 @@ RAG_COMPOSE ?= $(COMPOSE) --project-directory $(RAG_SERVICES_DIR) -p buscador-ra
 .DEFAULT_GOAL := help
 
 .PHONY: help check-tools setup-env setup install-frontend build up up-headed up-vault down restart reset \
-	logs logs-backend logs-frontend ps status health smoke seed-admin test-user \
+	logs logs-backend logs-frontend ps status health smoke sync-db-roles seed-admin test-user \
 	test test-backend test-workers test-frontend test-e2e lint lint-python lint-frontend format format-check
 
 help: ## Mostra os comandos disponiveis
@@ -41,6 +41,12 @@ setup-env: ## Cria .env local a partir dos exemplos, sem sobrescrever
 		mv "$$tmpfile" .env; \
 		echo "AUTH_JWT_SECRET_KEY dev atualizado para tamanho minimo de 32 bytes."; \
 	fi
+	@for key in APP_DB_USER APP_DB_PASSWORD API_WORKER_PASSWORD AUTH_JWT_SECRET_KEY BOOTSTRAP_ADMIN_EMAIL BOOTSTRAP_ADMIN_PASSWORD; do \
+		if ! grep -q "^$${key}=" .env 2>/dev/null; then \
+			grep "^$${key}=" .env.example >> .env; \
+			echo "Adicionado ao .env: $${key}"; \
+		fi; \
+	done
 	@echo "Arquivos .env prontos."
 
 setup: check-tools setup-env install-frontend ## Prepara ambiente local do mac
@@ -124,7 +130,10 @@ smoke: ## Faz checagens HTTP rapidas no stack em execucao
 	@$(COMPOSE) ps
 	@echo "Smoke test OK."
 
-seed-admin: ## Garante o admin dev e redefine a senha conforme .env
+sync-db-roles: ## Sincroniza senha e grants do papel api_worker (idempotente)
+	$(COMPOSE) exec -T postgres bash /docker-entrypoint-initdb.d/01_init_roles.sh
+
+seed-admin: sync-db-roles ## Garante o admin dev e redefine a senha conforme .env
 	$(COMPOSE) exec -T -e BOOTSTRAP_ADMIN_RESET_PASSWORD=true backend python -m database.seed
 
 test-user: setup-env ## Sobe tudo sem mocks, incluindo servicos RAG, e imprime URLs para teste manual de usuario
