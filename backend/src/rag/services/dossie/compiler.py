@@ -154,6 +154,7 @@ class DossieCompiler:
         limit: int = 1000,
         include_explanations: bool = True,
         include_post_explanations: bool = True,
+        include_summary: bool = True,
         post_explanation_limit: int | None = None,
         objective: str = DEFAULT_PROJECT_OBJECTIVE,
     ) -> dict[str, Any]:
@@ -172,6 +173,13 @@ class DossieCompiler:
         if include_explanations:
             links = [await self._with_explanation(alvo_id=alvo_id, link=link, objective=objective) for link in links]
 
+        resumo_llm = await self._build_summary(
+            alvo_id=alvo_id,
+            chunks=chunks,
+            links=links,
+            include_summary=include_summary,
+            objective=objective,
+        )
         timeline = self.timeline_builder.build(chunks)
         postagens = await self._build_postagens(
             alvo_id=alvo_id,
@@ -210,6 +218,7 @@ class DossieCompiler:
                 ),
             },
             "vinculos": links,
+            "resumo_llm": resumo_llm,
             "postagens": postagens,
             "timeline": timeline,
             "observacoes": [
@@ -242,6 +251,41 @@ class DossieCompiler:
                 "error": exc.__class__.__name__,
             }
         return enriched
+
+    async def _build_summary(
+        self,
+        *,
+        alvo_id: str,
+        chunks: list[dict[str, Any]],
+        links: list[dict[str, Any]],
+        include_summary: bool,
+        objective: str,
+    ) -> dict[str, Any] | None:
+        if not include_summary:
+            return None
+        try:
+            return await self.explainer.summarize_dossier(
+                alvo_id=alvo_id,
+                chunks=chunks,
+                links=links,
+                objective=objective,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "llm_dossier_summary_failed",
+                alvo_id=alvo_id,
+                error_class=exc.__class__.__name__,
+                error=str(exc) or repr(exc),
+            )
+            return {
+                "status": "unavailable",
+                "generated_by": "ollama",
+                "model": getattr(self.explainer, "model_name", None),
+                "is_ai_generated": False,
+                "text": "Resumo LLM indisponivel no momento; consulte vinculos, timeline e evidencias.",
+                "source_chunk_ids": [str(chunk["chunk_id"]) for chunk in chunks if chunk.get("chunk_id")],
+                "error": exc.__class__.__name__,
+            }
 
     async def _build_postagens(
         self,

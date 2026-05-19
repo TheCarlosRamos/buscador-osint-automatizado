@@ -47,6 +47,50 @@ else
     echo "[entrypoint.worker] Wazuh agent disabled (SIEM_TRANSPORT=${SIEM_TRANSPORT:-noop})"
 fi
 
+if [ "${WAIT_FOR_POSTGRES:-true}" = "true" ]; then
+    echo "[entrypoint.worker] waiting for PostgreSQL (${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432})"
+    python - <<'PY'
+import os
+import socket
+import sys
+import time
+
+import psycopg
+
+host = os.getenv("POSTGRES_HOST", "postgres")
+port = int(os.getenv("POSTGRES_PORT", "5432"))
+dbname = os.getenv("POSTGRES_DB", "osint_dev")
+user = os.getenv("POSTGRES_USER", "osint")
+password = os.getenv("POSTGRES_PASSWORD", "")
+timeout = float(os.getenv("WAIT_FOR_POSTGRES_TIMEOUT_SECONDS", "90"))
+deadline = time.monotonic() + timeout
+last_error = "not attempted"
+
+while True:
+    try:
+        socket.getaddrinfo(host, port)
+        with psycopg.connect(
+            host=host,
+            port=port,
+            dbname=dbname,
+            user=user,
+            password=password,
+            connect_timeout=3,
+        ):
+            pass
+        print("[entrypoint.worker] PostgreSQL is reachable")
+        sys.exit(0)
+    except Exception as exc:  # noqa: BLE001 - startup probe prints class only
+        last_error = f"{exc.__class__.__name__}: {exc}"
+
+    if time.monotonic() >= deadline:
+        print(f"[entrypoint.worker] PostgreSQL unavailable after {timeout:.0f}s: {last_error}", file=sys.stderr)
+        sys.exit(1)
+
+    time.sleep(2)
+PY
+fi
+
 if [ "${RUN_STORAGE_BOOTSTRAP:-true}" = "true" ]; then
     echo "[entrypoint.worker] ensuring S3 buckets exist"
     python -c "from storage.bootstrap import ensure_buckets; ensure_buckets()"

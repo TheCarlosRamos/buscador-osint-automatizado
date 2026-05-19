@@ -8,31 +8,41 @@ and capture the events emitted along each happy/sad path.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
-from datetime import UTC, datetime
-
 from database.models import CollectionResult, Dossier, Evidence, Inquiry, Search, User
 from src.dossier import service as dossier_service
 from src.events import EventType
 from src.queue import dossier_tasks
+
+_REAL_COMPILE_RAG_DOSSIE_FOR_PDF = dossier_tasks._compile_rag_dossie_for_pdf
 
 
 @pytest.fixture
 def db() -> Iterator[Session]:
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
     Base.metadata.create_all(engine)
-    SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=True, future=True)
-    session = SessionLocal()
+    session_local = sessionmaker(bind=engine, autocommit=False, autoflush=True, future=True)
+    session = session_local()
     try:
         yield session
     finally:
         session.close()
         engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def stub_rag_enrichment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        dossier_tasks,
+        "_compile_rag_dossie_for_pdf",
+        lambda _data: {"status": "stubbed", "vinculos": [], "resumo_llm": None},
+    )
 
 
 @pytest.fixture
@@ -177,6 +187,62 @@ class TestGenerateDossierHappyPath:
         assert dossier is not None
         assert dossier.status == "FINAL"
 
+    def test_rag_enrichment_uses_search_target_before_render(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        search, user = _seed_search_with_user(stub_session)
+        calls: list[dict] = []
+
+        def _fake_enrichment(data: dict) -> dict:
+            calls.append(data["search"])
+            return {
+                "resumo_llm": {"status": "ok", "text": "Resumo RAG"},
+                "vinculos": [{"nome": "Maria", "tipo_vinculo": "profissional", "score_vinculo": 0.8}],
+            }
+
+        monkeypatch.setattr(dossier_tasks, "_compile_rag_dossie_for_pdf", _fake_enrichment)
+
+        dossier_tasks.generate_dossier(search.id, user.id, "PUBLIC")
+
+        assert len(calls) == 1
+        assert calls[0]["id"] == search.id
+        assert calls[0]["inquiry_id"] == search.inquiry_id
+        assert calls[0]["query"] == "*"
+        assert calls[0]["status"] == "completed"
+        assert calls[0]["created_by"] == user.id
+
+    def test_rag_enrichment_compiles_using_search_alvo_id(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[dict] = []
+
+        class _FakeCompiler:
+            async def compile(self, **kwargs):
+                calls.append(kwargs)
+                return {"resumo_llm": {"status": "ok", "text": "Resumo RAG"}, "vinculos": []}
+
+        monkeypatch.setattr(dossier_tasks, "_compile_rag_dossie_for_pdf", _REAL_COMPILE_RAG_DOSSIE_FOR_PDF)
+        monkeypatch.setattr(dossier_tasks, "_new_rag_dossie_compiler", _FakeCompiler)
+
+        payload = dossier_tasks._compile_rag_dossie_for_pdf(
+            {"search": {"id": 42, "inquiry_id": 7, "query": "Joao Silva"}}
+        )
+
+        assert payload["resumo_llm"]["text"] == "Resumo RAG"
+        assert calls == [
+            {
+                "alvo_id": "search_42",
+                "inquiry_id": 7,
+                "target_name": "Joao Silva",
+                "include_explanations": False,
+                "include_post_explanations": False,
+                "include_summary": True,
+                "post_explanation_limit": 0,
+            }
+        ]
+
 
 @pytest.mark.unit
 class TestGenerateDossierRevision:
@@ -299,7 +365,10 @@ class TestGenerateDossierRevision:
         stub_session.add(revised)
         stub_session.commit()
 
-        monkeypatch.setattr(dossier_tasks, "render_dossier_pdf", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom")))
+        def _raise_render_error(*_a, **_kw):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(dossier_tasks, "render_dossier_pdf", _raise_render_error)
 
         with pytest.raises(RuntimeError):
             dossier_tasks.generate_dossier_revision(revised.id)

@@ -159,6 +159,80 @@ class TestRendererContent:
         # Both contributing sources are named in the link-inference section.
         assert "dodf" in text and "jusbrasil" in text
 
+    def test_renders_rag_summary_and_typed_links_when_available(self) -> None:
+        data = _baseline_data()
+        data["rag_dossie"] = {
+            "resumo_llm": {
+                "status": "ok",
+                "generated_by": "ollama",
+                "model": "llama3.1:8b",
+                "is_ai_generated": True,
+                "text": "Resumo executivo gerado pelo LLM local com base nos chunks recuperados.",
+                "source_chunk_ids": ["chunk-1", "chunk-2"],
+            },
+            "vinculos": [
+                {
+                    "pessoa_id": "person_maria",
+                    "nome": "Maria Souza",
+                    "score_vinculo": 0.87,
+                    "tipo_vinculo": "profissional",
+                    "regras": ["co_ocorrencia", "contexto_comum"],
+                    "fontes_distintas": ["dodf", "jusbrasil"],
+                    "contextos_comuns": ["ORG:empresa_x"],
+                    "entidades_relacionadas": ["person_joao"],
+                    "evidencias": [
+                        {
+                            "chunk_id": "chunk-1",
+                            "fonte": "dodf",
+                            "regra": "co_ocorrencia",
+                            "texto": "Maria Souza aparece no mesmo contexto de Joao Silva.",
+                        }
+                    ],
+                    "explicacao_llm": {
+                        "status": "ok",
+                        "generated_by": "ollama",
+                        "model": "llama3.1:8b",
+                        "is_ai_generated": True,
+                        "text": "A correlacao e preliminar e depende de revisao humana.",
+                        "source_chunk_ids": ["chunk-1"],
+                    },
+                }
+            ],
+        }
+
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+
+        assert "Resumo Gerado por LLM" in text
+        assert "Resumo executivo gerado pelo LLM local" in text
+        assert "Tipo do vínculo" in text
+        assert "Profissional / organização" in text
+        assert "Explicação gerada por LLM" in text
+        assert "A correlacao e preliminar" in text
+
+    def test_renders_unavailable_summary_without_source_chunk_dump(self) -> None:
+        data = _baseline_data()
+        data["rag_dossie"] = {
+            "resumo_llm": {
+                "status": "unavailable",
+                "generated_by": "ollama",
+                "model": "llama3.1:8b",
+                "is_ai_generated": False,
+                "text": "Resumo LLM indisponivel no momento; consulte vinculos, timeline e evidencias.",
+                "source_chunk_ids": ["chunk-1", "chunk-2"],
+                "error": "TimeoutError",
+            },
+            "vinculos": [],
+        }
+
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+
+        assert "Resumo LLM indisponivel no momento" in text
+        assert "IA: não" in text
+        assert "Erro: TimeoutError" in text
+        assert "Chunks de origem" not in text
+
     def test_link_inference_when_no_multi_source_persons(self) -> None:
         data = _baseline_data()
         data["persons"] = [

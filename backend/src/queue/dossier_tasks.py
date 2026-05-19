@@ -16,6 +16,7 @@ The audit trail is the source of truth — events are opportunistic.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import structlog
@@ -79,6 +80,7 @@ def generate_dossier(
     session = SessionLocal()
     try:
         data = preparar_dados_para_relatorio(session, search_id)
+        data["rag_dossie"] = _compile_rag_dossie_for_pdf(data)
         pdf_bytes = render_dossier_pdf(data)
 
         dossier = create_dossier(
@@ -180,6 +182,7 @@ def generate_dossier_revision(self, dossier_id: int) -> dict[str, Any]:
             excluded_evidence_ids=excluded_evidence_ids,
             excluded_result_ids=excluded_result_ids,
         )
+        data["rag_dossie"] = _compile_rag_dossie_for_pdf(data)
         pdf_bytes = render_dossier_pdf(data)
 
         attach_generated_pdf_to_dossier(session, dossier=dossier, arquivo_bytes=pdf_bytes)
@@ -230,6 +233,55 @@ def generate_dossier_revision(self, dossier_id: int) -> dict[str, Any]:
         raise
     finally:
         session.close()
+
+
+def _compile_rag_dossie_for_pdf(data: dict[str, Any]) -> dict[str, Any]:
+    """Request the RAG dossier payload used by the PDF summary/RF06 sections."""
+    search = data.get("search") or {}
+    search_id = search.get("id")
+    inquiry_id = search.get("inquiry_id")
+    alvo_id = f"search_{search_id}" if search_id is not None else None
+    if not alvo_id or inquiry_id is None:
+        return {
+            "status": "skipped",
+            "reason": "search_without_rag_target",
+            "alvo_id": alvo_id,
+            "inquiry_id": inquiry_id,
+        }
+
+    try:
+        return asyncio.run(
+            _new_rag_dossie_compiler().compile(
+                alvo_id=alvo_id,
+                inquiry_id=int(inquiry_id),
+                target_name=search.get("query"),
+                include_explanations=False,
+                include_post_explanations=False,
+                include_summary=True,
+                post_explanation_limit=0,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "dossier_rag_enrichment_failed",
+            search_id=search_id,
+            inquiry_id=inquiry_id,
+            alvo_id=alvo_id,
+            error=str(exc),
+        )
+        return {
+            "status": "unavailable",
+            "reason": exc.__class__.__name__,
+            "alvo_id": alvo_id,
+            "inquiry_id": inquiry_id,
+        }
+
+
+def _new_rag_dossie_compiler() -> Any:
+    """Instantiate the RAG compiler lazily so API dispatch import stays light."""
+    from src.rag.services.dossie import DossieCompiler  # noqa: PLC0415
+
+    return DossieCompiler()
 
 
 def _mark_existing_dossier_revoked(session, search_id: int) -> None:

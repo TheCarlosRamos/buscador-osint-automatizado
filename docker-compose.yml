@@ -59,8 +59,10 @@ services:
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       LLM_MODEL_NAME: ${LLM_MODEL_NAME:-llama3.1:8b}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
+      LLM_SUMMARY_TIMEOUT_SECONDS: ${LLM_SUMMARY_TIMEOUT_SECONDS:-180}
       LLM_NUM_PREDICT: ${LLM_NUM_PREDICT:-384}
       LLM_POST_EXPLANATION_LIMIT: ${LLM_POST_EXPLANATION_LIMIT:-5}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_INTERNAL_BOOTSTRAP_SERVERS:-kafka:29092}
       VAULT_ENABLED: ${VAULT_ENABLED:-false}
       VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
@@ -128,8 +130,10 @@ services:
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       LLM_MODEL_NAME: ${LLM_MODEL_NAME:-llama3.1:8b}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
+      LLM_SUMMARY_TIMEOUT_SECONDS: ${LLM_SUMMARY_TIMEOUT_SECONDS:-180}
       LLM_NUM_PREDICT: ${LLM_NUM_PREDICT:-384}
       LLM_POST_EXPLANATION_LIMIT: ${LLM_POST_EXPLANATION_LIMIT:-5}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_INTERNAL_BOOTSTRAP_SERVERS:-kafka:29092}
       VAULT_ENABLED: ${VAULT_ENABLED:-false}
       VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
@@ -162,6 +166,7 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile.worker
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy

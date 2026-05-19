@@ -66,12 +66,26 @@ class FakeExplainer:
             "source_attribution": source_attribution,
         }
 
+    async def summarize_dossier(self, **_kwargs):
+        return {
+            "status": "ok",
+            "generated_by": "ollama",
+            "model": self.model_name,
+            "prompt_version": "test-summary",
+            "is_ai_generated": True,
+            "text": "Resumo executivo gerado pelo LLM local.",
+            "source_chunk_ids": ["chunk-1"],
+        }
+
 
 class FailingExplainer(FakeExplainer):
     async def explain_link(self, **_kwargs):
         raise RuntimeError("ollama offline")
 
     async def explain_post(self, **_kwargs):
+        raise RuntimeError("ollama offline")
+
+    async def summarize_dossier(self, **_kwargs):
         raise RuntimeError("ollama offline")
 
 
@@ -167,6 +181,8 @@ def test_dossie_compiler_adds_local_llm_explanations():
     assert dossie["collection_name"] == "inquiry_7_alvo_1"
     assert dossie["resumo"]["total_vinculos"] == 1
     assert dossie["resumo"]["total_postagens"] == 1
+    assert dossie["resumo_llm"]["status"] == "ok"
+    assert dossie["resumo_llm"]["text"] == "Resumo executivo gerado pelo LLM local."
     assert dossie["vinculos"][0]["explicacao_llm"]["status"] == "ok"
     assert dossie["postagens"][0]["chunk_id"] == "chunk-1"
     assert dossie["postagens"][0]["fonte"] == "instagram"
@@ -190,6 +206,9 @@ def test_dossie_compiler_keeps_dossier_available_when_ollama_fails():
     explanation = dossie["vinculos"][0]["explicacao_llm"]
     assert explanation["status"] == "unavailable"
     assert explanation["source_chunk_ids"] == ["chunk-1"]
+    assert dossie["resumo_llm"]["status"] == "unavailable"
+    assert dossie["resumo_llm"]["is_ai_generated"] is False
+    assert dossie["resumo_llm"]["error"] == "RuntimeError"
 
 
 def test_dossie_compiler_keeps_scraped_posts_when_post_llm_fails():

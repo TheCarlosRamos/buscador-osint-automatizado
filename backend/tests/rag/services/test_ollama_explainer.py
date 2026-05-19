@@ -1,3 +1,4 @@
+from src.rag.config import settings
 from src.rag.services.llm.ollama import OllamaExplainer
 
 
@@ -54,3 +55,16 @@ def test_ollama_post_prompt_explains_only_scraped_content():
     assert "informacao retirada do usuario @fulano do instagram" in prompt
     assert "Postagem publica menciona Joao Silva" in prompt
     assert "https://example.test/post/1" in prompt
+
+
+def test_ollama_explainer_uses_separate_summary_timeout():
+    explainer = OllamaExplainer(
+        base_url="http://localhost:11434",
+        model_name="llama3.1:8b",
+        timeout_seconds=3,
+        summary_timeout_seconds=120,
+    )
+
+    assert explainer.timeout_seconds == 3
+    assert explainer.summary_timeout_seconds == 120
+    assert settings.OLLAMA_KEEP_ALIVE

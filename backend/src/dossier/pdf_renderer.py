@@ -28,6 +28,7 @@ from collections.abc import Callable
 from datetime import datetime
 from io import BytesIO
 from typing import Any
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -107,6 +108,8 @@ def render_dossier_pdf(
     story.extend(_section_per_source(data, styles, fetcher))
     story.append(PageBreak())
     story.extend(_section_timeline(data, styles))
+    story.append(PageBreak())
+    story.extend(_section_llm_summary(data, styles))
     story.append(PageBreak())
     story.extend(_section_link_inference(data, styles))
     story.append(PageBreak())
@@ -300,9 +303,88 @@ def _section_timeline(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -
     return flow
 
 
+def _section_llm_summary(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
+    """RAG/LLM executive summary for the generated dossier."""
+    flow: list[Any] = [Paragraph("Resumo Gerado por LLM", styles["h1"])]
+    rag_dossie = data.get("rag_dossie") or {}
+    resumo_llm = rag_dossie.get("resumo_llm") or {}
+    summary_text = resumo_llm.get("text")
+
+    if summary_text:
+        flow.append(Paragraph(_safe(summary_text), styles["body"]))
+        flow.append(Spacer(1, 0.3 * cm))
+        is_ai_generated = resumo_llm.get("is_ai_generated")
+        ai_label = "IA: sim" if is_ai_generated is True else "IA: não"
+        flow.append(
+            Paragraph(
+                _safe(
+                    " | ".join(
+                        [
+                            f"Status: {resumo_llm.get('status') or '—'}",
+                            f"Gerador: {resumo_llm.get('generated_by') or '—'}",
+                            f"Modelo: {resumo_llm.get('model') or '—'}",
+                            ai_label,
+                            f"Erro: {resumo_llm.get('error')}" if resumo_llm.get("error") else "",
+                        ]
+                    )
+                    .replace(" |  | ", " | ")
+                    .strip(" |")
+                ),
+                styles["small"],
+            )
+        )
+        source_chunk_ids = resumo_llm.get("source_chunk_ids") or []
+        if source_chunk_ids and resumo_llm.get("status") == "ok":
+            chunks_text = f"Chunks de origem: {', '.join(map(str, source_chunk_ids[:12]))}"
+            flow.append(Paragraph(_safe(chunks_text), styles["small"]))
+        return flow
+
+    rag_status = rag_dossie.get("status")
+    if rag_status in {"skipped", "unavailable"}:
+        flow.append(
+            Paragraph(
+                _safe(
+                    "O serviço RAG/LLM foi requisitado, mas não retornou resumo para este dossiê "
+                    f"(status: {rag_status}; motivo: {rag_dossie.get('reason') or '—'})."
+                ),
+                styles["body"],
+            )
+        )
+    else:
+        flow.append(Paragraph("Resumo LLM não retornado pelo serviço RAG para este dossiê.", styles["body"]))
+    return flow
+
+
 def _section_link_inference(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
-    """RF06 — persons whose ``sources`` length ≥ 2 (i.e. found by ≥2 scrapers)."""
+    """RF06 — prefer RAG inferred links, fall back to legacy person-source correlation."""
     flow: list[Any] = [Paragraph("Inferência de Vínculos", styles["h1"])]
+    rag_dossie = data.get("rag_dossie") or {}
+    rag_links = rag_dossie.get("vinculos") or []
+    if rag_links:
+        flow.append(
+            Paragraph(
+                "Vínculos requisitados ao serviço RAG e inferidos por regras determinísticas de NER/RAG. "
+                "As explicações LLM abaixo são apoio textual para revisão humana.",
+                styles["body"],
+            )
+        )
+        for link in rag_links:
+            flow.extend(_render_rag_link(link, styles))
+        return flow
+
+    if rag_dossie.get("status") in {"skipped", "unavailable"}:
+        flow.append(
+            Paragraph(
+                _safe(
+                    "O serviço RAG foi requisitado, mas a inferência especializada não ficou disponível "
+                    f"(status: {rag_dossie.get('status')}; motivo: {rag_dossie.get('reason') or '—'}). "
+                    "Abaixo segue a correlação local por múltiplas fontes."
+                ),
+                styles["body"],
+            )
+        )
+        flow.append(Spacer(1, 0.4 * cm))
+
     persons = data.get("persons") or []
 
     multi_source = [p for p in persons if len(p.get("sources") or []) >= 2]
@@ -355,6 +437,57 @@ def _section_link_inference(data: dict[str, Any], styles: dict[str, ParagraphSty
                     styles["small"],
                 )
             )
+    return flow
+
+
+def _render_rag_link(link: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
+    flow: list[Any] = [Spacer(1, 0.3 * cm)]
+    title = link.get("nome") or link.get("pessoa_id") or "Vínculo sem entidade nomeada"
+    flow.append(Paragraph(_safe(title), styles["h2"]))
+    rows = [
+        ("Tipo do vínculo", _format_link_type(link.get("tipo_vinculo"))),
+        ("Score", f"{float(link.get('score_vinculo') or 0.0):.3f}"),
+        ("Fontes distintas", ", ".join(link.get("fontes_distintas") or []) or "—"),
+        ("Regras acionadas", ", ".join(link.get("regras") or []) or "—"),
+        ("Contextos comuns", ", ".join(link.get("contextos_comuns") or []) or "—"),
+        ("Entidades relacionadas", ", ".join(link.get("entidades_relacionadas") or []) or "—"),
+    ]
+    flow.append(_kv_table(rows))
+
+    explicacao = link.get("explicacao_llm") or {}
+    if explicacao.get("text"):
+        flow.append(Spacer(1, 0.2 * cm))
+        flow.append(Paragraph("Explicação gerada por LLM", styles["h2"]))
+        flow.append(Paragraph(_safe(explicacao.get("text")), styles["body"]))
+        flow.append(
+            Paragraph(
+                _safe(
+                    " | ".join(
+                        [
+                            f"Status: {explicacao.get('status') or '—'}",
+                            f"Gerador: {explicacao.get('generated_by') or '—'}",
+                            f"Modelo: {explicacao.get('model') or '—'}",
+                        ]
+                    )
+                ),
+                styles["small"],
+            )
+        )
+
+    evidencias = link.get("evidencias") or []
+    if evidencias:
+        rows = [["Chunk", "Fonte", "Regra", "Trecho"]]
+        for evidence in evidencias[:5]:
+            rows.append(
+                [
+                    _truncate(evidence.get("chunk_id"), 18),
+                    _truncate(evidence.get("fonte"), 20),
+                    _truncate(evidence.get("regra"), 20),
+                    _truncate(evidence.get("texto"), 80),
+                ]
+            )
+        flow.append(Spacer(1, 0.2 * cm))
+        flow.append(_data_table(rows, col_widths=[3 * cm, 3 * cm, 3 * cm, 8 * cm]))
     return flow
 
 
@@ -632,6 +765,20 @@ def _person_display_name(person: dict[str, Any]) -> str:
     surname = person.get("surname") or ""
     composed = f"{first} {surname}".strip()
     return composed or person.get("full_name_normalized") or "Entidade sem nome"
+
+
+def _format_link_type(value: Any) -> str:
+    labels = {
+        "criminoso": "Criminoso / grupo",
+        "profissional": "Profissional / organização",
+        "social": "Social / coocorrência",
+    }
+    text = str(value or "").strip()
+    return labels.get(text, text or "—")
+
+
+def _safe(value: Any) -> str:
+    return escape(str(value or "—"))
 
 
 def _format_dt(value: Any) -> str:
