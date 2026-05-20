@@ -23,8 +23,9 @@ is set.
    sentinel direct-request path fires, and the workers' egress IP is
    the host's. Set ``ANONYMITY_REQUIRED=true`` once a provider is
    wired up so any regression that empties the pool fails closed
-   instead of silently leaking the PCDF IP. The automated egress-IP
-   verification is tracked separately in #203.
+   instead of silently leaking the PCDF IP. Automated egress-IP verification:
+   ``workers/tests/integration/test_anonymity.py`` (see
+   ``documentation/secops/anonymity-verification.md``).
 """
 
 from __future__ import annotations
