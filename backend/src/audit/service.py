@@ -256,8 +256,8 @@ def list_audit_logs(
             "user_name": user_name,
             "target_table": row.entity_type,
             "target_id": row.entity_id,
-            "source_ip": row.source_ip,
-            "user_agent": row.user_agent,
+            "source_ip": row.source_ip or (row.payload or {}).get("ip"),
+            "user_agent": row.user_agent or (row.payload or {}).get("user_agent"),
             "payload": row.payload or {},
         }
         for row, user_name in rows
