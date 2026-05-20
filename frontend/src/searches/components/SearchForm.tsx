@@ -110,6 +110,9 @@ export function SearchForm({
     if (values.email.trim() && !EMAIL_RE.test(values.email.trim())) {
       e.email = 'E-mail inválido';
     }
+    if (values.phone.trim() && stripPhoneFormatting(values.phone).length < 8) {
+      e.phone = 'Telefone inválido';
+    }
     return e;
   }, [values]);
 
@@ -293,7 +296,7 @@ export function SearchForm({
           </div>
 
           <div className="search-form__row">
-            <FormField label="Telefone" htmlFor="search-form-phone">
+            <FormField label="Telefone" htmlFor="search-form-phone" error={touched.phone ? errors.phone : undefined}>
               <Input
                 id="search-form-phone"
                 value={values.phone}
@@ -305,6 +308,7 @@ export function SearchForm({
                 inputMode="tel"
                 autoComplete="off"
                 mono
+                invalid={Boolean(touched.phone && errors.phone)}
               />
             </FormField>
 
