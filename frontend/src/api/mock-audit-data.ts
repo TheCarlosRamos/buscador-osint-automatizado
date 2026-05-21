@@ -9,6 +9,17 @@ function fixedDate(year: number, month: number, day: number, hour: number, minut
 }
 
 /**
+ * Deterministic mock hash chain for testing. In production, hashes are
+ * computed from the actual row data. Here we generate stable values so
+ * the visual regression baselines don't drift.
+ */
+function generateMockHash(rowId: number): string {
+  // Deterministic hex string based on row id (always 64 chars for SHA-256)
+  const hex = rowId.toString(16).padStart(8, '0');
+  return hex.repeat(8).slice(0, 64);
+}
+
+/**
  * Mock catalogue. The visible subset depends on the logged-in role:
  * ADMINISTRATOR sees every row, SUPERVISOR sees only same-team actor
  * rows (mock-mode reproduces the simple "everything except the system
@@ -31,6 +42,8 @@ export const MOCK_AUDIT_RECORDS: AuditLogItem[] = [
       classification: 'CONFIDENTIAL',
       size_bytes: 384220,
     },
+    rowHash: generateMockHash(9001),
+    prevHash: generateMockHash(9000),
   },
   {
     id: 9002,
@@ -48,6 +61,8 @@ export const MOCK_AUDIT_RECORDS: AuditLogItem[] = [
       cpf_last_4: '7735',
       criteria_count: 2,
     },
+    rowHash: generateMockHash(9002),
+    prevHash: generateMockHash(9001),
   },
   {
     id: 9003,
@@ -64,6 +79,8 @@ export const MOCK_AUDIT_RECORDS: AuditLogItem[] = [
       requester_role: 'SUPERVISOR',
       owner_id: 8,
     },
+    rowHash: generateMockHash(9003),
+    prevHash: generateMockHash(9002),
   },
   {
     id: 9004,
@@ -80,6 +97,8 @@ export const MOCK_AUDIT_RECORDS: AuditLogItem[] = [
       pipeline: 'social-public',
       run_id: 512,
     },
+    rowHash: generateMockHash(9004),
+    prevHash: generateMockHash(9003),
   },
   {
     id: 9005,
@@ -95,5 +114,7 @@ export const MOCK_AUDIT_RECORDS: AuditLogItem[] = [
     payload: {
       login_method: 'password',
     },
+    rowHash: generateMockHash(9005),
+    prevHash: generateMockHash(9004),
   },
 ];

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 
-import { listAuditLogs } from '../api/audit';
+import { listAuditLogs, verifyAuditLogChain } from '../api/audit';
 import type { AuditLogListResponse } from '../api/types';
 import {
   Alert,
@@ -61,6 +61,13 @@ export function AuditLogPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedRow, setExpandedRow] = useState<number | null>(null);
+  const [chainVerifyLoading, setChainVerifyLoading] = useState(false);
+  const [chainVerifyResult, setChainVerifyResult] = useState<{
+    ok: boolean;
+    message: string;
+    rowsVerified: number;
+  } | null>(null);
+  const [chainVerifyError, setChainVerifyError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,12 +127,45 @@ export function AuditLogPage() {
       date_to: draft.dateTo.trim() || undefined,
     });
     setExpandedRow(null);
+    setChainVerifyResult(null);
+    setChainVerifyError(null);
   }
 
   function handleClearFilters() {
     setDraft(defaultDraft);
     queryState.clearFilters();
     setExpandedRow(null);
+    setChainVerifyResult(null);
+    setChainVerifyError(null);
+  }
+
+  async function handleVerifyChain() {
+    setChainVerifyLoading(true);
+    setChainVerifyError(null);
+    setChainVerifyResult(null);
+    try {
+      const dateFrom = filters.date_from?.trim()
+        ? `${filters.date_from.trim()}T00:00:00.000Z`
+        : undefined;
+      const dateTo = filters.date_to?.trim()
+        ? `${filters.date_to.trim()}T23:59:59.999Z`
+        : undefined;
+      const result = await verifyAuditLogChain({
+        dateFrom,
+        dateTo,
+      });
+      setChainVerifyResult({
+        ok: result.isValid,
+        message: result.message,
+        rowsVerified: result.rowsVerified,
+      });
+    } catch {
+      setChainVerifyError(
+        'Não foi possível verificar a cadeia de hashes. Confirme sua sessão e tente de novo.',
+      );
+    } finally {
+      setChainVerifyLoading(false);
+    }
   }
 
   function toggleRow(id: number) {
@@ -246,6 +286,51 @@ export function AuditLogPage() {
         </section>
       </Card>
 
+      <Card>
+        <section aria-labelledby="audit-chain-verify-heading">
+          <h2 id="audit-chain-verify-heading" className="sr-only">
+            Verificação da cadeia de hashes
+          </h2>
+          <div className="dossiers-filters">
+            <p className="audit-log-verify-intro">
+              Valide criptograficamente os registros no banco para a janela
+              selecionada (com ancoragem ao predecessor global). Opcional: use
+              data inicial e final nos filtros antes de verificar.
+            </p>
+            <div className="dossiers-filters__actions">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={chainVerifyLoading}
+                onClick={() => void handleVerifyChain()}
+              >
+                {chainVerifyLoading ? 'Verificando…' : 'Verificar cadeia SHA-256'}
+              </Button>
+            </div>
+          </div>
+          {chainVerifyError ? (
+            <Alert tone="error" title="Verificação">
+              {chainVerifyError}
+            </Alert>
+          ) : null}
+          {chainVerifyResult ? (
+            <Alert
+              tone={chainVerifyResult.ok ? 'success' : 'error'}
+              title={
+                chainVerifyResult.ok
+                  ? 'Cadeia íntegra'
+                  : 'Cadeia inconsistente ou adulterada'
+              }
+            >
+              <p className="audit-log-verify-message">{chainVerifyResult.message}</p>
+              <p className="audit-log-verify-meta">
+                Linhas analisadas: {chainVerifyResult.rowsVerified}
+              </p>
+            </Alert>
+          ) : null}
+        </section>
+      </Card>
+
       {error ? (
         <Alert tone="error" title="Erro ao carregar">
           {error}
@@ -313,9 +398,16 @@ export function AuditLogPage() {
                         <td>
                           <span
                             className="audit-log-integrity"
-                            title="Tabela particionada com trigger BEFORE UPDATE/DELETE."
+                            title="Imutabilidade estrutural (partição + trigger). O hash SHA-256 por linha integra a cadeia global; use “Verificar cadeia” para validar a janela."
                           >
-                            Imutável
+                            Imutável (DB)
+                          </span>
+                          <br />
+                          <span
+                            className="audit-log-hash-chain"
+                            title={`Hash da cadeia (SHA-256): ${row.rowHash.slice(0, 16)}...`}
+                          >
+                            Hash: {row.rowHash.slice(0, 12)}
                           </span>
                         </td>
                         <td>

@@ -272,6 +272,13 @@ class AuditLog(Base):
     source_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
     user_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # Hash chain columns (#183 / PR #183): added by migration 0030 for
+    # external verification of audit log integrity. prev_hash is the SHA-256
+    # of the previous row (or a sentinel for the chain start). row_hash is
+    # SHA-256(prev_hash || canonical_json(row)). Used by the verification
+    # endpoint/CLI to detect tampering without trusting the DB trigger.
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    row_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 

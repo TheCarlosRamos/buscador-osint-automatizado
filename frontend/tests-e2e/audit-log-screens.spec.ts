@@ -48,8 +48,9 @@ test.describe('Audit log viewer', () => {
     ).toBeVisible();
     await expect(page.getByText('dossier.create').first()).toBeVisible();
     await expect(page.getByText('etl.start')).toBeVisible();
-    // Immutability badge appears on every visible row.
-    expect(await page.getByText('Imutável').count()).toBeGreaterThan(0);
+    // Immutability badge appears on every visible row, now with hash chain reference.
+    expect(await page.getByText('Estruturalmente imutável').count()).toBeGreaterThan(0);
+    expect(await page.getByText(/^Hash: /).count()).toBeGreaterThan(0);
 
     await expect(page).toHaveScreenshot('audit-log-default.png', {
       fullPage: true,
