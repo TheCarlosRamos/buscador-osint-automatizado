@@ -1,7 +1,7 @@
 # Wazuh Agent Deployment
 
 **Project:** Buscador OSINT Automatizado (PCDF / UnB)
-**Last updated:** 2026-05-01
+**Last updated:** 2026-05-14
 
 How the Wazuh agent gets into each application container, how it self-enrolls with the manager, and how to verify it's reporting. This file documents patterns added by issues #30 (backend) and #97 (workers) — for the broader integration story see [`README.md`](./README.md).
 
@@ -24,12 +24,16 @@ Both backend and worker agents follow the same pattern: installed at build time,
 
 ### Install layer (build time)
 
-The agent .deb is downloaded and installed in the runtime stage of [`backend/Dockerfile`](../../backend/Dockerfile), pinned to **4.9.2-1**:
+The agent .deb is downloaded and installed in the runtime stage of [`backend/Dockerfile`](../../backend/Dockerfile), pinned to **4.9.2-1** and selected dynamically for `amd64` vs `arm64`:
 
 ```dockerfile
 ARG WAZUH_AGENT_VERSION=4.9.2-1
+ARG TARGETARCH
 
-RUN curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_amd64.deb" \
+RUN arch="${TARGETARCH:-}" \
+ && if [ -z "$arch" ]; then arch="$(dpkg --print-architecture)"; fi \
+ && case "$arch" in amd64|arm64) ;; *) echo "Unsupported Wazuh agent architecture: $arch" >&2; exit 1 ;; esac \
+ && curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_${arch}.deb" \
         -o /tmp/wazuh-agent.deb \
  && WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='fastapi' \
         dpkg -i /tmp/wazuh-agent.deb \
