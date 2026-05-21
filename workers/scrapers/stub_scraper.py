@@ -11,6 +11,7 @@ to all intent types would force every routing test to special-case it.
 
 from __future__ import annotations
 
+import base64
 from datetime import UTC, datetime
 from typing import Any
 
@@ -24,6 +25,7 @@ class StubScraper(BaseScraper):
 
     def search(self, intent: dict[str, Any]) -> list[dict[str, Any]]:
         value = str(intent.get("value", ""))
+        html = f"<html><body><p>Stub result for {value}</p></body></html>".encode()
         return [
             {
                 "search_id": intent.get("search_id"),
@@ -32,6 +34,12 @@ class StubScraper(BaseScraper):
                 "source_url": f"https://stub.invalid/?q={value}",
                 "scraped_at": datetime.now(UTC).isoformat(),
                 "raw_payload": {"intent": intent, "stub": True},
-                "media": [],
+                "media": [
+                    {
+                        "filename": "stub.html",
+                        "content_type": "text/html",
+                        "content_b64": base64.b64encode(html).decode("ascii"),
+                    }
+                ],
             }
         ]

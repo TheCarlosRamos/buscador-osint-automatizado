@@ -9,11 +9,12 @@ Supports CPF, ``requires_role="SUPERVISOR"``.
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 from workers.shared.base_scraper import BaseScraper
 from workers.shared.registry import scraper_plugin
-from workers.shared.result_adapter import make_results
+from workers.shared.result_adapter import make_result
 
 _BASE_URL = "https://www.jusbrasil.com.br/busca"
 _RELEVANT_PATH_HINTS = ("jusbrasil.com.br", "/busca/", "/processos/", "/jurisprudencia/")
@@ -74,4 +75,23 @@ class JusbrasilScraper(BaseScraper):
             if len(results) >= 3:
                 break
 
-        return make_results(intent, source=self.name, items=results[:20])
+        final: list[dict] = []
+        for item in results[:20]:
+            media: list[dict] = []
+            url = item.get("url", "")
+            if url:
+                try:
+                    r = self.http_client.get(url)
+                    if r.ok:
+                        fname = url.rstrip("/").split("/")[-1][:64] or "page"
+                        if "." not in fname:
+                            fname += ".html"
+                        media.append({
+                            "filename": fname,
+                            "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
+                            "content_b64": base64.b64encode(r.content).decode("ascii"),
+                        })
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            final.append(make_result(intent, source=self.name, raw_payload=item, media=media))
+        return final
