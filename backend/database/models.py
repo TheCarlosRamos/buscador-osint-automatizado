@@ -34,6 +34,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    text,
     true,
 )
 from sqlalchemy import Enum as SAEnum
@@ -272,6 +273,13 @@ class AuditLog(Base):
     source_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
     user_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # Hash chain columns (#183 / PR #183): added by migration 0030 for
+    # external verification of audit log integrity. prev_hash is the SHA-256
+    # of the previous row (or a sentinel for the chain start). row_hash is
+    # SHA-256(prev_hash || canonical_json(row)). Used by the verification
+    # endpoint/CLI to detect tampering without trusting the DB trigger.
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    row_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
@@ -461,17 +469,28 @@ class Dossier(Base):
     """
 
     __tablename__ = "dossiers"
+    __table_args__ = (
+        Index("ix_dossiers_search_id", "search_id"),
+        Index("ix_dossiers_parent_dossier_id", "parent_dossier_id"),
+        Index(
+            "uq_dossiers_latest_per_search",
+            "search_id",
+            unique=True,
+            sqlite_where=text("is_latest_version = 1"),
+            postgresql_where=text("is_latest_version = true"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False, index=True)
+    search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False)
+    parent_dossier_id: Mapped[int | None] = mapped_column(
+        ForeignKey("dossiers.id", ondelete="SET NULL"), nullable=True
+    )
     generated_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False)
     classification: Mapped[str] = mapped_column(String(32), nullable=False)
     version_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     is_latest_version: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
-    supersedes_dossier_id: Mapped[int | None] = mapped_column(
-        ForeignKey("dossiers.id", ondelete="SET NULL"), nullable=True, index=True
-    )
     revision_metadata: Mapped[dict] = mapped_column(
         JSON().with_variant(JSONB, "postgresql"),
         nullable=False,

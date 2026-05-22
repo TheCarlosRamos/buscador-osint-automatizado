@@ -10,11 +10,13 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
-from database.models import AuditLog, Dossier, Evidence, Inquiry, Search, User
+from datetime import UTC, datetime
+
+from database.models import CollectionResult, Dossier, Evidence, Inquiry, Search, User
 from src.dossier import service as dossier_service
 from src.events import EventType
 from src.queue import dossier_tasks
@@ -101,8 +103,12 @@ def stub_upload(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
         }
 
     monkeypatch.setattr(dossier_service, "fazer_upload_dossier", _fake)
-    monkeypatch.setattr(dossier_service, "_timestamp_pdf", lambda _bytes: "BASE64TSR=")
     return calls
+
+
+@pytest.fixture(autouse=True)
+def stub_tsa(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dossier_service, "_timestamp_pdf", lambda _bytes: "BASE64TSR=")
 
 
 def _seed_search_with_user(db: Session) -> tuple[Search, User]:
@@ -142,7 +148,7 @@ class TestGenerateDossierHappyPath:
         assert dossier.classification == "RESTRICTED"
         assert dossier.sha256 == "c" * 64
         assert dossier.size_bytes > 0
-        assert result == {"dossier_id": dossier.id, "search_id": search.id, "version_number": 1}
+        assert result == {"dossier_id": dossier.id, "search_id": search.id}
 
         # Storage hit exactly once with the placeholder bytes.
         assert len(stub_upload) == 1
@@ -176,66 +182,142 @@ class TestGenerateDossierHappyPath:
         assert dossier is not None
         assert dossier.status == "FINAL"
 
-    def test_revision_creates_v2_and_supersedes_previous(
+
+@pytest.mark.unit
+class TestGenerateDossierRevision:
+    def test_completes_pending_revision_and_publishes_completed(
         self,
         stub_session: Session,
         captured_events: list[dict],
         stub_upload: list[dict],
     ) -> None:
         search, user = _seed_search_with_user(stub_session)
-        ev = Evidence(
+        original = Dossier(
             search_id=search.id,
-            source="DODF",
-            source_url="https://example.test",
-            storage_path="evidence/path",
-            sha256="e" * 64,
+            generated_by=user.id,
+            status="SUPERSEDED",
+            classification="PUBLIC",
+            is_latest_version=False,
+            size_bytes=10,
+            storage_path="s3://old.pdf",
+            sha256="o" * 64,
+        )
+        evidence_keep = Evidence(
+            search_id=search.id,
+            source="keep",
+            source_url="https://example.test/keep",
+            storage_path="buscas/keep",
+            sha256="1" * 64,
             content_type="application/pdf",
             read_only=True,
         )
-        stub_session.add(ev)
-        previous = Dossier(
+        evidence_drop = Evidence(
+            search_id=search.id,
+            source="drop",
+            source_url="https://example.test/drop",
+            storage_path="buscas/drop",
+            sha256="2" * 64,
+            content_type="application/pdf",
+            read_only=True,
+        )
+        result_keep = CollectionResult(
+            search_id=search.id,
+            source_id=None,
+            status="success",
+            content_hash="3" * 64,
+            collected_at=datetime.now(UTC),
+        )
+        result_drop = CollectionResult(
+            search_id=search.id,
+            source_id=None,
+            status="success",
+            content_hash="4" * 64,
+            collected_at=datetime.now(UTC),
+        )
+        stub_session.add_all([original, evidence_keep, evidence_drop, result_keep, result_drop])
+        stub_session.flush()
+        revised = Dossier(
+            search_id=search.id,
+            parent_dossier_id=original.id,
+            generated_by=user.id,
+            status="DRAFT",
+            classification="PUBLIC",
+            revision_metadata={
+                "requested_by_user_id": user.id,
+                "excluded_evidence_ids": [evidence_drop.id],
+                "excluded_result_ids": [result_drop.id],
+            },
+            size_bytes=0,
+            storage_path="",
+            sha256="",
+        )
+        stub_session.add(revised)
+        stub_session.commit()
+
+        result = dossier_tasks.generate_dossier_revision(revised.id)
+
+        stub_session.refresh(revised)
+        assert revised.status == "FINAL"
+        assert revised.is_latest_version is True
+        assert revised.sha256 == "c" * 64
+        assert result == {"dossier_id": revised.id, "search_id": search.id}
+        assert len(stub_upload) == 1
+        assert stub_upload[0]["id_busca"] == search.id
+
+        completed = captured_events[-1]
+        assert completed["event_type"] == EventType.DOSSIER_GENERATION_COMPLETED
+        assert completed["dossier_id"] == revised.id
+        assert completed["details"]["parent_dossier_id"] == original.id
+
+    def test_restores_parent_when_revision_render_fails(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        search, user = _seed_search_with_user(stub_session)
+        original = Dossier(
             search_id=search.id,
             generated_by=user.id,
-            status="FINAL",
+            status="SUPERSEDED",
             classification="PUBLIC",
-            version_number=1,
-            is_latest_version=True,
+            is_latest_version=False,
             size_bytes=10,
-            storage_path="s3://v1.pdf",
-            sha256="d" * 64,
-            tsa_token="BASE64TSR=",
+            storage_path="s3://old.pdf",
+            sha256="o" * 64,
         )
-        stub_session.add(previous)
+        revised = Dossier(
+            search_id=search.id,
+            parent_dossier_id=1,
+            generated_by=user.id,
+            status="DRAFT",
+            classification="PUBLIC",
+            revision_metadata={"requested_by_user_id": user.id},
+            size_bytes=0,
+            storage_path="",
+            sha256="",
+        )
+        stub_session.add(original)
         stub_session.flush()
-        stub_session.execute(
-            text(
-                "CREATE UNIQUE INDEX uq_test_dossiers_latest_per_search "
-                "ON dossiers(search_id) WHERE is_latest_version IS 1"
-            )
-        )
+        revised.parent_dossier_id = original.id
+        stub_session.add(revised)
+        stub_session.commit()
 
-        result = dossier_tasks.generate_dossier(
-            search.id,
-            user.id,
-            "PUBLIC",
-            [ev.id],
-            [],
-            "Remoção de resultado fora de escopo",
-            previous.id,
-        )
+        monkeypatch.setattr(dossier_tasks, "render_dossier_pdf", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom")))
 
-        assert result["version_number"] == 2
-        assert previous.status == "SUPERSEDED"
-        assert previous.is_latest_version is False
-        latest = stub_session.get(Dossier, result["dossier_id"])
-        assert latest is not None
-        assert latest.version_number == 2
-        assert latest.is_latest_version is True
-        assert latest.supersedes_dossier_id == previous.id
-        assert latest.revision_metadata["omitted_evidence_ids"] == [ev.id]
-        audit = stub_session.query(AuditLog).filter(AuditLog.action == "dossier.revision_completed").one()
-        assert audit.user_id == user.id
-        assert audit.payload["justification"] == "Remoção de resultado fora de escopo"
+        with pytest.raises(RuntimeError):
+            dossier_tasks.generate_dossier_revision(revised.id)
+
+        stub_session.refresh(original)
+        stub_session.refresh(revised)
+        assert original.status == "FINAL"
+        assert original.is_latest_version is True
+        assert revised.status == "REVOKED"
+        assert revised.is_latest_version is False
+        failed = captured_events[-1]
+        assert failed["event_type"] == EventType.DOSSIER_GENERATION_FAILED
+        assert failed["dossier_id"] == revised.id
 
 
 @pytest.mark.unit
@@ -312,53 +394,6 @@ class TestGenerateDossierFailurePaths:
         failed = [e for e in captured_events if e["event_type"] == EventType.DOSSIER_GENERATION_FAILED]
         assert len(failed) == 1
         assert failed[0]["details"]["type"] == "InvalidClassificationError"
-
-    def test_revoked_transition_targets_latest_draft_deterministically(
-        self,
-        stub_session: Session,
-    ) -> None:
-        search, user = _seed_search_with_user(stub_session)
-        old_draft = Dossier(
-            search_id=search.id,
-            generated_by=user.id,
-            status="DRAFT",
-            classification="PUBLIC",
-            version_number=1,
-            is_latest_version=False,
-            size_bytes=10,
-            storage_path="s3://old-draft.pdf",
-            sha256="a" * 64,
-        )
-        latest_draft = Dossier(
-            search_id=search.id,
-            generated_by=user.id,
-            status="DRAFT",
-            classification="PUBLIC",
-            version_number=2,
-            is_latest_version=True,
-            size_bytes=10,
-            storage_path="s3://latest-draft.pdf",
-            sha256="b" * 64,
-        )
-        final_dossier = Dossier(
-            search_id=search.id,
-            generated_by=user.id,
-            status="FINAL",
-            classification="PUBLIC",
-            version_number=3,
-            is_latest_version=True,
-            size_bytes=10,
-            storage_path="s3://final.pdf",
-            sha256="c" * 64,
-        )
-        stub_session.add_all([old_draft, latest_draft, final_dossier])
-        stub_session.flush()
-
-        dossier_tasks._mark_existing_dossier_revoked(stub_session, search.id)
-
-        assert old_draft.status == "DRAFT"
-        assert latest_draft.status == "REVOKED"
-        assert final_dossier.status == "FINAL"
 
 
 @pytest.mark.unit

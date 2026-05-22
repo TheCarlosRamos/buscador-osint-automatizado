@@ -30,9 +30,11 @@ pip-delete-this-directory.txt
 venv/
 ENV/
 env/
+.tmp-python/
 
 # pytest
 .pytest_cache/
+pytest-cache-files-*/
 htmlcov/
 .coverage
 .coverage.*

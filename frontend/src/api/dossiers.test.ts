@@ -201,14 +201,16 @@ vi.mock('./runtime', () => ({
     mockDelayMs: 0,
     baseUrl: '/api',
   },
-  readMockDownloadErrorFlag: vi.fn(() => null),
-  readMockEmptyDossiersFlag: vi.fn(() => false),
 }));
 
 import { apiClient } from './client';
 import { ApiError, DossierForbiddenError } from './errors';
-import { apiRuntime } from './runtime';
-import { getDossierById, listDossiers, reviseDossier } from './dossiers';
+import {
+  getDossierById,
+  getDossierVersionHistory,
+  listDossiers,
+  reviseDossier,
+} from './dossiers';
 
 describe('listDossiers — real backend path (#153)', () => {
   beforeEach(() => {
@@ -226,8 +228,6 @@ describe('listDossiers — real backend path (#153)', () => {
           {
             id: 1,
             search_id: 10,
-            version_number: 1,
-            is_latest_version: true,
             inquiry_number: 'INQ-2026-001',
             search_terms: ['12345678901'],
             status: 'completed',
@@ -255,8 +255,6 @@ describe('listDossiers — real backend path (#153)', () => {
     expect(result.items).toEqual([
       {
         id: '1',
-        versionNumber: 1,
-        isLatestVersion: true,
         createdAt: '2026-04-01T12:00:00Z',
         inquiryNumber: 'INQ-2026-001',
         searchTerms: ['12345678901'],
@@ -341,12 +339,24 @@ describe('getDossierById — real backend path (#153)', () => {
 
     expect(detail).not.toBeNull();
     expect(detail?.id).toBe('42');
+    expect(detail?.searchId).toBe(7);
     expect(detail?.inquiryNumber).toBe('INQ-2026-001');
     expect(detail?.createdByAgentName).toBe('Alice Investigator');
+    expect(detail?.isLatestVersion).toBe(true);
+    expect(detail?.collectionResults).toEqual([]);
     // Issue #232 — mapper defaults ``personIds`` to ``[]`` when the
     // wire payload omits ``person_ids`` (pre-#232 backend builds).
     expect(detail?.evidenceItems).toEqual([
-      { id: '100', title: 'DODF', sha256: 'e'.repeat(64), personIds: [] },
+      {
+        id: '100',
+        title: 'DODF',
+        sha256: 'e'.repeat(64),
+        sourceUrl: undefined,
+        contentType: undefined,
+        previewUrl: undefined,
+        createdAt: undefined,
+        personIds: [],
+      },
     ]);
     expect(detail?.sources).toEqual([
       {
@@ -389,6 +399,10 @@ describe('getDossierById — real backend path (#153)', () => {
       id: '200',
       title: 'DODF',
       sha256: 'b'.repeat(64),
+      sourceUrl: undefined,
+      contentType: undefined,
+      previewUrl: undefined,
+      createdAt: undefined,
       personIds: ['7001', '7002'],
     });
   });
@@ -444,26 +458,96 @@ describe('getDossierById — real backend path (#153)', () => {
   });
 });
 
-describe('reviseDossier — mock parity with real status endpoint', () => {
-  afterEach(() => {
-    (apiRuntime as { useMockApi: boolean }).useMockApi = false;
+describe('dossier revision API contract (#245)', () => {
+  beforeEach(() => {
+    vi.mocked(apiClient.get).mockReset();
+    vi.mocked(apiClient.post).mockReset();
   });
 
-  it('returns search-id-keyed polling and stream URLs in mock mode', async () => {
-    (apiRuntime as { useMockApi: boolean }).useMockApi = true;
-    const record = MOCK_DOSSIER_DETAILS[0];
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
 
-    const result = await reviseDossier({
-      dossierId: record.id,
-      justification: 'Remoção de item fora de escopo',
-      omittedEvidenceIds: [],
-      omittedCollectionResultIds: [1],
+  it('posts revision requests using the backend snake_case payload', async () => {
+    vi.mocked(apiClient.post).mockResolvedValueOnce({
+      data: {
+        search_id: 7,
+        dossier_id: 43,
+        revised_from_dossier_id: 42,
+        status_url: '/api/dossiers/7/status',
+        stream_url: '/api/events/stream?search_id=7',
+      },
     });
 
-    expect(result).toEqual({
-      searchId: record.searchId,
-      statusUrl: `/api/dossiers/${record.searchId}/status`,
-      streamUrl: `/api/events/stream?search_id=${record.searchId}`,
+    const response = await reviseDossier({
+      searchId: 7,
+      dossierId: '42',
+      justification: 'Remocao de falso positivo',
+      excludedEvidenceIds: ['100'],
+      excludedResultIds: ['200'],
     });
+
+    expect(apiClient.post).toHaveBeenCalledWith(
+      '/searches/7/dossiers/42/revise',
+      {
+        justification: 'Remocao de falso positivo',
+        excluded_evidence_ids: [100],
+        excluded_result_ids: [200],
+      },
+    );
+    expect(response).toEqual({
+      searchId: 7,
+      dossierId: '43',
+      revisedFromDossierId: '42',
+      statusUrl: '/api/dossiers/7/status',
+      streamUrl: '/api/events/stream?search_id=7',
+    });
+  });
+
+  it('maps version history and superseded metadata', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            id: 43,
+            search_id: 7,
+            version_number: 2,
+            status: 'FINAL',
+            is_latest_version: true,
+            created_at: '2026-04-02T12:00:00Z',
+            created_by_agent_name: 'Alice',
+            sha256: 'a'.repeat(64),
+            size_bytes: 12,
+            parent_dossier_id: 42,
+            revision_metadata: {
+              justification: 'Remocao de falso positivo',
+              excluded_evidence_ids: [100],
+              excluded_result_ids: [200, 201],
+            },
+          },
+        ],
+      },
+    });
+
+    const history = await getDossierVersionHistory(7);
+
+    expect(apiClient.get).toHaveBeenCalledWith('/searches/7/dossiers');
+    expect(history).toEqual([
+      {
+        id: '43',
+        searchId: 7,
+        versionNumber: 2,
+        status: 'completed',
+        isLatestVersion: true,
+        createdAt: '2026-04-02T12:00:00Z',
+        createdByAgentName: 'Alice',
+        sha256: 'a'.repeat(64),
+        sizeBytes: 12,
+        parentDossierId: '42',
+        revisionJustification: 'Remocao de falso positivo',
+        omittedEvidenceCount: 1,
+        omittedResultCount: 2,
+      },
+    ]);
   });
 });

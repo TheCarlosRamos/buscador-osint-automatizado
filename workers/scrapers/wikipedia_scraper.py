@@ -7,13 +7,14 @@ requirement. Falls back to scraping the HTML search page on API failure.
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from typing import Any
 
 from workers.shared.base_scraper import BaseScraper
 from workers.shared.registry import scraper_plugin
-from workers.shared.result_adapter import make_results
+from workers.shared.result_adapter import make_result
 
 API_URL = "https://pt.wikipedia.org/w/api.php"
 WIKI_URL = "https://pt.wikipedia.org/wiki"
@@ -27,7 +28,26 @@ class WikipediaScraper(BaseScraper):
             return []
 
         items = self._search_api(value) or self._search_direct(value)
-        return make_results(intent, source=self.name, items=items[:10])
+        results = []
+        for item in items[:10]:
+            media: list[dict] = []
+            url = item.get("url", "")
+            if url:
+                try:
+                    r = self.http_client.get(url)
+                    if r.ok:
+                        fname = url.rstrip("/").split("/")[-1][:64] or "page"
+                        if "." not in fname:
+                            fname += ".html"
+                        media.append({
+                            "filename": fname,
+                            "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
+                            "content_b64": base64.b64encode(r.content).decode("ascii"),
+                        })
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            results.append(make_result(intent, source=self.name, raw_payload=item, media=media))
+        return results
 
     def _search_api(self, q: str) -> list[dict[str, Any]]:
         params = {

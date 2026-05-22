@@ -26,6 +26,16 @@ class CreateDossierRequest(BaseModel):
     )
 
 
+class ReviseDossierRequest(BaseModel):
+    """Request body for ``POST /api/searches/{search_id}/dossiers/{dossier_id}/revise``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    justification: str = Field(min_length=1, max_length=4000)
+    excluded_evidence_ids: list[int] = Field(default_factory=list)
+    excluded_result_ids: list[int] = Field(default_factory=list)
+
+
 class DossierAcceptedResponse(BaseModel):
     """202-Accepted response shape for ``POST /api/dossiers``."""
 
@@ -42,14 +52,14 @@ class DossierAcceptedResponse(BaseModel):
     )
 
 
-class ReviseDossierRequest(BaseModel):
-    """Request body for ``POST /api/dossiers/{dossier_id}/revisions``."""
+class DossierRevisionAcceptedResponse(BaseModel):
+    """202-response shape for an accepted dossier revision request."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    justification: str = Field(min_length=1, max_length=2000)
-    omitted_evidence_ids: list[int] = Field(default_factory=list)
-    omitted_collection_result_ids: list[int] = Field(default_factory=list)
+    search_id: int
+    dossier_id: int
+    revised_from_dossier_id: int
+    status_url: str
+    stream_url: str
 
 
 class DossierStatusResponse(BaseModel):
@@ -87,8 +97,8 @@ class DossierListItemResponse(BaseModel):
 
     id: int
     search_id: int
-    version_number: int
-    is_latest_version: bool
+    version_number: int | None = None
+    is_latest_version: bool | None = None
     inquiry_number: str
     search_terms: list[str]
     status: DossierFrontendStatus
@@ -145,6 +155,21 @@ class DossierSourceItemResponse(BaseModel):
     status: str
 
 
+class DossierCollectionResultItemResponse(BaseModel):
+    """Collection-result row available for dossier revision review."""
+
+    id: int
+    source_name: str
+    status: str
+    title: str
+    subtitle: str | None = None
+    summary_fields: list[dict] = Field(default_factory=list)
+    raw_data: dict = Field(default_factory=dict)
+    technical_data: dict = Field(default_factory=dict)
+    person_ids: list[int] = Field(default_factory=list)
+    collected_at: datetime | None = None
+
+
 class DossierPersonItemResponse(BaseModel):
     """One person row carried by ``GET /api/dossiers/{id}`` (#220).
 
@@ -172,16 +197,6 @@ class DossierPersonItemResponse(BaseModel):
     created_at: datetime
 
 
-class DossierVersionItemResponse(BaseModel):
-    id: int
-    version_number: int
-    status: DossierFrontendStatus
-    backend_status: str
-    is_latest_version: bool
-    created_at: datetime
-    sha256: str
-
-
 class DossierDetailResponse(BaseModel):
     """Detail view for ``GET /api/dossiers/{dossier_id}`` (#65, #220).
 
@@ -194,10 +209,9 @@ class DossierDetailResponse(BaseModel):
 
     id: int
     search_id: int
-    version_number: int
-    is_latest_version: bool
-    supersedes_dossier_id: int | None = None
-    revision_metadata: dict = Field(default_factory=dict)
+    version_number: int = 1
+    is_latest_version: bool = True
+    parent_dossier_id: int | None = None
     inquiry_number: str
     search_terms: list[str]
     status: DossierFrontendStatus
@@ -207,12 +221,30 @@ class DossierDetailResponse(BaseModel):
     created_at: datetime
     created_by_agent_name: str
     evidence_items: list[DossierEvidenceItemResponse]
+    collection_results: list[DossierCollectionResultItemResponse] = Field(default_factory=list)
     sources: list[DossierSourceItemResponse]
     # Issue #220 — persons resolved by the ETL pipeline for the
     # dossier's parent search. Always present (empty when the search
     # never produced a Person row).
     persons: list[DossierPersonItemResponse]
-    versions: list[DossierVersionItemResponse] = []
+
+
+class DossierVersionHistoryItemResponse(BaseModel):
+    id: int
+    search_id: int
+    version_number: int
+    status: DossierFrontendStatus
+    is_latest_version: bool
+    created_at: datetime
+    created_by_agent_name: str
+    sha256: str
+    size_bytes: int
+    parent_dossier_id: int | None = None
+    revision_metadata: dict = Field(default_factory=dict)
+
+
+class DossierVersionHistoryResponse(BaseModel):
+    items: list[DossierVersionHistoryItemResponse]
 
 
 class DossierDownloadResponse(BaseModel):

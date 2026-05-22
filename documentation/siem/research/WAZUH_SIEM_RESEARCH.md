@@ -502,7 +502,8 @@ Do this before any agent enrollment.
 
 ```bash
 # Inside the FastAPI container
-curl -so wazuh-agent.deb https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.9.2-1_amd64.deb
+arch="$(dpkg --print-architecture)"
+curl -so wazuh-agent.deb "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.9.2-1_${arch}.deb"
 WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='fastapi' dpkg -i wazuh-agent.deb
 systemctl start wazuh-agent
 ```

@@ -30,6 +30,7 @@ from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 from storage.services import gerar_url_download_dossier
 
@@ -43,16 +44,21 @@ from src.dossier.schemas import (
     DossierDownloadResponse,
     DossierListItemResponse,
     DossierListResponse,
+    DossierRevisionAcceptedResponse,
     DossierStatusResponse,
+    DossierVersionHistoryResponse,
     ReviseDossierRequest,
 )
 from src.dossier.service import (
     _VALID_CLASSIFICATIONS,  # noqa: PLC2701
-    InvalidDossierRevisionError,
+    InvalidDossierRevisionStateError,
+    InvalidRevisionTargetsError,
+    UnknownDossierError,
     can_view_dossier,
     get_dossier_detail,
+    list_dossier_versions_for_search,
     list_dossiers,
-    validate_revision_request,
+    request_dossier_revision,
 )
 from src.events import EventType, publish_event
 
@@ -66,6 +72,27 @@ logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["dossiers"])
 
 _require_investigator = require_role("INVESTIGATOR", "SUPERVISOR", "ADMINISTRATOR")
+
+
+def _dispatch_after_commit(db: Session, dispatcher: object | None, *args: object) -> None:
+    """Run a Celery dispatch only after the surrounding DB commit succeeds.
+
+    The request-scoped session commits in ``get_db`` teardown, after the route
+    function returns. Revision requests create the new dossier row with
+    ``flush()`` only, so dispatching immediately can let a worker race ahead of
+    the eventual commit and miss the ``dossier_id`` entirely. Registering a
+    one-shot ``after_commit`` hook keeps the queue handoff aligned with durable
+    state.
+    """
+    if dispatcher is None:
+        return
+
+    delay = getattr(dispatcher, "delay", dispatcher)
+
+    def _run_after_commit(_session: Session) -> None:
+        delay(*args)
+
+    event.listen(db, "after_commit", _run_after_commit, once=True)
 
 
 def get_dossier_dispatcher() -> object | None:
@@ -83,6 +110,15 @@ def get_dossier_dispatcher() -> object | None:
     from src.queue.dossier_tasks import generate_dossier  # noqa: PLC0415
 
     return generate_dossier
+
+
+def get_dossier_revision_dispatcher() -> object | None:
+    """FastAPI dependency: resolve the async worker for dossier revisions."""
+    if os.environ.get("ORCHESTRATION_DISPATCH_DISABLED") == "1":
+        return None
+    from src.queue.dossier_tasks import generate_dossier_revision  # noqa: PLC0415
+
+    return generate_dossier_revision
 
 
 @router.post(
@@ -134,10 +170,12 @@ def create_dossier_endpoint(
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
-    latest_dossier = (
-        db.query(Dossier).filter(Dossier.search_id == payload.search_id, Dossier.is_latest_version.is_(True)).first()
-    )
-    if latest_dossier is not None:
+    if (
+        db.query(Dossier)
+        .filter(Dossier.search_id == payload.search_id, Dossier.is_latest_version.is_(True))
+        .first()
+        is not None
+    ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"latest_dossier_already_exists_for_search:{payload.search_id}",
@@ -163,10 +201,7 @@ def create_dossier_endpoint(
         details={"classification": payload.classification, "phase": "accepted"},
     )
 
-    if dispatcher is not None:
-        # ``.delay`` for the live Celery task; tests override to a recorder.
-        delay = getattr(dispatcher, "delay", dispatcher)
-        delay(payload.search_id, user.id, payload.classification)
+    _dispatch_after_commit(db, dispatcher, payload.search_id, user.id, payload.classification)
 
     return DossierAcceptedResponse(
         search_id=payload.search_id,
@@ -176,84 +211,125 @@ def create_dossier_endpoint(
 
 
 @router.post(
-    "/api/dossiers/{dossier_id}/revisions",
-    response_model=DossierAcceptedResponse,
+    "/api/searches/{search_id}/dossiers/{dossier_id}/revise",
+    response_model=DossierRevisionAcceptedResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
 def revise_dossier_endpoint(
+    search_id: int,
     dossier_id: int,
-    payload: ReviseDossierRequest,
     request: Request,
+    payload: ReviseDossierRequest,
     db: Session = Depends(get_db),
     user: User = Depends(_require_investigator),
-    dispatcher: object | None = Depends(get_dossier_dispatcher),
-) -> DossierAcceptedResponse:
-    """Request a new dossier version omitting selected evidence/result ids."""
-    dossier = db.get(Dossier, dossier_id)
-    if dossier is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="dossier_not_found")
-
-    detail = get_dossier_detail(db, dossier_id)
-    if detail is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="dossier_not_found")
-    _payload, owner_id, owner_team_id = detail
+    dispatcher: object | None = Depends(get_dossier_revision_dispatcher),
+) -> DossierRevisionAcceptedResponse:
+    """Accept a dossier revision request and queue the new version generation."""
+    search = db.get(Search, search_id)
+    if search is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="search_not_found")
 
     user_role = user.role.value if hasattr(user.role, "value") else user.role
+    creator_team_id: int | None = None
+    if search.created_by is not None:
+        creator = db.get(User, search.created_by)
+        creator_team_id = creator.team_id if creator is not None else None
     if not can_view_dossier(
         requester_role=user_role,
         requester_id=user.id,
         requester_team_id=user.team_id,
-        owner_id=owner_id,
-        owner_team_id=owner_team_id,
+        owner_id=search.created_by,
+        owner_team_id=creator_team_id,
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
-    omitted_evidence_ids = sorted(set(payload.omitted_evidence_ids))
-    omitted_collection_result_ids = sorted(set(payload.omitted_collection_result_ids))
     try:
-        validate_revision_request(
+        revised = request_dossier_revision(
             db,
-            dossier=dossier,
+            search_id=search_id,
+            dossier_id=dossier_id,
+            requested_by_user_id=user.id,
             justification=payload.justification,
-            omitted_evidence_ids=omitted_evidence_ids,
-            omitted_collection_result_ids=omitted_collection_result_ids,
+            excluded_evidence_ids=payload.excluded_evidence_ids,
+            excluded_result_ids=payload.excluded_result_ids,
         )
-    except InvalidDossierRevisionError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except UnknownDossierError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="dossier_not_found") from exc
+    except InvalidDossierRevisionStateError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except InvalidRevisionTargetsError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    record_audit(
-        db,
-        action="dossier.revision_requested",
-        target_table="dossiers",
-        target_id=dossier_id,
+    publisher = getattr(request.app.state, "kafka_publisher", None)
+    publish_event(
+        publisher,
+        event_type=EventType.DOSSIER_GENERATION_STARTED,
+        search_id=search_id,
+        dossier_id=revised.id,
         user_id=user.id,
-        ip=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"),
         details={
-            "search_id": dossier.search_id,
-            "justification": payload.justification,
-            "omitted_evidence_ids": omitted_evidence_ids,
-            "omitted_collection_result_ids": omitted_collection_result_ids,
+            "classification": revised.classification,
+            "phase": "revision_requested",
+            "revised_from_dossier_id": dossier_id,
+            "excluded_evidence_ids": payload.excluded_evidence_ids,
+            "excluded_result_ids": payload.excluded_result_ids,
         },
     )
 
-    if dispatcher is not None:
-        delay = getattr(dispatcher, "delay", dispatcher)
-        delay(
-            dossier.search_id,
-            user.id,
-            dossier.classification,
-            omitted_evidence_ids,
-            omitted_collection_result_ids,
-            payload.justification,
-            dossier.id,
-        )
+    _dispatch_after_commit(db, dispatcher, revised.id)
 
-    return DossierAcceptedResponse(
-        search_id=dossier.search_id,
-        status_url=f"/api/dossiers/{dossier.search_id}/status",
-        stream_url=f"/api/events/stream?search_id={dossier.search_id}",
+    return DossierRevisionAcceptedResponse(
+        search_id=search_id,
+        dossier_id=revised.id,
+        revised_from_dossier_id=dossier_id,
+        status_url=f"/api/dossiers/{search_id}/status",
+        stream_url=f"/api/events/stream?search_id={search_id}",
     )
+
+
+@router.get("/api/searches/{search_id}/dossiers", response_model=DossierVersionHistoryResponse)
+def list_dossier_versions_endpoint(
+    search_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(_require_investigator),
+) -> DossierVersionHistoryResponse:
+    """List all dossier versions for a search, including superseded PDFs."""
+    search = db.get(Search, search_id)
+    if search is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="search_not_found")
+
+    user_role = user.role.value if hasattr(user.role, "value") else user.role
+    creator_team_id: int | None = None
+    if search.created_by is not None:
+        creator = db.get(User, search.created_by)
+        creator_team_id = creator.team_id if creator is not None else None
+    if not can_view_dossier(
+        requester_role=user_role,
+        requester_id=user.id,
+        requester_team_id=user.team_id,
+        owner_id=search.created_by,
+        owner_team_id=creator_team_id,
+    ):
+        record_audit(
+            db,
+            action="dossier.access_denied",
+            target_table="dossiers",
+            target_id=None,
+            user_id=user.id,
+            ip=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            details={
+                "requester_role": user_role,
+                "owner_id": search.created_by,
+                "endpoint": "GET /api/searches/{search_id}/dossiers",
+                "search_id": search_id,
+            },
+        )
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
+
+    return DossierVersionHistoryResponse(items=list_dossier_versions_for_search(db, search_id))
 
 
 _FRONTEND_STATUS_VALUES: frozenset[str] = frozenset({"completed", "in_progress", "failed"})
@@ -515,7 +591,11 @@ def get_dossier_status_endpoint(
         db.commit()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
-    dossier = db.query(Dossier).filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True)).first()
+    dossier = (
+        db.query(Dossier)
+        .filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True))
+        .first()
+    )
     if dossier is None:
         return DossierStatusResponse(search_id=search_id, state="pending")
 

@@ -21,15 +21,17 @@ from typing import Any
 import structlog
 
 from database.connection import SessionLocal
+from database.models import Dossier
 from src.core.celery_app import app
 from src.dossier.pdf_renderer import render_dossier_pdf
 from src.dossier.service import (
     DossierAlreadyExistsError,
     DossierError,
+    UnknownDossierError,
+    attach_generated_pdf_to_dossier,
     create_dossier,
+    get_revision_filters,
     preparar_dados_para_relatorio,
-    supersede_previous_version,
-    validate_revision_request,
 )
 from src.events import EventType, publish_event
 from src.events.kafka import KafkaEventPublisher
@@ -66,10 +68,6 @@ def generate_dossier(
     search_id: int,
     requested_by_user_id: int,
     classification: str,
-    omitted_evidence_ids: list[int] | None = None,
-    omitted_collection_result_ids: list[int] | None = None,
-    revision_justification: str | None = None,
-    supersedes_dossier_id: int | None = None,
 ) -> dict[str, Any]:
     """Build + persist + publish the dossier lifecycle for one search.
 
@@ -80,40 +78,8 @@ def generate_dossier(
     publisher = _get_publisher()
     session = SessionLocal()
     try:
-        omitted_evidence_ids = sorted(set(omitted_evidence_ids or []))
-        omitted_collection_result_ids = sorted(set(omitted_collection_result_ids or []))
-
-        previous_dossier = None
-        if supersedes_dossier_id is not None:
-            from database.models import Dossier  # noqa: PLC0415
-
-            previous_dossier = session.get(Dossier, supersedes_dossier_id)
-            if previous_dossier is None:
-                raise DossierError(f"superseded_dossier_not_found:{supersedes_dossier_id}")
-            validate_revision_request(
-                session,
-                dossier=previous_dossier,
-                justification=revision_justification or "",
-                omitted_evidence_ids=omitted_evidence_ids,
-                omitted_collection_result_ids=omitted_collection_result_ids,
-            )
-
-        data = preparar_dados_para_relatorio(
-            session,
-            search_id,
-            omitted_evidence_ids=set(omitted_evidence_ids),
-            omitted_collection_result_ids=set(omitted_collection_result_ids),
-            revision_justification=revision_justification,
-        )
+        data = preparar_dados_para_relatorio(session, search_id)
         pdf_bytes = render_dossier_pdf(data)
-
-        if previous_dossier is not None:
-            # PostgreSQL enforces exactly one latest dossier per search via
-            # a partial unique index. Free the slot before inserting V2; the
-            # surrounding transaction rolls this back if the new row fails.
-            previous_dossier.is_latest_version = False
-            previous_dossier.status = "SUPERSEDED"
-            session.flush()
 
         dossier = create_dossier(
             session,
@@ -122,33 +88,13 @@ def generate_dossier(
             arquivo_bytes=pdf_bytes,
             classificacao=classification,
             publisher=publisher,
-            allow_revision=supersedes_dossier_id is not None,
-            supersedes_dossier_id=supersedes_dossier_id,
-            revision_metadata={
-                "justification": revision_justification,
-                "omitted_evidence_ids": omitted_evidence_ids,
-                "omitted_collection_result_ids": omitted_collection_result_ids,
-            }
-            if supersedes_dossier_id is not None
-            else None,
         )
         # Issue #65: transition the row out of DRAFT so the list/detail
         # endpoints surface ``status="completed"`` to the frontend. The
         # transition lives here (not in ``create_dossier``) because
         # ``DRAFT`` is the row's true state until the worker confirms
         # the bytes landed in MinIO.
-        if previous_dossier is not None:
-            supersede_previous_version(
-                session,
-                previous_dossier=previous_dossier,
-                new_dossier=dossier,
-                requested_by_user_id=requested_by_user_id,
-                justification=revision_justification or "",
-                omitted_evidence_ids=omitted_evidence_ids,
-                omitted_collection_result_ids=omitted_collection_result_ids,
-            )
-        else:
-            dossier.status = "FINAL"
+        dossier.status = "FINAL"
         session.flush()
         session.commit()
 
@@ -162,11 +108,9 @@ def generate_dossier(
                 "classification": classification,
                 "size_bytes": dossier.size_bytes,
                 "sha256": dossier.sha256,
-                "version_number": dossier.version_number,
-                "supersedes_dossier_id": supersedes_dossier_id,
             },
         )
-        return {"dossier_id": dossier.id, "search_id": search_id, "version_number": dossier.version_number}
+        return {"dossier_id": dossier.id, "search_id": search_id}
 
     except DossierAlreadyExistsError as exc:
         session.rollback()
@@ -215,6 +159,81 @@ def generate_dossier(
         session.close()
 
 
+@app.task(
+    name="src.queue.dossier.generate_dossier_revision",
+    bind=True,
+    autoretry_for=(),
+)
+def generate_dossier_revision(self, dossier_id: int) -> dict[str, Any]:
+    """Build the PDF bytes for a pre-created dossier revision row."""
+    publisher = _get_publisher()
+    session = SessionLocal()
+    try:
+        dossier = session.get(Dossier, dossier_id)
+        if dossier is None:
+            raise UnknownDossierError(f"dossier id={dossier_id} not found")
+
+        excluded_evidence_ids, excluded_result_ids = get_revision_filters(dossier)
+        revision_metadata = dossier.revision_metadata or {}
+        data = preparar_dados_para_relatorio(
+            session,
+            dossier.search_id,
+            excluded_evidence_ids=excluded_evidence_ids,
+            excluded_result_ids=excluded_result_ids,
+            revision_justification=revision_metadata.get("justification"),
+        )
+        pdf_bytes = render_dossier_pdf(data)
+
+        attach_generated_pdf_to_dossier(session, dossier=dossier, arquivo_bytes=pdf_bytes)
+        dossier.status = "FINAL"
+        session.flush()
+        session.commit()
+
+        requested_by_user_id = _requested_by_user_id(dossier)
+        publish_event(
+            publisher,
+            event_type=EventType.DOSSIER_GENERATION_COMPLETED,
+            search_id=dossier.search_id,
+            dossier_id=dossier.id,
+            user_id=requested_by_user_id,
+            details={
+                "classification": dossier.classification,
+                "size_bytes": dossier.size_bytes,
+                "sha256": dossier.sha256,
+                "parent_dossier_id": dossier.parent_dossier_id,
+            },
+        )
+        return {"dossier_id": dossier.id, "search_id": dossier.search_id}
+
+    except DossierError as exc:
+        session.rollback()
+        search_id, requested_by_user_id = _restore_revision_parent(session, dossier_id)
+        publish_event(
+            publisher,
+            event_type=EventType.DOSSIER_GENERATION_FAILED,
+            search_id=search_id,
+            dossier_id=dossier_id,
+            user_id=requested_by_user_id,
+            details={"error": str(exc), "type": type(exc).__name__},
+        )
+        raise
+    except Exception as exc:
+        session.rollback()
+        search_id, requested_by_user_id = _restore_revision_parent(session, dossier_id)
+        logger.exception("dossier_revision_task_unexpected_failure", dossier_id=dossier_id)
+        publish_event(
+            publisher,
+            event_type=EventType.DOSSIER_GENERATION_FAILED,
+            search_id=search_id,
+            dossier_id=dossier_id,
+            user_id=requested_by_user_id,
+            details={"error": str(exc)[:512], "type": type(exc).__name__},
+        )
+        raise
+    finally:
+        session.close()
+
+
 def _mark_existing_dossier_revoked(session, search_id: int) -> None:
     """Best-effort transition to REVOKED on the failure path.
 
@@ -226,17 +245,10 @@ def _mark_existing_dossier_revoked(session, search_id: int) -> None:
     it. Swallow any error — the FAILED event is the source of truth for
     SSE consumers.
     """
-    from database.models import Dossier  # noqa: PLC0415
-
     try:
         existing = (
             session.query(Dossier)
-            .filter(
-                Dossier.search_id == search_id,
-                Dossier.status == "DRAFT",
-                Dossier.is_latest_version.is_(True),
-            )
-            .order_by(Dossier.id.desc())
+            .filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True))
             .first()
         )
         if existing is not None and existing.status == "DRAFT":
@@ -244,3 +256,36 @@ def _mark_existing_dossier_revoked(session, search_id: int) -> None:
             session.commit()
     except Exception as exc:  # noqa: BLE001
         logger.warning("dossier_status_revoked_transition_failed", search_id=search_id, error=str(exc))
+
+
+def _restore_revision_parent(session, dossier_id: int) -> tuple[int | None, int | None]:
+    """Best-effort rollback to the previous latest dossier after revision failure."""
+    try:
+        dossier = session.get(Dossier, dossier_id)
+        if dossier is None:
+            return None, None
+
+        requested_by_user_id = _requested_by_user_id(dossier)
+        search_id = dossier.search_id
+        parent_id = dossier.parent_dossier_id
+
+        dossier.status = "REVOKED"
+        dossier.is_latest_version = False
+
+        if parent_id is not None:
+            parent = session.get(Dossier, parent_id)
+            if parent is not None:
+                parent.status = "FINAL"
+                parent.is_latest_version = True
+
+        session.commit()
+        return search_id, requested_by_user_id
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("dossier_revision_parent_restore_failed", dossier_id=dossier_id, error=str(exc))
+        return None, None
+
+
+def _requested_by_user_id(dossier: Dossier) -> int | None:
+    metadata = dossier.revision_metadata or {}
+    raw = metadata.get("requested_by_user_id")
+    return int(raw) if raw is not None else dossier.generated_by

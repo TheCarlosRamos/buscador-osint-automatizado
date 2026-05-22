@@ -6,6 +6,7 @@ import type {
   AuditLogItem,
   AuditLogListResponse,
   AuditLogQuery,
+  VerifyHashChainResult,
 } from './types';
 
 function mockDelay(): Promise<void> {
@@ -103,6 +104,79 @@ export function applyAuditLogQuery(
   return { items: slice, total, page, pageSize };
 }
 
+export interface VerifyAuditLogChainParams {
+  /** ISO-8601 instant (UTC), e.g. from ``YYYY-MM-DD`` + ``T00:00:00.000Z``. */
+  dateFrom?: string;
+  /** ISO-8601 instant (UTC). */
+  dateTo?: string;
+  actor?: string;
+}
+
+interface BackendVerifyEnvelope {
+  is_valid: boolean;
+  message: string;
+  rows_verified: number;
+  tampering_details: string | null;
+}
+
+/**
+ * Calls ``POST /api/audit-logs/verify-chain`` with optional window filters.
+ * Dates should be full instants; when the UI only has calendar days, send
+ * start-of-day / end-of-day UTC strings.
+ */
+export async function verifyAuditLogChain(
+  params: VerifyAuditLogChainParams = {},
+): Promise<VerifyHashChainResult> {
+  if (apiRuntime.useMockApi) {
+    await mockDelay();
+    const user = getCurrentMockUser();
+    if (user.role === 'INVESTIGATOR') {
+      throw new Error('insufficient_role');
+    }
+    let rows = [...MOCK_AUDIT_RECORDS];
+    const actorFilter = params.actor?.trim();
+    if (actorFilter) {
+      rows = rows.filter((r) => r.actor === actorFilter);
+    }
+    if (params.dateFrom) {
+      const t = Date.parse(params.dateFrom);
+      rows = rows.filter((r) => new Date(r.createdAt).getTime() >= t);
+    }
+    if (params.dateTo) {
+      const t = Date.parse(params.dateTo);
+      rows = rows.filter((r) => new Date(r.createdAt).getTime() <= t);
+    }
+    rows.sort(
+      (a, b) =>
+        new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+        a.id - b.id,
+    );
+    return {
+      isValid: true,
+      message:
+        'Modo mock: hashes de exemplo — nenhuma verificação criptográfica real.',
+      rowsVerified: rows.length,
+      tamperingDetails: null,
+    };
+  }
+
+  const response = await apiClient.post<BackendVerifyEnvelope>(
+    '/audit-logs/verify-chain',
+    {
+      date_from: params.dateFrom || null,
+      date_to: params.dateTo || null,
+      actor: params.actor?.trim() || null,
+    },
+  );
+
+  return {
+    isValid: response.data.is_valid,
+    message: response.data.message,
+    rowsVerified: response.data.rows_verified,
+    tamperingDetails: response.data.tampering_details,
+  };
+}
+
 interface BackendAuditLogItem {
   id: number;
   created_at: string;
@@ -115,6 +189,8 @@ interface BackendAuditLogItem {
   source_ip: string | null;
   user_agent: string | null;
   payload: Record<string, unknown>;
+  row_hash: string;
+  prev_hash: string;
 }
 
 interface BackendListEnvelope {
@@ -137,6 +213,8 @@ function mapItem(item: BackendAuditLogItem): AuditLogItem {
     sourceIp: item.source_ip,
     userAgent: item.user_agent,
     payload: item.payload ?? {},
+    rowHash: item.row_hash,
+    prevHash: item.prev_hash,
   };
 }
 

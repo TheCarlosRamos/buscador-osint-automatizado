@@ -39,3 +39,18 @@ def test_search_does_not_call_http_client():
     scraper = StubScraper(http_client=None)
     results = scraper.search({"type": "NAME", "value": "x"})
     assert results  # produces output despite http_client being None
+
+
+@pytest.mark.unit
+def test_search_includes_synthetic_media():
+    import base64
+
+    scraper = StubScraper()
+    results = scraper.search({"type": "NAME", "value": "Maria Silva", "search_id": 1})
+    assert len(results) == 1
+    media = results[0]["media"]
+    assert len(media) == 1
+    assert media[0]["filename"] == "stub.html"
+    assert media[0]["content_type"] == "text/html"
+    content = base64.b64decode(media[0]["content_b64"])
+    assert b"Maria Silva" in content

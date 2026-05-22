@@ -24,7 +24,7 @@ def upgrade() -> None:
         batch.alter_column("status", existing_type=sa.String(length=16), type_=sa.String(length=24), nullable=False)
         batch.add_column(sa.Column("version_number", sa.Integer(), nullable=False, server_default="1"))
         batch.add_column(sa.Column("is_latest_version", sa.Boolean(), nullable=False, server_default=sa.true()))
-        batch.add_column(sa.Column("supersedes_dossier_id", sa.Integer(), nullable=True))
+        batch.add_column(sa.Column("parent_dossier_id", sa.Integer(), nullable=True))
         batch.add_column(
             sa.Column(
                 "revision_metadata",
@@ -34,15 +34,15 @@ def upgrade() -> None:
             )
         )
         batch.create_foreign_key(
-            "fk_dossiers_supersedes_dossier_id",
+            "fk_dossiers_parent_dossier_id",
             "dossiers",
-            ["supersedes_dossier_id"],
+            ["parent_dossier_id"],
             ["id"],
             ondelete="SET NULL",
         )
         batch.create_index("ix_dossiers_search_id", ["search_id"])
         batch.create_index("ix_dossiers_is_latest_version", ["is_latest_version"])
-        batch.create_index("ix_dossiers_supersedes_dossier_id", ["supersedes_dossier_id"])
+        batch.create_index("ix_dossiers_parent_dossier_id", ["parent_dossier_id"])
     op.create_index(
         "uq_dossiers_latest_per_search",
         "dossiers",
@@ -55,12 +55,12 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("uq_dossiers_latest_per_search", table_name="dossiers")
     with op.batch_alter_table("dossiers") as batch:
-        batch.drop_index("ix_dossiers_supersedes_dossier_id")
+        batch.drop_index("ix_dossiers_parent_dossier_id")
         batch.drop_index("ix_dossiers_is_latest_version")
         batch.drop_index("ix_dossiers_search_id")
-        batch.drop_constraint("fk_dossiers_supersedes_dossier_id", type_="foreignkey")
+        batch.drop_constraint("fk_dossiers_parent_dossier_id", type_="foreignkey")
         batch.drop_column("revision_metadata")
-        batch.drop_column("supersedes_dossier_id")
+        batch.drop_column("parent_dossier_id")
         batch.drop_column("is_latest_version")
         batch.drop_column("version_number")
         batch.alter_column("status", existing_type=sa.String(length=24), type_=sa.String(length=16), nullable=False)
