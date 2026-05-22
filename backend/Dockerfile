@@ -23,8 +23,11 @@ COPY shared /shared
 COPY backend/pyproject.toml ./
 COPY backend/src ./src
 
+# sentence-transformers → torch; PyPI default on aarch64 pulls ~2GB nvidia CUDA wheels.
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 RUN python -m pip install --upgrade pip \
  && python -m pip install /shared \
+ && python -m pip install torch --index-url "${TORCH_INDEX_URL}" \
  && python -m pip install . \
  && python -m spacy download pt_core_news_sm
 

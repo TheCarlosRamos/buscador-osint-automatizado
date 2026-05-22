@@ -10,8 +10,8 @@ RAG_COMPOSE ?= $(COMPOSE) --project-directory $(RAG_SERVICES_DIR) -p buscador-ra
 .DEFAULT_GOAL := help
 
 .PHONY: help check-tools setup-env setup install-frontend build up up-headed up-vault down restart reset \
-	logs logs-backend logs-frontend ps status health smoke sync-db-roles seed-admin test-user \
-	test test-backend test-workers test-frontend test-e2e lint lint-python lint-frontend format format-check
+	logs logs-backend logs-frontend ps status health smoke sync-db-roles seed-admin ollama-warmup test-user \
+	test test-backend test-workers test-frontend test-e2e test-rag-llm lint lint-python lint-frontend format format-check
 
 help: ## Mostra os comandos disponiveis
 	@awk 'BEGIN {FS = ":.*##"; printf "\nBuscador OSINT - comandos locais\n\n"} /^[a-zA-Z0-9_.-]+:.*##/ {printf "  make %-22s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -155,6 +155,25 @@ test-user: setup-env ## Sobe tudo sem mocks, incluindo servicos RAG, e imprime U
 	@printf "Para acompanhar erros durante o teste: make logs\n"
 
 test: test-backend test-workers test-frontend ## Roda testes automatizados principais
+
+ollama-warmup: ## Aquece llama no container ollama (rede Docker; 1a chamada e lenta no Mac)
+	@printf "Aquecendo http://ollama:11434 (1-3 min no Mac Docker)...\n"
+	@$(COMPOSE) exec -T backend-worker curl -fsS --max-time 600 \
+		-X POST http://ollama:11434/api/generate \
+		-H 'Content-Type: application/json' \
+		-d '{"model":"llama3.2:1b","prompt":"Diga ok.","stream":false,"options":{"num_predict":16}}' \
+		| python3 -c "import json,sys; r=json.load(sys.stdin); print('Resposta:', (r.get('response') or '')[:80])"
+
+test-rag-llm: ## Testes unitarios RAG/LLM + integracao Ollama (se disponivel)
+	cd $(BACKEND_DIR) && uv run pytest \
+		tests/rag/services/test_ollama_explainer.py \
+		tests/rag/services/test_dossie_compiler.py \
+		tests/unit/test_target_resolution.py \
+		tests/rag/integration/test_dossie_llm_e2e.py -v --tb=short
+
+test-rag-llm-flow: ## Health + seed Qdrant + resumo LLM na API (stack Docker rodando)
+	@chmod +x scripts/test_rag_llm_flow.sh
+	@./scripts/test_rag_llm_flow.sh
 
 test-backend: ## Roda testes unitarios do backend
 	cd $(BACKEND_DIR) && python3 -m pytest tests/unit/ -m unit --cov=src --cov-report=term-missing

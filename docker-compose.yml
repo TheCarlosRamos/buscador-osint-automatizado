@@ -37,6 +37,8 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
+      ollama:
+        condition: service_healthy
       seaweedfs:
         condition: service_started
     environment:
@@ -56,10 +58,13 @@ services:
       CELERY_RESULT_BACKEND: redis://redis:6379/0
       QDRANT_HOST: ${QDRANT_HOST:-qdrant}
       QDRANT_PORT: ${QDRANT_PORT:-6333}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-llama3.1:8b}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      SEAWEEDFS_ENDPOINT_URL: ${SEAWEEDFS_ENDPOINT_URL:-http://seaweedfs:8333}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-llama3.2:1b}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
-      LLM_SUMMARY_TIMEOUT_SECONDS: ${LLM_SUMMARY_TIMEOUT_SECONDS:-180}
+      LLM_SUMMARY_TIMEOUT_SECONDS: ${LLM_SUMMARY_TIMEOUT_SECONDS:-600}
+      LLM_SUMMARY_NUM_PREDICT: ${LLM_SUMMARY_NUM_PREDICT:-192}
       LLM_NUM_PREDICT: ${LLM_NUM_PREDICT:-384}
       LLM_POST_EXPLANATION_LIMIT: ${LLM_POST_EXPLANATION_LIMIT:-5}
       OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
@@ -108,6 +113,8 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
+      ollama:
+        condition: service_healthy
       backend:
         condition: service_healthy
       seaweedfs:
@@ -127,10 +134,13 @@ services:
       CELERY_RESULT_BACKEND: redis://redis:6379/0
       QDRANT_HOST: ${QDRANT_HOST:-qdrant}
       QDRANT_PORT: ${QDRANT_PORT:-6333}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-llama3.1:8b}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      SEAWEEDFS_ENDPOINT_URL: ${SEAWEEDFS_ENDPOINT_URL:-http://seaweedfs:8333}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-llama3.2:1b}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
-      LLM_SUMMARY_TIMEOUT_SECONDS: ${LLM_SUMMARY_TIMEOUT_SECONDS:-180}
+      LLM_SUMMARY_TIMEOUT_SECONDS: ${LLM_SUMMARY_TIMEOUT_SECONDS:-600}
+      LLM_SUMMARY_NUM_PREDICT: ${LLM_SUMMARY_NUM_PREDICT:-192}
       LLM_NUM_PREDICT: ${LLM_NUM_PREDICT:-384}
       LLM_POST_EXPLANATION_LIMIT: ${LLM_POST_EXPLANATION_LIMIT:-5}
       OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
@@ -234,6 +244,34 @@ services:
     volumes:
       - qdrant-data:/qdrant/storage
 
+  # Local LLM for dossier summaries (RF05). Always use http://ollama:11434 from app containers.
+  # On Mac: quit the native Ollama app so port 11434 is free for this container.
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "${OLLAMA_HOST_PORT:-11434}:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        ollama serve &
+        sleep 5
+        ollama pull "$$OLLAMA_DEV_MODEL"
+        wait
+    environment:
+      OLLAMA_DEV_MODEL: ${LLM_MODEL_NAME:-llama3.2:1b}
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list | grep -Fq \"$$OLLAMA_DEV_MODEL\""]
+      interval: 30s
+      timeout: 15s
+      retries: 40
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          memory: 6g
+
   postgres:
     image: postgres:16-alpine
     environment:
@@ -246,7 +284,7 @@ services:
       # connects as api_worker through APP_DB_USER/APP_DB_PASSWORD.
       API_WORKER_PASSWORD: ${API_WORKER_PASSWORD:-api_worker_dev}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PUBLISH_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       # init_roles.sh runs first (creates the role), init_roles.sql is
@@ -623,6 +661,7 @@ volumes:
   postgres-data:
   seaweed-data:
   qdrant-data:
+  ollama-data:
   kafka-data:
   wazuh_api_configuration:
   wazuh_etc:

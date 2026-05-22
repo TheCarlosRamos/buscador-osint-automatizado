@@ -25,6 +25,7 @@ from database.connection import SessionLocal
 from database.models import Dossier
 from src.core.celery_app import app
 from src.dossier.pdf_renderer import render_dossier_pdf
+from src.dossier.target_resolution import resolve_investigation_display_name
 from src.dossier.service import (
     DossierAlreadyExistsError,
     DossierError,
@@ -249,12 +250,17 @@ def _compile_rag_dossie_for_pdf(data: dict[str, Any]) -> dict[str, Any]:
             "inquiry_id": inquiry_id,
         }
 
+    target_name = resolve_investigation_display_name(
+        criteria=data.get("criteria"),
+        persons=data.get("persons"),
+        legacy_query=search.get("query"),
+    )
     try:
         return asyncio.run(
             _new_rag_dossie_compiler().compile(
                 alvo_id=alvo_id,
                 inquiry_id=int(inquiry_id),
-                target_name=search.get("query"),
+                target_name=target_name,
                 include_explanations=False,
                 include_post_explanations=False,
                 include_summary=True,

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -170,16 +170,17 @@ class DossieCompiler:
             limit=capped_limit,
         )
 
-        if include_explanations:
-            links = [await self._with_explanation(alvo_id=alvo_id, link=link, objective=objective) for link in links]
-
         resumo_llm = await self._build_summary(
             alvo_id=alvo_id,
             chunks=chunks,
             links=links,
             include_summary=include_summary,
             objective=objective,
+            target_name=target_name,
         )
+
+        if include_explanations:
+            links = [await self._with_explanation(alvo_id=alvo_id, link=link, objective=objective) for link in links]
         timeline = self.timeline_builder.build(chunks)
         postagens = await self._build_postagens(
             alvo_id=alvo_id,
@@ -260,15 +261,29 @@ class DossieCompiler:
         links: list[dict[str, Any]],
         include_summary: bool,
         objective: str,
+        target_name: str | None = None,
     ) -> dict[str, Any] | None:
         if not include_summary:
             return None
+        if not chunks and not links:
+            return {
+                "status": "skipped",
+                "generated_by": "ollama",
+                "model": getattr(self.explainer, "model_name", None),
+                "is_ai_generated": False,
+                "text": (
+                    "Nao ha trechos indexados nem vinculos inferidos para este alvo; "
+                    "o resumo executivo depende de dados RAG previamente ingeridos."
+                ),
+                "source_chunk_ids": [],
+            }
         try:
             return await self.explainer.summarize_dossier(
                 alvo_id=alvo_id,
                 chunks=chunks,
                 links=links,
                 objective=objective,
+                target_name=target_name,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
@@ -401,7 +416,10 @@ def _date_sort_key(value: str | None) -> tuple[int, datetime | str]:
         return (1, "")
     normalized = value.replace("Z", "+00:00")
     try:
-        return (0, datetime.fromisoformat(normalized))
+        parsed = datetime.fromisoformat(normalized)
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(UTC).replace(tzinfo=None)
+        return (0, parsed)
     except ValueError:
         return (0, value)
 

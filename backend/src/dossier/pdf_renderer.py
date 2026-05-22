@@ -24,6 +24,7 @@ TSA wiring still renders cleanly.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import datetime
 from io import BytesIO
@@ -311,7 +312,13 @@ def _section_llm_summary(data: dict[str, Any], styles: dict[str, ParagraphStyle]
     summary_text = resumo_llm.get("text")
 
     if summary_text:
-        flow.append(Paragraph(_safe(summary_text), styles["body"]))
+        from src.dossier.llm_plain_text import plain_text_from_llm_output  # noqa: PLC0415
+
+        blocks = _split_summary_paragraphs(plain_text_from_llm_output(str(summary_text)))
+        for index, block in enumerate(blocks):
+            flow.append(Paragraph(_safe(block), styles["body"]))
+            if index < len(blocks) - 1:
+                flow.append(Spacer(1, 0.15 * cm))
         flow.append(Spacer(1, 0.3 * cm))
         is_ai_generated = resumo_llm.get("is_ai_generated")
         ai_label = "IA: sim" if is_ai_generated is True else "IA: não"
@@ -775,6 +782,15 @@ def _format_link_type(value: Any) -> str:
     }
     text = str(value or "").strip()
     return labels.get(text, text or "—")
+
+
+def _split_summary_paragraphs(text: str) -> list[str]:
+    """Break plain summary into PDF paragraphs (double newline or single line blocks)."""
+    normalized = (text or "").strip()
+    if not normalized:
+        return []
+    blocks = [block.strip() for block in re.split(r"\n\s*\n", normalized) if block.strip()]
+    return blocks if blocks else [normalized]
 
 
 def _safe(value: Any) -> str:

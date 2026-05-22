@@ -210,6 +210,27 @@ class TestRendererContent:
         assert "Explicação gerada por LLM" in text
         assert "A correlacao e preliminar" in text
 
+    def test_pdf_strips_markdown_from_llm_summary(self) -> None:
+        data = _baseline_data()
+        data["rag_dossie"] = {
+            "resumo_llm": {
+                "status": "ok",
+                "generated_by": "ollama",
+                "model": "llama3.2:1b",
+                "is_ai_generated": True,
+                "text": "**Resumo Executivo** O alvo é Joao Silva. **Coleta** Fontes dodf e wikipedia.",
+                "source_chunk_ids": ["chunk-1"],
+            },
+            "vinculos": [],
+        }
+
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+
+        assert "Resumo Executivo" in text
+        assert "Joao Silva" in text
+        assert "**" not in text
+
     def test_renders_unavailable_summary_without_source_chunk_dump(self) -> None:
         data = _baseline_data()
         data["rag_dossie"] = {

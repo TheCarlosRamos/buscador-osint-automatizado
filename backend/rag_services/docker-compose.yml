@@ -39,10 +39,10 @@ services:
         ollama serve &
         sleep 10
         ollama list
-        ollama pull llama3.1:8b
+        ollama pull llama3.2:1b
         wait
     healthcheck:
-      test: ["CMD-SHELL", "ollama list | grep -q 'llama3.1:8b'"]
+      test: ["CMD-SHELL", "ollama list | grep -q 'llama3.2:1b'"]
       interval: 30s
       timeout: 10s
       retries: 30

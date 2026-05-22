@@ -215,6 +215,29 @@ class TestGenerateDossierHappyPath:
         assert calls[0]["status"] == "completed"
         assert calls[0]["created_by"] == user.id
 
+    def test_rag_enrichment_resolves_target_name_from_criteria_when_query_is_wildcard(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[dict] = []
+
+        class _FakeCompiler:
+            async def compile(self, **kwargs):
+                calls.append(kwargs)
+                return {"resumo_llm": {"status": "ok", "text": "Resumo RAG"}, "vinculos": []}
+
+        monkeypatch.setattr(dossier_tasks, "_compile_rag_dossie_for_pdf", _REAL_COMPILE_RAG_DOSSIE_FOR_PDF)
+        monkeypatch.setattr(dossier_tasks, "_new_rag_dossie_compiler", _FakeCompiler)
+
+        dossier_tasks._compile_rag_dossie_for_pdf(
+            {
+                "search": {"id": 42, "inquiry_id": 7, "query": "*"},
+                "criteria": [{"criterion_type": "name", "criterion_value": "Lazaro Barbosa de Sousa"}],
+                "persons": [],
+            }
+        )
+
+        assert calls[0]["target_name"] == "Lazaro Barbosa de Sousa"
+
     def test_rag_enrichment_compiles_using_search_alvo_id(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls: list[dict] = []
 

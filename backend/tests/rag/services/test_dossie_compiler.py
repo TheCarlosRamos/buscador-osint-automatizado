@@ -113,6 +113,34 @@ def test_repository_normalizes_qdrant_payloads():
     assert chunks[0]["entities"][0]["name"] == "Joao Silva"
 
 
+def test_timeline_builder_sorts_mixed_timezone_dates():
+    builder = TimelineBuilder()
+    chunks = [
+        {
+            "chunk_id": "chunk-aware",
+            "source_id": "scrap-1",
+            "fonte": "instagram",
+            "data_criacao": "2026-04-21T10:00:00+00:00",
+            "text": "Evento com timezone",
+            "entities": [],
+            "metadata": {},
+        },
+        {
+            "chunk_id": "chunk-naive",
+            "source_id": "scrap-2",
+            "fonte": "diario_oficial",
+            "data_criacao": "2026-04-20T08:00:00",
+            "text": "Evento sem timezone",
+            "entities": [],
+            "metadata": {},
+        },
+    ]
+
+    timeline = builder.build(chunks)
+
+    assert [event["data"] for event in timeline] == ["2026-04-20T08:00:00", "2026-04-21T10:00:00+00:00"]
+
+
 def test_timeline_builder_sorts_events_and_keeps_chain_of_custody_fields():
     builder = TimelineBuilder()
     chunks = [
@@ -192,6 +220,24 @@ def test_dossie_compiler_adds_local_llm_explanations():
     assert dossie["postagens"][0]["explicacao_llm"]["source_chunk_ids"] == ["chunk-1"]
     assert dossie["postagens"][0]["explicacao_llm"]["source_attribution"]["usuario"] == "@fulano"
     assert dossie["timeline"][0]["fonte"] == "instagram"
+
+
+class EmptyEngine:
+    def infer_links(self, **_kwargs):
+        return []
+
+
+def test_dossie_compiler_skips_llm_summary_when_no_rag_content():
+    compiler = DossieCompiler(
+        repository=QdrantDossieRepository(client=FakeQdrantClient([])),
+        engine=EmptyEngine(),
+        explainer=FakeExplainer(),
+    )
+
+    dossie = asyncio.run(compiler.compile(alvo_id="alvo_1", inquiry_id=7, include_explanations=False))
+
+    assert dossie["resumo_llm"]["status"] == "skipped"
+    assert dossie["resumo_llm"]["is_ai_generated"] is False
 
 
 def test_dossie_compiler_keeps_dossier_available_when_ollama_fails():

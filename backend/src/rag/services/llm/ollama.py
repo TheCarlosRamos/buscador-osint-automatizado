@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 import httpx
@@ -18,7 +17,8 @@ MAX_EVIDENCE_TEXT_CHARS = 700
 MAX_SUMMARY_CHUNKS = 5
 MAX_SUMMARY_LINKS = 4
 MAX_SUMMARY_TEXT_CHARS = 360
-MAX_SUMMARY_NUM_PREDICT = 192
+# Upper cap when env LLM_SUMMARY_NUM_PREDICT is misconfigured very high.
+_MAX_SUMMARY_NUM_PREDICT_CAP = 384
 MAX_POST_TEXT_CHARS = 1800
 
 DEFAULT_PROJECT_OBJECTIVE = (
@@ -133,33 +133,61 @@ class OllamaExplainer:
         chunks: list[dict[str, Any]],
         links: list[dict[str, Any]],
         objective: str = DEFAULT_PROJECT_OBJECTIVE,
+        target_name: str | None = None,
     ) -> dict[str, Any]:
         source_chunk_ids = [str(chunk["chunk_id"]) for chunk in chunks[:MAX_SUMMARY_CHUNKS] if chunk.get("chunk_id")]
-        prompt = self._build_summary_prompt(alvo_id=alvo_id, chunks=chunks, links=links, objective=objective)
+        prompt = self._build_summary_prompt(
+            alvo_id=alvo_id,
+            chunks=chunks,
+            links=links,
+            objective=objective,
+            target_name=target_name,
+        )
 
-        logger.info("llm_dossier_summary_requested", alvo_id=alvo_id, total_chunks=len(chunks), total_links=len(links))
-        async with httpx.AsyncClient(timeout=self.summary_timeout_seconds) as client:
-            response = await asyncio.wait_for(
-                client.post(
-                    f"{self.base_url}/api/generate",
-                    json={
-                        "model": self.model_name,
-                        "prompt": prompt,
-                        "stream": False,
-                        "keep_alive": settings.OLLAMA_KEEP_ALIVE,
-                        "options": {
-                            "temperature": 0.1,
-                            "num_predict": min(settings.LLM_NUM_PREDICT, MAX_SUMMARY_NUM_PREDICT),
-                        },
+        timeout = httpx.Timeout(
+            connect=30.0,
+            read=self.summary_timeout_seconds,
+            write=30.0,
+            pool=30.0,
+        )
+        logger.info(
+            "llm_dossier_summary_requested",
+            alvo_id=alvo_id,
+            target_name=target_name,
+            total_chunks=len(chunks),
+            total_links=len(links),
+            summary_timeout_seconds=self.summary_timeout_seconds,
+        )
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(
+                f"{self.base_url}/api/generate",
+                json={
+                    "model": self.model_name,
+                    "prompt": prompt,
+                    "stream": False,
+                    "keep_alive": settings.OLLAMA_KEEP_ALIVE,
+                    "options": {
+                        "temperature": 0.1,
+                        "num_predict": min(
+                            settings.LLM_NUM_PREDICT,
+                            settings.LLM_SUMMARY_NUM_PREDICT,
+                            _MAX_SUMMARY_NUM_PREDICT_CAP,
+                        ),
+                        "num_thread": 4,
                     },
-                ),
-                timeout=self.summary_timeout_seconds,
+                },
             )
             response.raise_for_status()
 
-        text = (response.json().get("response") or "").strip()
-        if not text:
+        raw = (response.json().get("response") or "").strip()
+        if not raw:
             raise ValueError("empty Ollama response")
+
+        from src.dossier.llm_plain_text import plain_text_from_llm_output  # noqa: PLC0415
+
+        text = plain_text_from_llm_output(raw)
+        if not text:
+            raise ValueError("empty Ollama response after plain-text normalization")
 
         return {
             "status": "ok",
@@ -167,6 +195,7 @@ class OllamaExplainer:
             "model": self.model_name,
             "prompt_version": SUMMARY_PROMPT_VERSION,
             "is_ai_generated": True,
+            "format": "plain",
             "text": text,
             "source_chunk_ids": source_chunk_ids,
         }
@@ -263,6 +292,7 @@ class OllamaExplainer:
         chunks: list[dict[str, Any]],
         links: list[dict[str, Any]],
         objective: str,
+        target_name: str | None = None,
     ) -> str:
         chunk_lines = []
         for index, chunk in enumerate(chunks[:MAX_SUMMARY_CHUNKS], start=1):
@@ -297,17 +327,19 @@ class OllamaExplainer:
 
         return "\n\n".join(
             [
-                "Voce e um assistente local de RAG para um Buscador OSINT Automatizado da PCDF.",
-                "Gere um resumo executivo em portugues do Brasil para um dossie preliminar.",
+                "Voce redige resumos investigativos em portugues do Brasil para um dossie OSINT preliminar.",
                 "Use somente os trechos e vinculos fornecidos. Nao acrescente fatos externos.",
                 "Seja cauteloso: diferencie fatos coletados, correlacoes inferidas e pontos para revisao humana.",
                 "Nao inclua dados sensiveis alem do necessario.",
-                f"Objetivo do projeto: {objective}",
-                f"Alvo investigativo: {alvo_id}",
+                "Nao descreva o sistema, o projeto, a PCDF nem o escopo da ferramenta — foque no alvo e nos achados.",
+                f"Identificador tecnico do alvo: {alvo_id}",
+                f"Nome do alvo investigado: {target_name}" if target_name else "Nome do alvo investigado: nao informado",
                 "Trechos recuperados pelo RAG:",
                 "\n\n".join(chunk_lines) if chunk_lines else "Nenhum trecho textual recuperado.",
                 "Vinculos inferidos por regras deterministicas:",
                 "\n\n".join(link_lines) if link_lines else "Nenhum vinculo inferido.",
                 "Responda em 2 a 4 paragrafos curtos, com linguagem tecnica e adequada a revisao humana.",
+                "Formato: texto corrido em portugues, SEM markdown (sem **, __, #, listas com - ou *).",
+                "Use titulos em linha propria terminados com dois pontos, por exemplo: Resumo Executivo:",
             ]
         )

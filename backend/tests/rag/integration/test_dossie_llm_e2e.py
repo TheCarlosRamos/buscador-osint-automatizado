@@ -189,6 +189,13 @@ def test_dossie_endpoint_runs_full_rag_flow_with_real_qdrant_ollama_and_auth(
         assert explained_posts[0]["source_attribution"]["descricao"] == "usuario @fulano do instagram"
         assert explained_posts[0]["explicacao_llm"]["source_attribution"]["usuario"] == "@fulano"
         assert explained_posts[0]["explicacao_llm"]["source_attribution"]["fonte"] == "instagram"
+
+        resumo_llm = payload.get("resumo_llm") or {}
+        assert resumo_llm.get("status") == "ok", resumo_llm
+        assert resumo_llm.get("generated_by") == "ollama"
+        assert resumo_llm.get("is_ai_generated") is True
+        assert resumo_llm.get("text")
+        assert resumo_llm.get("model") == ollama_ready
     finally:
         real_qdrant_client.delete_collection(collection_name=collection_name)
 

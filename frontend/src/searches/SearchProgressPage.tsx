@@ -112,8 +112,17 @@ function applyEvent(prev: ProgressState, event: SearchEvent): ProgressState {
       return { ...prev, dossierState: 'draft' };
     case 'DOSSIER_GENERATION_COMPLETED':
       return { ...prev, dossierState: 'final' };
-    case 'DOSSIER_GENERATION_FAILED':
+    case 'DOSSIER_GENERATION_FAILED': {
+      if (prev.dossierState === 'final') {
+        return prev;
+      }
+      const code =
+        typeof event.details?.code === 'string' ? event.details.code : undefined;
+      if (code === 'dossier_already_exists') {
+        return prev;
+      }
       return { ...prev, dossierState: 'failed' };
+    }
     default:
       return prev;
   }

@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     QDRANT_PORT: int = Field(default=6333)
 
     # Redis
-    REDIS_URL: str = Field(default="redis://localhost:6380/0")
+    REDIS_URL: str = Field(default="redis://localhost:6379/0")
 
     # SeaweedFS (S3 API)
     SEAWEEDFS_ENDPOINT_URL: str = Field(default="http://localhost:8333")
@@ -35,7 +35,8 @@ class Settings(BaseSettings):
     LLM_MODEL_NAME: str = Field(default="llama3.1:8b")
     OLLAMA_BASE_URL: str = Field(default="http://localhost:11434")
     LLM_TIMEOUT_SECONDS: float = Field(default=30.0)
-    LLM_SUMMARY_TIMEOUT_SECONDS: float = Field(default=180.0)
+    LLM_SUMMARY_TIMEOUT_SECONDS: float = Field(default=600.0)
+    LLM_SUMMARY_NUM_PREDICT: int = Field(default=192, ge=32, le=384)
     LLM_NUM_PREDICT: int = Field(default=384)
     LLM_POST_EXPLANATION_LIMIT: int = Field(default=5)
     OLLAMA_KEEP_ALIVE: str = Field(default="10m")
