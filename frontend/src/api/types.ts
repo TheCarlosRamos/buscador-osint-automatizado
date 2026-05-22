@@ -63,6 +63,10 @@ export interface DossierEvidenceItem {
   id: string;
   title: string;
   sha256: string;
+  sourceUrl?: string;
+  contentType?: string;
+  previewUrl?: string;
+  createdAt?: string;
   /**
    * Issue #232 — every Person id linked to this Evidence via the
    * ``evidence_persons`` join table the ETL load stage writes.
@@ -74,6 +78,23 @@ export interface DossierEvidenceItem {
   personIds: string[];
 }
 
+export interface DossierEntityField {
+  label: string;
+  value: string;
+}
+
+export interface DossierCollectionResultItem {
+  id: string;
+  sourceName: string;
+  status: SourceConsultStatus;
+  title: string;
+  subtitle?: string;
+  summaryFields: DossierEntityField[];
+  technicalData: Record<string, unknown>;
+  personIds: string[];
+  collectedAt?: string;
+}
+
 export interface DossierSourceItem {
   id: string;
   name: string;
@@ -83,12 +104,17 @@ export interface DossierSourceItem {
 
 export interface DossierDetail {
   id: string;
+  searchId: number;
   createdAt: string;
   inquiryNumber: string;
   searchTerms: string[];
   status: DossierStatus;
   createdByAgentName: string;
+  isLatestVersion: boolean;
+  versionNumber?: number;
+  parentDossierId?: string | null;
   evidenceItems: DossierEvidenceItem[];
+  collectionResults: DossierCollectionResultItem[];
   sources: DossierSourceItem[];
   /**
    * Issue #220 — ETL-resolved persons for the dossier's parent search.
@@ -97,6 +123,22 @@ export interface DossierDetail {
    * page identically to ``SearchProgressPage``.
    */
   persons: PersonResult[];
+}
+
+export interface DossierVersionHistoryItem {
+  id: string;
+  searchId: number;
+  versionNumber: number;
+  status: DossierStatus;
+  isLatestVersion: boolean;
+  createdAt: string;
+  createdByAgentName: string;
+  sha256?: string;
+  sizeBytes?: number;
+  parentDossierId?: string | null;
+  revisionJustification?: string;
+  omittedEvidenceCount: number;
+  omittedResultCount: number;
 }
 
 export interface DossierListItem {
@@ -464,6 +506,22 @@ export interface CreateDossierRequest {
 
 export interface DossierAcceptedResponse {
   searchId: number;
+  statusUrl: string;
+  streamUrl: string;
+}
+
+export interface ReviseDossierRequest {
+  searchId: number;
+  dossierId: string;
+  justification: string;
+  excludedEvidenceIds: string[];
+  excludedResultIds: string[];
+}
+
+export interface DossierRevisionAcceptedResponse {
+  searchId: number;
+  dossierId: string;
+  revisedFromDossierId: string;
   statusUrl: string;
   streamUrl: string;
 }
