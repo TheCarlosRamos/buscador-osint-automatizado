@@ -25,8 +25,8 @@ from collections.abc import Sequence
 from alembic import op
 import sqlalchemy as sa
 
-revision: str = "0030_audit_log_hash_chain"
-down_revision: str | Sequence[str] | None = "0029_api_worker_grants_completeness"
+revision: str = "0031_audit_log_hash_chain"
+down_revision: str | Sequence[str] | None = "0030_dossier_revision_versioning"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
