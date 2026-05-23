@@ -247,9 +247,7 @@ def _mark_existing_dossier_revoked(session, search_id: int) -> None:
     """
     try:
         existing = (
-            session.query(Dossier)
-            .filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True))
-            .first()
+            session.query(Dossier).filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True)).first()
         )
         if existing is not None and existing.status == "DRAFT":
             existing.status = "REVOKED"

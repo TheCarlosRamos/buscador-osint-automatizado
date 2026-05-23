@@ -169,14 +169,14 @@ def managed_collection(qdrant_client_fixture):
 
 
 @pytest.fixture
-def pipeline_components(seaweedfs_loader, qdrant_client_fixture):
+def pipeline_components(seaweedfs_loader, qdrant_client_fixture, fake_embedder):
     """Todos os componentes da pipeline usando instâncias reais."""
     indexer = QdrantIndexer()
     indexer.client = qdrant_client_fixture
     return {
         "loader": seaweedfs_loader,
         "chunker": SemanticChunker(chunk_size=100, chunk_overlap=0),
-        "embedder": Embedder(model_name="paraphrase-multilingual-MiniLM-L12-v2"),
+        "embedder": fake_embedder if IS_CI else Embedder(model_name="paraphrase-multilingual-MiniLM-L12-v2"),
         "indexer": indexer,
     }
 
@@ -239,6 +239,7 @@ class _FakeEmbeddingModel:
     def encode(self, texts, show_progress_bar=False):
         import numpy as np
 
+        single_input = isinstance(texts, str)
         if isinstance(texts, str):
             texts = [texts]
         vectors = []
@@ -249,6 +250,8 @@ class _FakeEmbeddingModel:
             digest = hashlib.sha256(text.encode("utf-8")).digest()
             vec = [float(b) / 255.0 for b in digest[: self._vector_size]]
             vectors.append(vec)
+        if single_input:
+            return np.array(vectors[0], dtype=np.float32)
         return np.array(vectors, dtype=np.float32)
 
     def get_embedding_dimension(self):
@@ -268,11 +271,15 @@ class FakeEmbedder:
     def generate_embeddings(self, chunks):
         if not chunks:
             return []
-        texts = [chunk.get("rag_text") or chunk["text"] for chunk in chunks]
-        embeddings = self.model.encode(texts)
-        for i, chunk in enumerate(chunks):
-            chunk["embedding"] = embeddings[i].tolist()
-        return chunks
+        try:
+            texts = [chunk.get("rag_text") or chunk["text"] for chunk in chunks]
+            embeddings = self.model.encode(texts)
+            for i, chunk in enumerate(chunks):
+                chunk["embedding"] = embeddings[i].tolist()
+            return chunks
+        except Exception as e:
+            logger.error("error_generating_embeddings", error=str(e))
+            return []
 
 
 @pytest.fixture

@@ -85,11 +85,13 @@ class LinkedInScraper(BaseScraper):
 
             data = self._parse_html(response.text, url, username, BeautifulSoup)
             if data:
-                media = [{
-                    "filename": f"linkedin-{username}.html",
-                    "content_type": response.headers.get("content-type", "text/html").split(";")[0].strip(),
-                    "content_b64": base64.b64encode(response.content).decode("ascii"),
-                }]
+                media = [
+                    {
+                        "filename": f"linkedin-{username}.html",
+                        "content_type": response.headers.get("content-type", "text/html").split(";")[0].strip(),
+                        "content_b64": base64.b64encode(response.content).decode("ascii"),
+                    }
+                ]
                 results.append(make_result(intent, source=self.name, raw_payload=data, media=media))
 
         return results[:5]

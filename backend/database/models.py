@@ -483,9 +483,7 @@ class Dossier(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     search_id: Mapped[int] = mapped_column(ForeignKey("searches.id"), nullable=False)
-    parent_dossier_id: Mapped[int | None] = mapped_column(
-        ForeignKey("dossiers.id", ondelete="SET NULL"), nullable=True
-    )
+    parent_dossier_id: Mapped[int | None] = mapped_column(ForeignKey("dossiers.id", ondelete="SET NULL"), nullable=True)
     generated_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False)
     classification: Mapped[str] = mapped_column(String(32), nullable=False)

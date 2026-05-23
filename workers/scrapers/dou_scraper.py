@@ -42,11 +42,13 @@ class DOUScraper(BaseScraper):
             media: list[dict] = []
             if item.get("demo"):
                 html = f"<html><body><h1>{item.get('title', '')}</h1></body></html>".encode()
-                media.append({
-                    "filename": "demo.html",
-                    "content_type": "text/html",
-                    "content_b64": base64.b64encode(html).decode("ascii"),
-                })
+                media.append(
+                    {
+                        "filename": "demo.html",
+                        "content_type": "text/html",
+                        "content_b64": base64.b64encode(html).decode("ascii"),
+                    }
+                )
             else:
                 url = item.get("url", "")
                 if url:
@@ -56,11 +58,13 @@ class DOUScraper(BaseScraper):
                             fname = url.rstrip("/").split("/")[-1][:64] or "page"
                             if "." not in fname:
                                 fname += ".html"
-                            media.append({
-                                "filename": fname,
-                                "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
-                                "content_b64": base64.b64encode(r.content).decode("ascii"),
-                            })
+                            media.append(
+                                {
+                                    "filename": fname,
+                                    "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
+                                    "content_b64": base64.b64encode(r.content).decode("ascii"),
+                                }
+                            )
                     except Exception:  # noqa: BLE001, S110
                         pass
             results.append(make_result(intent, source=self.name, raw_payload=item, media=media))

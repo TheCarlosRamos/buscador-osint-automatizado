@@ -10,9 +10,6 @@ from __future__ import annotations
 
 import os
 
-import pytest
-from qdrant_client.http import models
-
 from src.rag.services.ingestion.etl_adapter import build_rag_scrap_from_etl_state, rag_alvo_id
 from src.rag.services.rag.retriever import QdrantEntityRetriever
 
@@ -295,8 +292,6 @@ class TestETLToRAGFullFlow:
             assert scrap is not None
 
             alvo_id = rag_alvo_id(state["search_id"])
-            collection_name = f"test_source_{fonte}_{os.urandom(4).hex()}"
-
             chunks = components["chunker"].chunk_all([scrap], alvo_id)
             assert len(chunks) >= 1
             # The chunker maps fonte → source_type via SOURCE_TYPE_BY_FONTE

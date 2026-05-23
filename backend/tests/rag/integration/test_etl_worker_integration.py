@@ -9,11 +9,8 @@ from __future__ import annotations
 import os
 from unittest.mock import MagicMock, patch
 
-import pytest
-from qdrant_client import QdrantClient
-
 from src.rag.services.ingestion.etl_adapter import build_rag_scrap_from_etl_state, rag_alvo_id
-from src.rag.workers.tasks import _process_etl_scraps_logic, _process_loaded_scraps_logic
+from src.rag.workers.tasks import _process_etl_scraps_logic
 
 
 class TestProcessETLScrapsLogic:

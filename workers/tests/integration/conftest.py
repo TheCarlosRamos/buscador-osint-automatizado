@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 import pytest
+
 from workers.shared.pcdf_cidr import load_pcdf_cidr_blocks
 from workers.shared.proxy_pool import ProxyPool, _normalise_proxy_entry
 

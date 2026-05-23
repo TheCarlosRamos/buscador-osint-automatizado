@@ -171,9 +171,7 @@ def create_dossier_endpoint(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
     if (
-        db.query(Dossier)
-        .filter(Dossier.search_id == payload.search_id, Dossier.is_latest_version.is_(True))
-        .first()
+        db.query(Dossier).filter(Dossier.search_id == payload.search_id, Dossier.is_latest_version.is_(True)).first()
         is not None
     ):
         raise HTTPException(
@@ -591,11 +589,7 @@ def get_dossier_status_endpoint(
         db.commit()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
-    dossier = (
-        db.query(Dossier)
-        .filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True))
-        .first()
-    )
+    dossier = db.query(Dossier).filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True)).first()
     if dossier is None:
         return DossierStatusResponse(search_id=search_id, state="pending")
 

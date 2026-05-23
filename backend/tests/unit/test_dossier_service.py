@@ -15,7 +15,9 @@ from database.models import (
     AuditLog,
     CollectionResult,
     Evidence,
+    EvidencePerson,
     Inquiry,
+    Person,
     Search,
     User,
 )
@@ -330,6 +332,23 @@ class TestRequestDossierRevision:
                 justification="Sem estado final",
             )
 
+    def test_rejects_blank_justification(self, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+        search = _make_search(db, code="INQ-REV-BLANK")
+        owner = _make_user(db, email="blank@example.com")
+        _patch_upload(monkeypatch)
+        original = create_dossier(db, search.id, owner.id, b"x", "PUBLIC")
+        original.status = "FINAL"
+        db.flush()
+
+        with pytest.raises(InvalidDossierRevisionStateError, match="justification"):
+            request_dossier_revision(
+                db,
+                search_id=search.id,
+                dossier_id=original.id,
+                requested_by_user_id=owner.id,
+                justification="   ",
+            )
+
     def test_rejects_unknown_dossier(self, db: Session) -> None:
         with pytest.raises(UnknownDossierError):
             request_dossier_revision(
@@ -630,6 +649,44 @@ class TestPrepararDadosParaRelatorio:
 
         report = preparar_dados_para_relatorio(db, search.id)
         assert report["sources"] == [{"id": cr.id, "name": "receita", "status": "success"}]
+
+    def test_collection_results_include_person_ids_without_duplicating_raw_data(self, db: Session):
+        search = _make_search(db, code="INQ-COLLECTION-PERSONS")
+        person = Person(
+            search_id=search.id,
+            full_name_normalized="Joao Silva",
+            name_dedup_key="joao-silva",
+            confidence_score=0.91,
+        )
+        evidence = Evidence(
+            search_id=search.id,
+            source="receita",
+            source_url="https://example.test/receita",
+            storage_path=f"buscas/{search.id}/receita",
+            sha256="9" * 64,
+            content_type="application/pdf",
+            read_only=True,
+        )
+        db.add_all([person, evidence])
+        db.flush()
+        db.add(EvidencePerson(evidence_id=evidence.id, person_id=person.id, weight=0.91))
+        result = CollectionResult(
+            search_id=search.id,
+            source_id=None,
+            status="success",
+            raw_data={"name": "Joao Silva"},
+            content_hash=evidence.sha256,
+            collected_at=datetime.now(UTC),
+        )
+        db.add(result)
+        db.flush()
+
+        report = preparar_dados_para_relatorio(db, search.id)
+        assert len(report["collection_results"]) == 1
+        item = report["collection_results"][0]
+        assert item["raw_data"] == {"name": "Joao Silva"}
+        assert "technical_data" not in item
+        assert item["person_ids"] == [person.id]
 
 
 @pytest.mark.unit

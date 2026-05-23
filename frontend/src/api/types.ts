@@ -143,6 +143,8 @@ export interface DossierVersionHistoryItem {
 
 export interface DossierListItem {
   id: string;
+  versionNumber?: number;
+  isLatestVersion?: boolean;
   createdAt: string;
   inquiryNumber: string;
   searchTerms: string[];

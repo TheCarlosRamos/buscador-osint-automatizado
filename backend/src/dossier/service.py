@@ -43,6 +43,7 @@ from database.models import (
     CollectionResult,
     Dossier,
     Evidence,
+    EvidencePerson,
     Inquiry,
     Search,
     SearchCriterion,
@@ -243,9 +244,7 @@ def request_dossier_revision(
 ) -> Dossier:
     """Create a pending revision row and supersede the previous latest version."""
     dossier = db.execute(
-        select(Dossier)
-        .where(Dossier.id == dossier_id, Dossier.search_id == search_id)
-        .with_for_update()
+        select(Dossier).where(Dossier.id == dossier_id, Dossier.search_id == search_id).with_for_update()
     ).scalar_one_or_none()
     if dossier is None:
         raise UnknownDossierError(f"dossier id={dossier_id} for search id={search_id} not found")
@@ -465,6 +464,21 @@ def _collect_results_for_search(
     if excluded_result_ids:
         stmt = stmt.where(CollectionResult.id.notin_(excluded_result_ids))
     rows = db.execute(stmt).all()
+
+    content_hashes = sorted({result.content_hash for result, _source_name in rows if result.content_hash})
+    person_ids_by_content_hash: dict[str, list[int]] = {content_hash: [] for content_hash in content_hashes}
+    if content_hashes:
+        person_rows = db.execute(
+            select(Evidence.sha256, EvidencePerson.person_id)
+            .join(EvidencePerson, EvidencePerson.evidence_id == Evidence.id)
+            .where(Evidence.search_id == id_busca, Evidence.sha256.in_(content_hashes))
+            .order_by(Evidence.sha256.asc(), EvidencePerson.person_id.asc())
+        ).all()
+        for content_hash, person_id in person_rows:
+            ids = person_ids_by_content_hash.setdefault(content_hash, [])
+            if person_id not in ids:
+                ids.append(person_id)
+
     return [
         {
             "id": result.id,
@@ -472,8 +486,7 @@ def _collect_results_for_search(
             "status": result.status,
             "title": source_name or f"Resultado {result.id}",
             "raw_data": result.raw_data or {},
-            "technical_data": result.raw_data or {},
-            "person_ids": [],
+            "person_ids": person_ids_by_content_hash.get(result.content_hash, []),
             "collected_at": result.collected_at,
         }
         for result, source_name in rows
@@ -894,8 +907,6 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
     # Group by ``evidence_id`` here so the API hands the consumer a
     # ready-shaped dict; ordering by ``person_id`` keeps the wire shape
     # deterministic for response caching.
-    from database.models import EvidencePerson  # noqa: PLC0415
-
     evidence_ids = [e.id for e in evidences]
     person_ids_by_evidence: dict[int, list[int]] = {ev_id: [] for ev_id in evidence_ids}
     if evidence_ids:
