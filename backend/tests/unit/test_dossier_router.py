@@ -23,6 +23,7 @@ from database.models import (
     CollectionResult,
     Dossier,
     Evidence,
+    EvidencePerson,
     Inquiry,
     Person,
     Search,
@@ -34,6 +35,25 @@ from database.models import (
 from src.auth.dependencies import get_current_user, get_db
 from src.dossier.router import get_dossier_dispatcher, get_dossier_revision_dispatcher
 from src.main import create_app
+
+
+class _NoopPublisher:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def publish_json(self, topic: str, payload: dict, key: str | None = None) -> None:
+        self.calls.append({"topic": topic, "payload": payload, "key": key})
+
+    def health_check(self) -> dict:
+        return {"status": "ok"}
+
+
+class _NoopConsumer:
+    def start(self, _loop) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
 
 
 @pytest.fixture
@@ -92,7 +112,7 @@ def app_client() -> Iterator[tuple[TestClient, sessionmaker, User, list]]:
     def _recording_dispatcher() -> object:
         return lambda *args: dispatch_calls.append(args)
 
-    app = create_app()
+    app = create_app(kafka_publisher=_NoopPublisher(), kafka_consumer=_NoopConsumer())
     app.dependency_overrides[get_db] = _override_get_db
     app.dependency_overrides[get_current_user] = _override_current_user
     app.dependency_overrides[get_dossier_dispatcher] = _recording_dispatcher
@@ -227,7 +247,7 @@ class TestPostDossiers:
         )
 
         assert resp.status_code == 409
-        assert "dossier_already_exists_for_search" in resp.json()["detail"]
+        assert "latest_dossier_already_exists_for_search" in resp.json()["detail"]
 
 
 @pytest.mark.unit
@@ -405,6 +425,101 @@ class TestReviseDossiers:
 
         assert resp.status_code == 404
         assert resp.json()["detail"] == "dossier_not_found"
+
+
+@pytest.mark.unit
+class TestListDossierVersions:
+    def test_returns_404_when_search_does_not_exist(self, app_client) -> None:
+        client, *_ = app_client
+
+        resp = client.get("/api/searches/99999/dossiers")
+
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "search_not_found"
+
+    def test_returns_403_when_user_cannot_view_search(self, app_client) -> None:
+        client, SessionLocal, _user, _ = app_client
+
+        with SessionLocal() as s:
+            other = User(
+                name="Other Owner",
+                email="other-owner@example.com",
+                password_hash="placeholder",
+                role="INVESTIGATOR",
+                status="active",
+            )
+            s.add(other)
+            s.flush()
+            inquiry = Inquiry(code="INQ-VERSIONS-FORBIDDEN")
+            s.add(inquiry)
+            s.flush()
+            search = Search(inquiry_id=inquiry.id, query="*", status="completed", created_by=other.id)
+            s.add(search)
+            s.commit()
+            search_id = search.id
+
+        resp = client.get(f"/api/searches/{search_id}/dossiers")
+
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "insufficient_role"
+
+    def test_returns_empty_list_when_search_has_no_dossiers(self, app_client) -> None:
+        client, _SessionLocal, user, _ = app_client
+        search_id = user._test_search_id  # type: ignore[attr-defined]
+
+        resp = client.get(f"/api/searches/{search_id}/dossiers")
+
+        assert resp.status_code == 200
+        assert resp.json() == {"items": []}
+
+    def test_returns_multiple_versions_newest_first(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        search_id = user._test_search_id  # type: ignore[attr-defined]
+
+        with SessionLocal() as s:
+            v1 = Dossier(
+                search_id=search_id,
+                generated_by=user.id,
+                status="SUPERSEDED",
+                classification="PUBLIC",
+                version_number=1,
+                is_latest_version=False,
+                size_bytes=10,
+                storage_path="s3://v1.pdf",
+                sha256="1" * 64,
+            )
+            s.add(v1)
+            s.flush()
+            v2 = Dossier(
+                search_id=search_id,
+                generated_by=user.id,
+                parent_dossier_id=v1.id,
+                status="FINAL",
+                classification="PUBLIC",
+                version_number=2,
+                is_latest_version=True,
+                revision_metadata={"justification": "Recorte revisado"},
+                size_bytes=20,
+                storage_path="s3://v2.pdf",
+                sha256="2" * 64,
+            )
+            s.add(v2)
+            s.commit()
+            v1_id = v1.id
+            v2_id = v2.id
+
+        resp = client.get(f"/api/searches/{search_id}/dossiers")
+
+        assert resp.status_code == 200
+        items = resp.json()["items"]
+        assert [item["id"] for item in items] == [v2_id, v1_id]
+        assert [item["version_number"] for item in items] == [2, 1]
+        assert items[0]["status"] == "completed"
+        assert items[0]["is_latest_version"] is True
+        assert items[0]["parent_dossier_id"] == v1_id
+        assert items[0]["revision_metadata"]["justification"] == "Recorte revisado"
+        assert items[1]["status"] == "completed"
+        assert items[1]["is_latest_version"] is False
 
 
 @pytest.mark.unit
@@ -1012,6 +1127,63 @@ class TestGetDossierDetail:
         # deterministic across requests (operator caches + CDN
         # response-hashing rely on this).
         assert item["person_ids"] == sorted([joao_id, maria_id])
+
+    def test_detail_surfaces_collection_result_person_ids(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        with SessionLocal() as s:
+            attached = s.get(User, user.id)
+            attached.role = "ADMINISTRATOR"
+            s.commit()
+
+        dossier_id, search_id, _ = _seed_dossier(
+            SessionLocal,
+            inquiry_code="INQ-DET-CR-PERSONS",
+            agent_name="Alice Investigator",
+            classification="RESTRICTED",
+            backend_status="FINAL",
+        )
+
+        with SessionLocal() as s:
+            source = Source(name="Receita Federal", type="api", priority=1, health_status="ACTIVE")
+            s.add(source)
+            person = Person(
+                search_id=search_id,
+                full_name_normalized="Joao Silva",
+                name_dedup_key="joao-cr",
+                confidence_score=0.94,
+            )
+            evidence = Evidence(
+                search_id=search_id,
+                source="Receita Federal",
+                source_url="https://receita.example/1",
+                storage_path="x",
+                sha256="c" * 64,
+                content_type="application/pdf",
+                read_only=True,
+            )
+            s.add_all([person, evidence])
+            s.flush()
+            s.add(EvidencePerson(evidence_id=evidence.id, person_id=person.id, weight=0.94))
+            result = CollectionResult(
+                search_id=search_id,
+                source_id=source.id,
+                status="consolidated",
+                raw_data={"name": "Joao Silva"},
+                size_bytes=10,
+                content_hash=evidence.sha256,
+                attempts=1,
+                collected_at=datetime.now(UTC),
+            )
+            s.add(result)
+            s.commit()
+            person_id = person.id
+
+        resp = client.get(f"/api/dossiers/{dossier_id}")
+        assert resp.status_code == 200
+        collection_result = resp.json()["collection_results"][0]
+        assert collection_result["raw_data"] == {"name": "Joao Silva"}
+        assert collection_result["technical_data"] == {}
+        assert collection_result["person_ids"] == [person_id]
 
     def test_404_for_unknown_dossier(self, app_client) -> None:
         client, *_ = app_client

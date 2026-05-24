@@ -5,6 +5,8 @@ import json
 import re
 from typing import Any
 
+from src.rag.services.ingestion.chunker import SOURCE_TYPE_BY_FONTE
+
 _RAG_TEXT_KEYS: frozenset[str] = frozenset(
     {
         "title",
@@ -102,7 +104,7 @@ def build_rag_scrap_from_etl_state(
         "id": scrap_id,
         "scrap_id": scrap_id,
         "fonte": source,
-        "source_type": "etl_result",
+        "source_type": SOURCE_TYPE_BY_FONTE.get(source, "etl_result"),
         "data": state.get("scraped_at"),
         "date": state.get("scraped_at"),
         "url": source_url,

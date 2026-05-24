@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,7 +20,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from database.connection import Base
-from database.models import AuditLog, Inquiry, Search, User
+from database.models import Inquiry, Search, User
+from src.audit import record_audit
 from src.auth.dependencies import get_current_user, get_db
 from src.main import create_app
 
@@ -136,16 +136,15 @@ def _seed_search(session_factory: sessionmaker, *, created_by: int | None) -> in
 def _seed_audit(session_factory: sessionmaker, *, search_id: int, action: str) -> None:
     s = session_factory()
     try:
-        s.add(
-            AuditLog(
-                search_id=search_id,
-                actor="system:test",
-                action=action,
-                entity_type="searches",
-                entity_id=str(search_id),
-                payload={"foo": "bar"},
-                created_at=datetime.now(UTC),
-            )
+        record_audit(
+            s,
+            actor="system:test",
+            action=action,
+            target_table="searches",
+            target_id=search_id,
+            ip=None,
+            user_agent=None,
+            details={"foo": "bar"},
         )
         s.commit()
     finally:

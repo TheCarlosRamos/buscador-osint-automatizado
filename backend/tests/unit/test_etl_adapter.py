@@ -55,7 +55,7 @@ class TestBuildRagScrapBasic:
 
         assert scrap is not None
         assert scrap["fonte"] == "instagram"
-        assert scrap["source_type"] == "etl_result"
+        assert scrap["source_type"] == "rede_social"
         assert scrap["search_id"] == 1
         assert scrap["inquiry_id"] == 1
         assert scrap["evidence_ids"] == [10]

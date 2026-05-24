@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 import pytest
+
 from workers.shared.pcdf_cidr import find_matching_pcdf_block
 from workers.shared.proxy_client import ProxyClient
 

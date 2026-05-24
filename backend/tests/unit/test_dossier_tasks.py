@@ -8,14 +8,13 @@ and capture the events emitted along each happy/sad path.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
-from datetime import UTC, datetime
-
 from database.models import CollectionResult, Dossier, Evidence, Inquiry, Search, User
 from src.dossier import service as dossier_service
 from src.events import EventType
@@ -104,6 +103,11 @@ def stub_upload(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
 
     monkeypatch.setattr(dossier_service, "fazer_upload_dossier", _fake)
     return calls
+
+
+@pytest.fixture(autouse=True)
+def stub_tsa(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dossier_service, "_timestamp_pdf", lambda _bytes: "BASE64TSR=")
 
 
 def _seed_search_with_user(db: Session) -> tuple[Search, User]:
@@ -299,7 +303,10 @@ class TestGenerateDossierRevision:
         stub_session.add(revised)
         stub_session.commit()
 
-        monkeypatch.setattr(dossier_tasks, "render_dossier_pdf", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom")))
+        def fail_render(*_args, **_kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(dossier_tasks, "render_dossier_pdf", fail_render)
 
         with pytest.raises(RuntimeError):
             dossier_tasks.generate_dossier_revision(revised.id)

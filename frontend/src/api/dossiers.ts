@@ -189,6 +189,8 @@ export function applyDossierListQuery(
 interface BackendDossierListItem {
   id: number;
   search_id: number;
+  version_number?: number | null;
+  is_latest_version?: boolean | null;
   inquiry_number: string;
   search_terms: string[];
   status: DossierStatus;
@@ -209,6 +211,8 @@ interface DossiersApiListEnvelope {
 function mapRealListItem(item: BackendDossierListItem): DossierListItem {
   return {
     id: String(item.id),
+    versionNumber: item.version_number ?? undefined,
+    isLatestVersion: item.is_latest_version ?? undefined,
     createdAt: item.created_at,
     inquiryNumber: item.inquiry_number,
     searchTerms: item.search_terms,

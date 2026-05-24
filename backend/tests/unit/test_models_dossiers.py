@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
 
 from database.models import Dossier
 
@@ -30,11 +30,11 @@ class TestDossier:
         assert col.index is True
         assert any(isinstance(c, ForeignKey) and c.column.table.name == "users" for c in col.foreign_keys)
 
-    def test_status_is_required_string_16(self):
+    def test_status_is_required_string_24(self):
         col = Dossier.__table__.columns["status"]
         assert col.nullable is False
         assert isinstance(col.type, String)
-        assert col.type.length == 16
+        assert col.type.length == 24
 
     def test_classification_is_required_string_32(self):
         col = Dossier.__table__.columns["classification"]
@@ -46,6 +46,11 @@ class TestDossier:
         col = Dossier.__table__.columns["is_latest_version"]
         assert col.nullable is False
         assert isinstance(col.type, Boolean)
+
+    def test_version_number_is_required_int(self):
+        col = Dossier.__table__.columns["version_number"]
+        assert col.nullable is False
+        assert isinstance(col.type, Integer)
 
     def test_revision_metadata_is_required_json(self):
         col = Dossier.__table__.columns["revision_metadata"]

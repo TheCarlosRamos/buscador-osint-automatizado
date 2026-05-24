@@ -66,11 +66,13 @@ class InstagramScraper(BaseScraper):
         try:
             r = self.http_client.get(url)
             if r.ok:
-                media.append({
-                    "filename": f"instagram-{value}.html",
-                    "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
-                    "content_b64": base64.b64encode(r.content).decode("ascii"),
-                })
+                media.append(
+                    {
+                        "filename": f"instagram-{value}.html",
+                        "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
+                        "content_b64": base64.b64encode(r.content).decode("ascii"),
+                    }
+                )
         except Exception:  # noqa: BLE001, S110
             pass
         return [make_result(intent, source=self.name, raw_payload=result, media=media)]

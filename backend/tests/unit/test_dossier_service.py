@@ -15,7 +15,9 @@ from database.models import (
     AuditLog,
     CollectionResult,
     Evidence,
+    EvidencePerson,
     Inquiry,
+    Person,
     Search,
     User,
 )
@@ -47,6 +49,11 @@ def db() -> Iterator[Session]:
     finally:
         session.close()
         engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _stub_dossier_tsa(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dossier_service, "_timestamp_pdf", lambda _bytes: "BASE64TSR=")
 
 
 def _make_user(db: Session, *, email: str = "agent@example.com") -> User:
@@ -113,7 +120,8 @@ class TestCreateDossier:
         assert dossier.sha256 == "b" * 64
         assert dossier.storage_path.endswith("relatorio_final.pdf")
         assert dossier.size_bytes == len(b"%PDF-1.4 ...")
-        assert dossier.tsa_token is None  # #69 owns wiring
+        assert dossier.version_number == 1
+        assert dossier.is_latest_version is True
 
         # Storage was called exactly once with the same bytes count.
         assert len(upload["calls"]) == 1
@@ -167,6 +175,7 @@ class TestCreateDossier:
         assert rows[0].payload["sha256"] == dossier.sha256
         assert rows[0].payload["classification"] == "CONFIDENTIAL"
         assert rows[0].actor == f"user:{agent.id}"
+        assert rows[0].user_id == agent.id
 
     def test_accepts_portuguese_classifications(self, db: Session, monkeypatch: pytest.MonkeyPatch):
         search = _make_search(db)
@@ -321,6 +330,23 @@ class TestRequestDossierRevision:
                 dossier_id=original.id,
                 requested_by_user_id=owner.id,
                 justification="Sem estado final",
+            )
+
+    def test_rejects_blank_justification(self, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+        search = _make_search(db, code="INQ-REV-BLANK")
+        owner = _make_user(db, email="blank@example.com")
+        _patch_upload(monkeypatch)
+        original = create_dossier(db, search.id, owner.id, b"x", "PUBLIC")
+        original.status = "FINAL"
+        db.flush()
+
+        with pytest.raises(InvalidDossierRevisionStateError, match="justification"):
+            request_dossier_revision(
+                db,
+                search_id=search.id,
+                dossier_id=original.id,
+                requested_by_user_id=owner.id,
+                justification="   ",
             )
 
     def test_rejects_unknown_dossier(self, db: Session) -> None:
@@ -622,7 +648,45 @@ class TestPrepararDadosParaRelatorio:
         db.flush()
 
         report = preparar_dados_para_relatorio(db, search.id)
-        assert report["sources"] == [{"id": source.id, "name": "receita", "status": "success"}]
+        assert report["sources"] == [{"id": cr.id, "name": "receita", "status": "success"}]
+
+    def test_collection_results_include_person_ids_without_duplicating_raw_data(self, db: Session):
+        search = _make_search(db, code="INQ-COLLECTION-PERSONS")
+        person = Person(
+            search_id=search.id,
+            full_name_normalized="Joao Silva",
+            name_dedup_key="joao-silva",
+            confidence_score=0.91,
+        )
+        evidence = Evidence(
+            search_id=search.id,
+            source="receita",
+            source_url="https://example.test/receita",
+            storage_path=f"buscas/{search.id}/receita",
+            sha256="9" * 64,
+            content_type="application/pdf",
+            read_only=True,
+        )
+        db.add_all([person, evidence])
+        db.flush()
+        db.add(EvidencePerson(evidence_id=evidence.id, person_id=person.id, weight=0.91))
+        result = CollectionResult(
+            search_id=search.id,
+            source_id=None,
+            status="success",
+            raw_data={"name": "Joao Silva"},
+            content_hash=evidence.sha256,
+            collected_at=datetime.now(UTC),
+        )
+        db.add(result)
+        db.flush()
+
+        report = preparar_dados_para_relatorio(db, search.id)
+        assert len(report["collection_results"]) == 1
+        item = report["collection_results"][0]
+        assert item["raw_data"] == {"name": "Joao Silva"}
+        assert "technical_data" not in item
+        assert item["person_ids"] == [person.id]
 
 
 @pytest.mark.unit

@@ -174,11 +174,13 @@ def generate_dossier_revision(self, dossier_id: int) -> dict[str, Any]:
             raise UnknownDossierError(f"dossier id={dossier_id} not found")
 
         excluded_evidence_ids, excluded_result_ids = get_revision_filters(dossier)
+        revision_metadata = dossier.revision_metadata or {}
         data = preparar_dados_para_relatorio(
             session,
             dossier.search_id,
             excluded_evidence_ids=excluded_evidence_ids,
             excluded_result_ids=excluded_result_ids,
+            revision_justification=revision_metadata.get("justification"),
         )
         pdf_bytes = render_dossier_pdf(data)
 
@@ -245,9 +247,7 @@ def _mark_existing_dossier_revoked(session, search_id: int) -> None:
     """
     try:
         existing = (
-            session.query(Dossier)
-            .filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True))
-            .first()
+            session.query(Dossier).filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True)).first()
         )
         if existing is not None and existing.status == "DRAFT":
             existing.status = "REVOKED"

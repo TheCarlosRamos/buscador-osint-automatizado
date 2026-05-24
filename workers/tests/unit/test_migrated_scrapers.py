@@ -400,12 +400,14 @@ def test_dou_demo_results_include_synthetic_media():
 def test_wikipedia_real_result_includes_media():
     _import_all_plugins()
     cls = get_plugin("wikipedia")
-    api_payload = json.dumps({
-        "query": {
-            "search": [{"title": "Maria da Silva", "pageid": 1, "snippet": "Maria", "timestamp": ""}],
-            "searchinfo": {"totalhits": 1},
+    api_payload = json.dumps(
+        {
+            "query": {
+                "search": [{"title": "Maria da Silva", "pageid": 1, "snippet": "Maria", "timestamp": ""}],
+                "searchinfo": {"totalhits": 1},
+            }
         }
-    })
+    )
     instance = cls(http_client=_http_client(_make_response(text=api_payload)))
     results = instance.search({"type": "NAME", "value": "Maria", "search_id": 7})
     assert len(results) == 1
