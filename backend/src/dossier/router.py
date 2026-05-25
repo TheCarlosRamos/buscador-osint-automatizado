@@ -46,6 +46,7 @@ from src.dossier.schemas import (
     DossierListResponse,
     DossierRevisionAcceptedResponse,
     DossierStatusResponse,
+    DossierVersionHistoryResponse,
     ReviseDossierRequest,
 )
 from src.dossier.service import (
@@ -55,6 +56,7 @@ from src.dossier.service import (
     UnknownDossierError,
     can_view_dossier,
     get_dossier_detail,
+    list_dossier_versions_for_search,
     list_dossiers,
     request_dossier_revision,
 )
@@ -169,14 +171,12 @@ def create_dossier_endpoint(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
     if (
-        db.query(Dossier)
-        .filter(Dossier.search_id == payload.search_id, Dossier.is_latest_version.is_(True))
-        .first()
+        db.query(Dossier).filter(Dossier.search_id == payload.search_id, Dossier.is_latest_version.is_(True)).first()
         is not None
     ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"dossier_already_exists_for_search:{payload.search_id}",
+            detail=f"latest_dossier_already_exists_for_search:{payload.search_id}",
         )
 
     record_audit(
@@ -283,6 +283,51 @@ def revise_dossier_endpoint(
         status_url=f"/api/dossiers/{search_id}/status",
         stream_url=f"/api/events/stream?search_id={search_id}",
     )
+
+
+@router.get("/api/searches/{search_id}/dossiers", response_model=DossierVersionHistoryResponse)
+def list_dossier_versions_endpoint(
+    search_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(_require_investigator),
+) -> DossierVersionHistoryResponse:
+    """List all dossier versions for a search, including superseded PDFs."""
+    search = db.get(Search, search_id)
+    if search is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="search_not_found")
+
+    user_role = user.role.value if hasattr(user.role, "value") else user.role
+    creator_team_id: int | None = None
+    if search.created_by is not None:
+        creator = db.get(User, search.created_by)
+        creator_team_id = creator.team_id if creator is not None else None
+    if not can_view_dossier(
+        requester_role=user_role,
+        requester_id=user.id,
+        requester_team_id=user.team_id,
+        owner_id=search.created_by,
+        owner_team_id=creator_team_id,
+    ):
+        record_audit(
+            db,
+            action="dossier.access_denied",
+            target_table="dossiers",
+            target_id=None,
+            user_id=user.id,
+            ip=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            details={
+                "requester_role": user_role,
+                "owner_id": search.created_by,
+                "endpoint": "GET /api/searches/{search_id}/dossiers",
+                "search_id": search_id,
+            },
+        )
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
+
+    return DossierVersionHistoryResponse(items=list_dossier_versions_for_search(db, search_id))
 
 
 _FRONTEND_STATUS_VALUES: frozenset[str] = frozenset({"completed", "in_progress", "failed"})
@@ -544,11 +589,7 @@ def get_dossier_status_endpoint(
         db.commit()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
-    dossier = (
-        db.query(Dossier)
-        .filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True))
-        .first()
-    )
+    dossier = db.query(Dossier).filter(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True)).first()
     if dossier is None:
         return DossierStatusResponse(search_id=search_id, state="pending")
 

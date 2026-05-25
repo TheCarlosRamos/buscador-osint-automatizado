@@ -1,14 +1,24 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
-import { getDossierById, getDossierDownloadUrl } from '../api/dossiers';
+import {
+  getDossierById,
+  getDossierDownloadUrl,
+  getDossierVersionHistory,
+  reviseDossier,
+} from '../api/dossiers';
 import {
   ApiError,
   DossierDownloadGoneError,
   DossierForbiddenError,
 } from '../api/errors';
 import { apiRuntime, readMockDownloadErrorFlag } from '../api/runtime';
-import type { DossierDetail, SourceConsultStatus } from '../api/types';
+import type {
+  DossierDetail,
+  DossierRevisionAcceptedResponse,
+  DossierVersionHistoryItem,
+  SourceConsultStatus,
+} from '../api/types';
 import { Alert, Button, Card } from '../design-system/components';
 import { useInactivityTimeout } from '../auth/use-inactivity-timeout';
 import { PersonResultsList } from '../searches/components/PersonResultsList';
@@ -17,9 +27,15 @@ import {
   formatDateTimePt,
   sourceConsultLabel,
 } from './dossier-present';
+import {
+  DossierRevisionModal,
+  type ConfirmDossierRevisionPayload,
+} from './DossierRevisionModal';
 import './dossiers-pages.css';
 
-function triggerMockPdfDownload(detail: DossierDetail): void {
+function triggerMockPdfDownload(
+  detail: Pick<DossierDetail, 'id' | 'inquiryNumber' | 'createdAt'>,
+): void {
   const lines = [
     '%PDF-1.4 mock',
     '',
@@ -78,6 +94,16 @@ function sourceChipClass(status: SourceConsultStatus): string {
   }
 }
 
+function versionBadgeClass(item: DossierVersionHistoryItem): string {
+  return item.isLatestVersion
+    ? 'dossiers-version-badge dossiers-version-badge--latest'
+    : 'dossiers-version-badge dossiers-version-badge--superseded';
+}
+
+function versionBadgeLabel(item: DossierVersionHistoryItem): string {
+  return item.isLatestVersion ? 'Versao Atual' : 'Versao Substituida / Antiga';
+}
+
 export function DossierDetailPage() {
   useInactivityTimeout();
   const params = useParams();
@@ -89,10 +115,23 @@ export function DossierDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [downloading, setDownloading] = useState(false);
+  const [downloadingDossierId, setDownloadingDossierId] = useState<string | null>(
+    null,
+  );
+  const [versionHistory, setVersionHistory] = useState<
+    DossierVersionHistoryItem[]
+  >([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [revisionOpen, setRevisionOpen] = useState(false);
+  const [revisionSubmitting, setRevisionSubmitting] = useState(false);
+  const [revisionError, setRevisionError] = useState<string | null>(null);
+  const [revisionSuccess, setRevisionSuccess] =
+    useState<DossierRevisionAcceptedResponse | null>(null);
 
   async function handleDownloadClick(
-    detailToDownload: DossierDetail,
+    dossierIdToDownload: string,
+    detailToDownload: Pick<DossierDetail, 'id' | 'inquiryNumber' | 'createdAt'>,
   ): Promise<void> {
     // Mock branch: keep the in-browser blob behaviour from PR #117 so
     // offline dev still works without a real backend / MinIO. When the
@@ -105,9 +144,9 @@ export function DossierDetailPage() {
     }
 
     setDownloadError(null);
-    setDownloading(true);
+    setDownloadingDossierId(dossierIdToDownload);
     try {
-      const { downloadUrl } = await getDossierDownloadUrl(detailToDownload.id);
+      const { downloadUrl } = await getDossierDownloadUrl(dossierIdToDownload);
       // Browser navigates to the presigned URL — bytes flow MinIO → browser
       // without crossing FastAPI (issue #154's "no PDF bytes through FastAPI"
       // AC). ``window.location.assign`` is preferred over a synthetic anchor
@@ -129,7 +168,7 @@ export function DossierDetailPage() {
         );
       }
     } finally {
-      setDownloading(false);
+      setDownloadingDossierId(null);
     }
   }
 
@@ -172,6 +211,69 @@ export function DossierDetailPage() {
       cancelled = true;
     };
   }, [dossierId, missingId]);
+
+  useEffect(() => {
+    if (!detail) {
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      setHistoryLoading(true);
+      setHistoryError(null);
+      try {
+        const items = await getDossierVersionHistory(detail.searchId, detail);
+        if (!cancelled) {
+          setVersionHistory(items);
+        }
+      } catch {
+        if (!cancelled) {
+          setHistoryError(
+            'Nao foi possivel carregar o historico de versoes.',
+          );
+          setVersionHistory([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setHistoryLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [detail]);
+
+  async function handleConfirmRevision(
+    payload: ConfirmDossierRevisionPayload,
+  ): Promise<void> {
+    if (!detail) {
+      return;
+    }
+
+    setRevisionSubmitting(true);
+    setRevisionError(null);
+    try {
+      const accepted = await reviseDossier({
+        searchId: detail.searchId,
+        dossierId: detail.id,
+        justification: payload.justification,
+        excludedEvidenceIds: payload.excludedEvidenceIds,
+        excludedResultIds: payload.excludedResultIds,
+      });
+      setRevisionSuccess(accepted);
+      setRevisionOpen(false);
+      const items = await getDossierVersionHistory(detail.searchId, detail);
+      setVersionHistory(items);
+    } catch {
+      setRevisionError(
+        'Nao foi possivel solicitar a revisao. Confira os itens e tente novamente.',
+      );
+    } finally {
+      setRevisionSubmitting(false);
+    }
+  }
 
   const loading = !missingId && detail === undefined;
   const resolvedDetail = missingId ? null : detail;
@@ -262,6 +364,29 @@ export function DossierDetailPage() {
                     </span>
                   </dd>
                 </div>
+                <div>
+                  <dt>Versao</dt>
+                  <dd>
+                    <span
+                      className={versionBadgeClass({
+                        id: resolvedDetail.id,
+                        searchId: resolvedDetail.searchId,
+                        versionNumber: resolvedDetail.versionNumber ?? 1,
+                        status: resolvedDetail.status,
+                        isLatestVersion: resolvedDetail.isLatestVersion,
+                        createdAt: resolvedDetail.createdAt,
+                        createdByAgentName: resolvedDetail.createdByAgentName,
+                        parentDossierId: resolvedDetail.parentDossierId,
+                        omittedEvidenceCount: 0,
+                        omittedResultCount: 0,
+                      })}
+                    >
+                      {resolvedDetail.isLatestVersion
+                        ? `Versao ${resolvedDetail.versionNumber ?? 1} Atual`
+                        : `Versao ${resolvedDetail.versionNumber ?? 1} Substituida`}
+                    </span>
+                  </dd>
+                </div>
               </dl>
               <div>
                 <h2 className="dossiers-empty__title">Parametros da busca</h2>
@@ -278,13 +403,28 @@ export function DossierDetailPage() {
             </div>
 
             <div className="dossiers-card-actions">
+              {resolvedDetail.status === 'completed' &&
+              resolvedDetail.isLatestVersion ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setRevisionError(null);
+                    setRevisionOpen(true);
+                  }}
+                >
+                  Revisar Dossie
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="gold"
-                onClick={() => void handleDownloadClick(resolvedDetail)}
-                disabled={downloading}
+                onClick={() =>
+                  void handleDownloadClick(resolvedDetail.id, resolvedDetail)
+                }
+                disabled={downloadingDossierId === resolvedDetail.id}
               >
-                {downloading
+                {downloadingDossierId === resolvedDetail.id
                   ? 'Gerando link...'
                   : apiRuntime.useMockApi
                     ? 'Baixar PDF (mock)'
@@ -295,7 +435,86 @@ export function DossierDetailPage() {
                   {downloadError}
                 </Alert>
               ) : null}
+              {revisionSuccess ? (
+                <Alert tone="success" title="Revisao solicitada">
+                  Nova versao em processamento: {revisionSuccess.dossierId}.
+                </Alert>
+              ) : null}
             </div>
+          </Card>
+
+          <Card>
+            <div className="dossiers-section-head">
+              <div>
+                <h2 className="dossiers-empty__title">
+                  Historico de Versoes
+                </h2>
+                <p className="dossiers-empty__body">
+                  Versoes substituidas continuam disponiveis para auditoria.
+                </p>
+              </div>
+            </div>
+            {historyLoading ? (
+              <p className="dossiers-loading-line">Carregando historico...</p>
+            ) : null}
+            {historyError ? (
+              <Alert tone="error" title="Historico indisponivel">
+                {historyError}
+              </Alert>
+            ) : null}
+            {!historyLoading && !historyError ? (
+              <ol className="dossiers-version-list">
+                {versionHistory.map((item) => (
+                  <li key={item.id}>
+                    <div className="dossiers-version-list__main">
+                      <span className={versionBadgeClass(item)}>
+                        {versionBadgeLabel(item)}
+                      </span>
+                      <div>
+                        <p className="dossiers-source-name">
+                          Versao {item.versionNumber}
+                        </p>
+                        <p className="dossiers-source-detail">
+                          {formatDateTimePt(item.createdAt)}
+                          {item.createdByAgentName
+                            ? ` · ${item.createdByAgentName}`
+                            : ''}
+                        </p>
+                        {item.revisionJustification ? (
+                          <p className="dossiers-source-detail">
+                            {item.revisionJustification}
+                          </p>
+                        ) : null}
+                        {item.omittedEvidenceCount + item.omittedResultCount >
+                        0 ? (
+                          <p className="dossiers-source-detail">
+                            {item.omittedEvidenceCount} evidencias e{' '}
+                            {item.omittedResultCount} resultados omitidos
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        void handleDownloadClick(item.id, {
+                          id: item.id,
+                          inquiryNumber: resolvedDetail.inquiryNumber,
+                          createdAt: item.createdAt,
+                        })
+                      }
+                      disabled={downloadingDossierId === item.id}
+                    >
+                      {downloadingDossierId === item.id
+                        ? 'Gerando link...'
+                        : 'Baixar PDF'}
+                    </Button>
+                  </li>
+                ))}
+              </ol>
+            ) : null}
           </Card>
 
           <Card>
@@ -340,6 +559,16 @@ export function DossierDetailPage() {
             </ul>
           </Card>
         </>
+      ) : null}
+
+      {revisionOpen && resolvedDetail ? (
+        <DossierRevisionModal
+          detail={resolvedDetail}
+          submitting={revisionSubmitting}
+          error={revisionError}
+          onClose={() => setRevisionOpen(false)}
+          onConfirm={handleConfirmRevision}
+        />
       ) : null}
     </main>
   );

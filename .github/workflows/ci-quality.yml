@@ -248,12 +248,119 @@ jobs:
           cd workers
           python -m pytest tests/unit/ -m unit --cov=. --cov-report=xml --cov-report=term-missing -v
 
+      - name: Start mitmproxy forward proxy (anonymity integration test)
+        run: |
+          set -euo pipefail
+          docker run -d --name mitm-anonymity-test \
+            -p 127.0.0.1:8080:8080 \
+            --entrypoint mitmdump \
+            mitmproxy/mitmproxy:10.4.2 \
+            --mode regular --listen-host 0.0.0.0 --listen-port 8080
+          for attempt in $(seq 1 30); do
+            if curl -sf -x http://127.0.0.1:8080 https://api.ipify.org >/dev/null; then
+              echo "mitmproxy ready on :8080"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::mitmproxy did not become ready in time"
+          docker logs mitm-anonymity-test
+          exit 1
+
+      - name: Run workers anonymity integration test
+        env:
+          PROXY_POOL_URLS: http://127.0.0.1:8080
+          PCDF_CIDR_BLOCKS: 10.0.0.0/8,172.16.0.0/12
+          VAULT_ENABLED: "false"
+          SCRAPE_MIN_DELAY_MS: "0"
+          SCRAPE_MAX_DELAY_MS: "0"
+        run: |
+          cd workers
+          python -m pytest tests/integration/test_anonymity.py -m integration -v --tb=short
+
+      - name: Stop mitmproxy forward proxy
+        if: always()
+        run: docker rm -f mitm-anonymity-test 2>/dev/null || true
+
       - name: Upload workers coverage
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: workers-coverage
           path: workers/coverage.xml
+          retention-days: 30
+
+  workers-image-security:
+    name: Workers — Docker Image Build + Trivy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Docker build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl jq
+
+      - name: Install Trivy CLI
+        run: |
+          curl -sSL https://github.com/aquasecurity/trivy/releases/download/v0.44.1/trivy_0.44.1_Linux-64bit.tar.gz | tar xz
+          sudo install -m 0755 trivy /usr/local/bin/trivy
+          trivy --version
+        # TECHNICAL DEBT: Consider migrating to aquasecurity/trivy-action@master for cleaner CI integration,
+        # native CVE database caching, and reduced maintenance overhead (see CLAUDE.md or GitHub issues).
+
+      - name: Build slim worker image
+        run: |
+          docker build --file workers/Dockerfile --tag workers-slim-ci:latest .
+
+      - name: Build headed worker image
+        run: |
+          docker build --file workers/Dockerfile.headed --tag workers-headed-ci:latest .
+
+      - name: Scan slim worker image with Trivy (blocking)
+        run: |
+          trivy image \
+            --format sarif \
+            --output trivy-workers-slim.sarif \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            workers-slim-ci:latest
+
+      - name: Scan headed worker image with Trivy (informational)
+        run: |
+          trivy image \
+            --format sarif \
+            --output trivy-workers-headed.sarif \
+            --severity HIGH,CRITICAL \
+            --exit-code 0 \
+            workers-headed-ci:latest
+
+      - name: Assert slim image size is under 400MB
+        run: |
+          size_bytes=$(docker image inspect workers-slim-ci:latest --format '{{.Size}}')
+          max_bytes=$((400 * 1024 * 1024))
+          echo "Slim image size: ${size_bytes} bytes"
+          if [ "${size_bytes}" -ge "${max_bytes}" ]; then
+            echo "::error::Slim image exceeds 400MB limit (size=${size_bytes} bytes)."
+            exit 1
+          fi
+
+      - name: Report headed image size (informational)
+        run: |
+          size_bytes=$(docker image inspect workers-headed-ci:latest --format '{{.Size}}')
+          echo "Headed image size: ${size_bytes} bytes"
+          echo "Note: headed image is intentionally allowed to exceed 400MB due to browser payload requirements."
+
+      - name: Upload Trivy SARIF reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workers-trivy-sarif-reports
+          path: |
+            trivy-workers-slim.sarif
+            trivy-workers-headed.sarif
           retention-days: 30
 
   # ============================================================

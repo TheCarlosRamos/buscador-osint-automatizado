@@ -14,6 +14,7 @@ through Chromium and parse the rendered DOM.
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 from urllib.parse import quote_plus, urlparse
 
@@ -21,7 +22,7 @@ import structlog
 
 from workers.shared.base_scraper import BaseScraper
 from workers.shared.registry import scraper_plugin
-from workers.shared.result_adapter import make_results
+from workers.shared.result_adapter import make_result
 
 logger = structlog.get_logger(__name__)
 
@@ -41,8 +42,29 @@ class FacebookScraper(BaseScraper):
         if not value:
             return []
 
-        results = self._search_via_requests(value) or self._search_via_render(value)
-        return make_results(intent, source=self.name, items=results)
+        items = self._search_via_requests(value) or self._search_via_render(value)
+        results = []
+        for item in items:
+            url = item.get("url", "")
+            media: list[dict] = []
+            if url:
+                try:
+                    r = self.http_client.get(url)
+                    if r.ok:
+                        fname = url.rstrip("/").split("/")[-1][:64] or "profile"
+                        if "." not in fname:
+                            fname += ".html"
+                        media.append(
+                            {
+                                "filename": fname,
+                                "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
+                                "content_b64": base64.b64encode(r.content).decode("ascii"),
+                            }
+                        )
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            results.append(make_result(intent, source=self.name, raw_payload=item, media=media))
+        return results
 
     def _search_via_requests(self, value: str) -> list[dict[str, Any]]:
         # bs4 is a heavy import — defer until we know the call is going

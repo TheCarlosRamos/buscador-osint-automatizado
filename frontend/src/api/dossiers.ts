@@ -15,14 +15,19 @@ import type {
   CreateDossierRequest,
   DossierAcceptedResponse,
   DossierClassification,
+  DossierCollectionResultItem,
   DossierDetail,
+  DossierEntityField,
   DossierLifecycleState,
   DossierLifecycleStatusResponse,
   DossierListItem,
   DossierListQuery,
   DossierListResponse,
+  DossierRevisionAcceptedResponse,
   DossierStatus,
+  DossierVersionHistoryItem,
   PersonResult,
+  ReviseDossierRequest,
 } from './types';
 
 /**
@@ -119,7 +124,7 @@ export function applyDossierListQuery(
     status,
   } = query;
 
-  let rows = [...details];
+  let rows = details.filter((d) => d.isLatestVersion);
 
   if (status) {
     rows = rows.filter((d) => d.status === status);
@@ -184,6 +189,8 @@ export function applyDossierListQuery(
 interface BackendDossierListItem {
   id: number;
   search_id: number;
+  version_number?: number | null;
+  is_latest_version?: boolean | null;
   inquiry_number: string;
   search_terms: string[];
   status: DossierStatus;
@@ -204,6 +211,8 @@ interface DossiersApiListEnvelope {
 function mapRealListItem(item: BackendDossierListItem): DossierListItem {
   return {
     id: String(item.id),
+    versionNumber: item.version_number ?? undefined,
+    isLatestVersion: item.is_latest_version ?? undefined,
     createdAt: item.created_at,
     inquiryNumber: item.inquiry_number,
     searchTerms: item.search_terms,
@@ -231,10 +240,31 @@ interface BackendDossierEvidenceItem {
   id: number;
   title: string;
   sha256: string;
+  source_url?: string | null;
+  content_type?: string | null;
+  preview_url?: string | null;
+  created_at?: string | null;
   // Issue #232 — every Person id linked to this Evidence via the
   // ``evidence_persons`` join table. Optional on the wire because
   // pre-#232 backends don't surface it; the mapper defaults to ``[]``.
   person_ids?: number[];
+}
+
+interface BackendDossierCollectionResultItem {
+  id: number;
+  source_id?: number | null;
+  source_name?: string | null;
+  source?: string | null;
+  name?: string | null;
+  status?: string | null;
+  title?: string | null;
+  entity_title?: string | null;
+  subtitle?: string | null;
+  summary_fields?: unknown;
+  raw_data?: unknown;
+  technical_data?: unknown;
+  person_ids?: number[];
+  collected_at?: string | null;
 }
 
 interface BackendDossierSourceItem {
@@ -268,7 +298,11 @@ interface BackendDossierDetail {
   size_bytes: number;
   created_at: string;
   created_by_agent_name: string;
+  is_latest_version?: boolean;
+  version_number?: number | null;
+  parent_dossier_id?: number | null;
   evidence_items: BackendDossierEvidenceItem[];
+  collection_results?: BackendDossierCollectionResultItem[];
   sources: BackendDossierSourceItem[];
   persons?: BackendDossierPerson[];
 }
@@ -289,20 +323,156 @@ function mapBackendPerson(item: BackendDossierPerson): PersonResult {
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stringifyFieldValue(value: unknown): string {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  ) {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map(stringifyFieldValue).filter(Boolean).join(', ');
+  }
+  return JSON.stringify(value);
+}
+
+function humanizeFieldLabel(key: string): string {
+  return key
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function extractSummaryFields(
+  summaryFields: unknown,
+  technicalData: Record<string, unknown>,
+): DossierEntityField[] {
+  if (Array.isArray(summaryFields)) {
+    return summaryFields
+      .filter(isRecord)
+      .map((entry) => {
+        const label = stringifyFieldValue(entry.label);
+        const value = stringifyFieldValue(entry.value);
+        return label && value ? { label, value } : null;
+      })
+      .filter((entry): entry is DossierEntityField => entry !== null);
+  }
+
+  if (isRecord(summaryFields)) {
+    return Object.entries(summaryFields)
+      .map(([key, value]) => {
+        const text = stringifyFieldValue(value);
+        return text ? { label: humanizeFieldLabel(key), value: text } : null;
+      })
+      .filter((entry): entry is DossierEntityField => entry !== null);
+  }
+
+  const preferred = ['nome', 'name', 'full_name', 'cpf', 'documento', 'status'];
+  const entries = Object.entries(technicalData);
+  const picked: DossierEntityField[] = [];
+  for (const preferredKey of preferred) {
+    const found = entries.find(
+      ([key]) => key.toLowerCase() === preferredKey.toLowerCase(),
+    );
+    if (found) {
+      const [key, value] = found;
+      const text = stringifyFieldValue(value);
+      if (text) {
+        picked.push({ label: humanizeFieldLabel(key), value: text });
+      }
+    }
+  }
+  return picked;
+}
+
+function firstTextValue(
+  record: Record<string, unknown>,
+  keys: string[],
+): string | undefined {
+  for (const [key, value] of Object.entries(record)) {
+    if (keys.includes(key.toLowerCase())) {
+      const text = stringifyFieldValue(value);
+      if (text) {
+        return text;
+      }
+    }
+  }
+  return undefined;
+}
+
+function mapBackendCollectionResult(
+  item: BackendDossierCollectionResultItem,
+): DossierCollectionResultItem {
+  const technicalData = isRecord(item.technical_data)
+    ? item.technical_data
+    : isRecord(item.raw_data)
+      ? item.raw_data
+      : {};
+  const sourceName =
+    item.source_name || item.source || item.name || 'Fonte sem nome';
+  const titleFromData = firstTextValue(technicalData, [
+    'nome',
+    'name',
+    'full_name',
+    'cpf',
+    'documento',
+    'title',
+  ]);
+
+  return {
+    id: String(item.id),
+    sourceName,
+    status: mapBackendSourceStatus(item.status ?? undefined),
+    title:
+      item.entity_title ||
+      item.title ||
+      titleFromData ||
+      `Resultado ${String(item.id)}`,
+    subtitle: item.subtitle ?? undefined,
+    summaryFields: extractSummaryFields(item.summary_fields, technicalData),
+    technicalData,
+    personIds: (item.person_ids ?? []).map(String),
+    collectedAt: item.collected_at ?? undefined,
+  };
+}
+
 function mapRealDetail(data: BackendDossierDetail): DossierDetail {
   return {
     id: String(data.id),
+    searchId: data.search_id,
     createdAt: data.created_at,
     inquiryNumber: data.inquiry_number,
     searchTerms: data.search_terms,
     status: data.status,
     createdByAgentName: data.created_by_agent_name,
+    isLatestVersion: data.is_latest_version ?? true,
+    versionNumber: data.version_number ?? undefined,
+    parentDossierId:
+      data.parent_dossier_id === null || data.parent_dossier_id === undefined
+        ? null
+        : String(data.parent_dossier_id),
     evidenceItems: data.evidence_items.map((e) => ({
       id: String(e.id),
       title: e.title,
       sha256: e.sha256,
+      sourceUrl: e.source_url ?? undefined,
+      contentType: e.content_type ?? undefined,
+      previewUrl: e.preview_url ?? undefined,
+      createdAt: e.created_at ?? undefined,
       personIds: (e.person_ids ?? []).map(String),
     })),
+    collectionResults: (data.collection_results ?? []).map(
+      mapBackendCollectionResult,
+    ),
     sources: data.sources.map((s) => ({
       id: String(s.id),
       name: s.name,
@@ -318,7 +488,7 @@ function mapRealDetail(data: BackendDossierDetail): DossierDetail {
 }
 
 function mapBackendSourceStatus(
-  backend: string,
+  backend: string | undefined,
 ): import('./types').SourceConsultStatus {
   switch (backend) {
     case 'consolidated':
@@ -501,6 +671,196 @@ export async function getDossierDownloadUrl(
 /* -------------------------------------------------------------------------
  * Issues #14 / #63 / #64 — investigator workflow
  * -----------------------------------------------------------------------*/
+
+/* -------------------------------------------------------------------------
+ * Issue #245 - dossier revision UI contract
+ * -----------------------------------------------------------------------*/
+
+interface BackendDossierRevisionRequest {
+  justification: string;
+  excluded_evidence_ids: number[];
+  excluded_result_ids: number[];
+}
+
+interface BackendDossierRevisionAcceptedResponse {
+  search_id: number;
+  dossier_id: number;
+  revised_from_dossier_id: number;
+  status_url: string;
+  stream_url: string;
+}
+
+interface BackendDossierVersionItem {
+  id: number;
+  search_id?: number;
+  version_number?: number | null;
+  status: string;
+  is_latest_version?: boolean;
+  created_at: string;
+  created_by_agent_name?: string | null;
+  sha256?: string | null;
+  size_bytes?: number | null;
+  parent_dossier_id?: number | null;
+  revision_metadata?: unknown;
+}
+
+type BackendDossierVersionEnvelope =
+  | BackendDossierVersionItem[]
+  | { items?: BackendDossierVersionItem[] };
+
+function numericIds(ids: string[]): number[] {
+  return ids
+    .map((id) => Number(id))
+    .filter((id) => Number.isInteger(id) && id > 0);
+}
+
+function mapBackendDossierStatus(status: string): DossierStatus {
+  switch (status) {
+    case 'completed':
+    case 'FINAL':
+    case 'SUPERSEDED':
+      return 'completed';
+    case 'in_progress':
+    case 'DRAFT':
+      return 'in_progress';
+    case 'failed':
+    case 'REVOKED':
+      return 'failed';
+    default:
+      return 'in_progress';
+  }
+}
+
+function metadataOmittedCount(
+  metadata: unknown,
+  key: 'excluded_evidence_ids' | 'excluded_result_ids',
+): number {
+  if (!isRecord(metadata)) {
+    return 0;
+  }
+  const found = Object.entries(metadata).find(([entryKey]) => entryKey === key);
+  if (!found || !Array.isArray(found[1])) {
+    return 0;
+  }
+  return found[1].length;
+}
+
+function metadataJustification(metadata: unknown): string | undefined {
+  if (!isRecord(metadata)) {
+    return undefined;
+  }
+  const found = Object.entries(metadata).find(
+    ([entryKey]) => entryKey === 'justification',
+  );
+  if (!found) {
+    return undefined;
+  }
+  const text = stringifyFieldValue(found[1]);
+  return text || undefined;
+}
+
+function buildCurrentVersionItem(
+  detail: DossierDetail,
+): DossierVersionHistoryItem {
+  return {
+    id: detail.id,
+    searchId: detail.searchId,
+    versionNumber: detail.versionNumber ?? 1,
+    status: detail.status,
+    isLatestVersion: detail.isLatestVersion,
+    createdAt: detail.createdAt,
+    createdByAgentName: detail.createdByAgentName,
+    parentDossierId: detail.parentDossierId,
+    omittedEvidenceCount: 0,
+    omittedResultCount: 0,
+  };
+}
+
+function mapBackendVersionItem(
+  item: BackendDossierVersionItem,
+  fallbackSearchId: number,
+  index: number,
+): DossierVersionHistoryItem {
+  return {
+    id: String(item.id),
+    searchId: item.search_id ?? fallbackSearchId,
+    versionNumber: item.version_number ?? index + 1,
+    status: mapBackendDossierStatus(item.status),
+    isLatestVersion: item.is_latest_version ?? false,
+    createdAt: item.created_at,
+    createdByAgentName: item.created_by_agent_name ?? '',
+    sha256: item.sha256 ?? undefined,
+    sizeBytes: item.size_bytes ?? undefined,
+    parentDossierId:
+      item.parent_dossier_id === null || item.parent_dossier_id === undefined
+        ? null
+        : String(item.parent_dossier_id),
+    revisionJustification: metadataJustification(item.revision_metadata),
+    omittedEvidenceCount: metadataOmittedCount(
+      item.revision_metadata,
+      'excluded_evidence_ids',
+    ),
+    omittedResultCount: metadataOmittedCount(
+      item.revision_metadata,
+      'excluded_result_ids',
+    ),
+  };
+}
+
+export async function reviseDossier(
+  payload: ReviseDossierRequest,
+): Promise<DossierRevisionAcceptedResponse> {
+  if (apiRuntime.useMockApi) {
+    await mockDelay();
+    const mod = await import('./mock-dossiers-data');
+    return mod.createMockDossierRevision(payload);
+  }
+
+  const body: BackendDossierRevisionRequest = {
+    justification: payload.justification,
+    excluded_evidence_ids: numericIds(payload.excludedEvidenceIds),
+    excluded_result_ids: numericIds(payload.excludedResultIds),
+  };
+  const response = await apiClient.post<BackendDossierRevisionAcceptedResponse>(
+    `/searches/${payload.searchId}/dossiers/${payload.dossierId}/revise`,
+    body,
+  );
+  return {
+    searchId: response.data.search_id,
+    dossierId: String(response.data.dossier_id),
+    revisedFromDossierId: String(response.data.revised_from_dossier_id),
+    statusUrl: response.data.status_url,
+    streamUrl: response.data.stream_url,
+  };
+}
+
+export async function getDossierVersionHistory(
+  searchId: number,
+  currentDossier?: DossierDetail,
+): Promise<DossierVersionHistoryItem[]> {
+  if (apiRuntime.useMockApi) {
+    await mockDelay();
+    const mod = await import('./mock-dossiers-data');
+    return mod.getMockDossierVersionHistory(searchId, currentDossier);
+  }
+
+  try {
+    const response = await apiClient.get<BackendDossierVersionEnvelope>(
+      `/searches/${searchId}/dossiers`,
+    );
+    const items = Array.isArray(response.data)
+      ? response.data
+      : response.data.items ?? [];
+    return items.map((item, index) =>
+      mapBackendVersionItem(item, searchId, index),
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404 && currentDossier) {
+      return [buildCurrentVersionItem(currentDossier)];
+    }
+    throw error;
+  }
+}
 
 interface BackendCreateDossierRequest {
   search_id: number;

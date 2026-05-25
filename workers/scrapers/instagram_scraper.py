@@ -14,13 +14,14 @@ running on the headed image, with the leased proxy.
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 import structlog
 
 from workers.shared.base_scraper import BaseScraper
 from workers.shared.registry import scraper_plugin
-from workers.shared.result_adapter import make_results
+from workers.shared.result_adapter import make_result
 
 logger = structlog.get_logger(__name__)
 
@@ -61,7 +62,20 @@ class InstagramScraper(BaseScraper):
         if result is None:
             return []
 
-        return make_results(intent, source=self.name, items=[result])
+        media: list[dict] = []
+        try:
+            r = self.http_client.get(url)
+            if r.ok:
+                media.append(
+                    {
+                        "filename": f"instagram-{value}.html",
+                        "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
+                        "content_b64": base64.b64encode(r.content).decode("ascii"),
+                    }
+                )
+        except Exception:  # noqa: BLE001, S110
+            pass
+        return [make_result(intent, source=self.name, raw_payload=result, media=media)]
 
     def _check_via_requests(self, username: str, url: str) -> dict[str, Any] | None:
         try:

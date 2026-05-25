@@ -10,6 +10,7 @@ non-browser UAs — when that happens we fall back to ``http_client.render``
 
 from __future__ import annotations
 
+import base64
 import re
 import unicodedata
 from typing import Any
@@ -18,7 +19,7 @@ import structlog
 
 from workers.shared.base_scraper import BaseScraper
 from workers.shared.registry import scraper_plugin
-from workers.shared.result_adapter import make_results
+from workers.shared.result_adapter import make_result
 
 logger = structlog.get_logger(__name__)
 
@@ -64,19 +65,27 @@ class TikTokScraper(BaseScraper):
         if not value:
             return []
 
-        results: list[dict[str, Any]] = []
+        results = []
         for username in _username_candidates(value):
             url = _PROFILE_URL.format(username=username)
             if self._exists_via_requests(username, url) or self._exists_via_render(username, url):
-                results.append(
-                    {
-                        "username": username,
-                        "url": url,
-                        "tipo": "perfil",
-                    }
-                )
+                item = {"username": username, "url": url, "tipo": "perfil"}
+                media: list[dict] = []
+                try:
+                    r = self.http_client.get(url)
+                    if r.ok:
+                        media.append(
+                            {
+                                "filename": f"tiktok-{username}.html",
+                                "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
+                                "content_b64": base64.b64encode(r.content).decode("ascii"),
+                            }
+                        )
+                except Exception:  # noqa: BLE001, S110
+                    pass
+                results.append(make_result(intent, source=self.name, raw_payload=item, media=media))
 
-        return make_results(intent, source=self.name, items=results[:5])
+        return results[:5]
 
     def _exists_via_requests(self, username: str, url: str) -> bool:
         try:

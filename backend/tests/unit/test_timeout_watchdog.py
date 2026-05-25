@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
 
 import pytest
 from celery.schedules import schedule as interval_schedule
@@ -22,7 +21,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from database.connection import Base
 from database.models import Inquiry, Search, User
 from src.orchestration import timeout_watchdog as watchdog_module
-
 
 # ---------------------------------------------------------------------------
 # Shared DB fixture (SQLite in-memory, same pattern as test_dossier_tasks.py)

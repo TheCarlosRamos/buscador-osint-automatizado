@@ -245,9 +245,7 @@ class DossieCompiler:
                 "is_ai_generated": True,
                 "text": "Explicacao LLM indisponivel no momento; consulte as evidencias e regras deterministicas.",
                 "source_chunk_ids": [
-                    evidence.get("chunk_id")
-                    for evidence in link.get("evidencias", [])
-                    if evidence.get("chunk_id")
+                    evidence.get("chunk_id") for evidence in link.get("evidencias", []) if evidence.get("chunk_id")
                 ],
                 "error": exc.__class__.__name__,
             }
@@ -366,8 +364,7 @@ class DossieCompiler:
                 "model": getattr(self.explainer, "model_name", None),
                 "is_ai_generated": True,
                 "text": (
-                    "Explicacao LLM da postagem indisponivel no momento; "
-                    "consulte o texto coletado e seus metadados."
+                    "Explicacao LLM da postagem indisponivel no momento; consulte o texto coletado e seus metadados."
                 ),
                 "source_chunk_ids": [chunk.get("chunk_id")] if chunk.get("chunk_id") else [],
                 "source_attribution": chunk.get("source_attribution") or source_attribution(chunk),

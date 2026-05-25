@@ -3,7 +3,10 @@
 FROM python:3.12-slim AS builder
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_NO_CACHE_DIR=1 \
+    PIP_DEFAULT_TIMEOUT=120 \
+    PIP_NO_CACHE_DIR=0 \
+    PIP_PREFER_BINARY=1 \
+    PIP_RETRIES=8 \
     PYTHONDONTWRITEBYTECODE=1
 
 WORKDIR /app
@@ -23,13 +26,45 @@ COPY shared /shared
 COPY backend/pyproject.toml ./
 COPY backend/src ./src
 
-# sentence-transformers → torch; PyPI default on aarch64 pulls ~2GB nvidia CUDA wheels.
+# sentence-transformers pulls torch; PyPI default on aarch64 pulls large
+# NVIDIA CUDA wheels, so pin torch to the CPU index before installing the app.
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
-RUN python -m pip install --upgrade pip \
- && python -m pip install /shared \
- && python -m pip install torch --index-url "${TORCH_INDEX_URL}" \
- && python -m pip install . \
- && python -m spacy download pt_core_news_sm
+RUN --mount=type=cache,target=/root/.cache/pip \
+    set -eu; \
+    retry() { \
+        attempts="$1"; shift; \
+        n=1; \
+        while true; do \
+            "$@" && break; \
+            if [ "$n" -ge "$attempts" ]; then \
+                return 1; \
+            fi; \
+            echo "Command failed, retrying ($n/$attempts): $*" >&2; \
+            sleep "$((n * 5))"; \
+            n=$((n + 1)); \
+        done; \
+    }; \
+    retry 3 python -m pip install --upgrade pip; \
+    retry 3 python -m pip install /shared; \
+    retry 3 python -m pip install torch --index-url "${TORCH_INDEX_URL}"; \
+    retry 3 python -m pip install .
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    set -eu; \
+    retry() { \
+        attempts="$1"; shift; \
+        n=1; \
+        while true; do \
+            "$@" && break; \
+            if [ "$n" -ge "$attempts" ]; then \
+                return 1; \
+            fi; \
+            echo "Command failed, retrying ($n/$attempts): $*" >&2; \
+            sleep "$((n * 5))"; \
+            n=$((n + 1)); \
+        done; \
+    }; \
+    retry 3 python -m spacy download pt_core_news_sm
 
 
 FROM python:3.12-slim AS runtime
@@ -45,6 +80,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 ARG INSTALL_WAZUH_AGENT=false
 ARG WAZUH_AGENT_VERSION=4.9.2-1
+ARG TARGETARCH
 
 WORKDIR /app
 
@@ -58,7 +94,10 @@ RUN apt-get update \
         gosu \
  && if [ "${INSTALL_WAZUH_AGENT}" = "true" ]; then \
         apt-get install -y --no-install-recommends gnupg lsb-release; \
-        curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_amd64.deb" \
+        arch="${TARGETARCH:-}"; \
+        if [ -z "$arch" ]; then arch="$(dpkg --print-architecture)"; fi; \
+        case "$arch" in amd64|arm64) ;; *) echo "Unsupported Wazuh agent architecture: $arch" >&2; exit 1 ;; esac; \
+        curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_${arch}.deb" \
           -o /tmp/wazuh-agent.deb; \
         WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='fastapi' \
           dpkg -i /tmp/wazuh-agent.deb; \

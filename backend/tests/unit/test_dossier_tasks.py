@@ -116,6 +116,11 @@ def stub_upload(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     return calls
 
 
+@pytest.fixture(autouse=True)
+def stub_tsa(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dossier_service, "_timestamp_pdf", lambda _bytes: "BASE64TSR=")
+
+
 def _seed_search_with_user(db: Session) -> tuple[Search, User]:
     user = User(
         name="Agent",
@@ -388,10 +393,10 @@ class TestGenerateDossierRevision:
         stub_session.add(revised)
         stub_session.commit()
 
-        def _raise_render_error(*_a, **_kw):
+        def fail_render(*_args, **_kwargs):
             raise RuntimeError("boom")
 
-        monkeypatch.setattr(dossier_tasks, "render_dossier_pdf", _raise_render_error)
+        monkeypatch.setattr(dossier_tasks, "render_dossier_pdf", fail_render)
 
         with pytest.raises(RuntimeError):
             dossier_tasks.generate_dossier_revision(revised.id)

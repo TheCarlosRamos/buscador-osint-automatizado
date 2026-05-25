@@ -9,6 +9,7 @@ The prototype's username-candidate generation logic survives unchanged.
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import unicodedata
@@ -18,7 +19,7 @@ import structlog
 
 from workers.shared.base_scraper import BaseScraper
 from workers.shared.registry import scraper_plugin
-from workers.shared.result_adapter import make_results
+from workers.shared.result_adapter import make_result
 
 logger = structlog.get_logger(__name__)
 
@@ -84,9 +85,16 @@ class LinkedInScraper(BaseScraper):
 
             data = self._parse_html(response.text, url, username, BeautifulSoup)
             if data:
-                results.append(data)
+                media = [
+                    {
+                        "filename": f"linkedin-{username}.html",
+                        "content_type": response.headers.get("content-type", "text/html").split(";")[0].strip(),
+                        "content_b64": base64.b64encode(response.content).decode("ascii"),
+                    }
+                ]
+                results.append(make_result(intent, source=self.name, raw_payload=data, media=media))
 
-        return make_results(intent, source=self.name, items=results[:5])
+        return results[:5]
 
     def _parse_html(
         self,

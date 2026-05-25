@@ -96,9 +96,7 @@ class LinkInferenceRules:
             for data in people:
                 current_entity_id = data["entity"]["entity_id"]
                 peers = {
-                    peer["entity"]["entity_id"]
-                    for peer in people
-                    if peer["entity"]["entity_id"] != current_entity_id
+                    peer["entity"]["entity_id"] for peer in people if peer["entity"]["entity_id"] != current_entity_id
                 }
                 self._add_context_hits(candidates, data, {context}, None, peers)
 

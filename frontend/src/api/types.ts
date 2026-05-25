@@ -63,6 +63,10 @@ export interface DossierEvidenceItem {
   id: string;
   title: string;
   sha256: string;
+  sourceUrl?: string;
+  contentType?: string;
+  previewUrl?: string;
+  createdAt?: string;
   /**
    * Issue #232 — every Person id linked to this Evidence via the
    * ``evidence_persons`` join table the ETL load stage writes.
@@ -74,6 +78,23 @@ export interface DossierEvidenceItem {
   personIds: string[];
 }
 
+export interface DossierEntityField {
+  label: string;
+  value: string;
+}
+
+export interface DossierCollectionResultItem {
+  id: string;
+  sourceName: string;
+  status: SourceConsultStatus;
+  title: string;
+  subtitle?: string;
+  summaryFields: DossierEntityField[];
+  technicalData: Record<string, unknown>;
+  personIds: string[];
+  collectedAt?: string;
+}
+
 export interface DossierSourceItem {
   id: string;
   name: string;
@@ -83,12 +104,17 @@ export interface DossierSourceItem {
 
 export interface DossierDetail {
   id: string;
+  searchId: number;
   createdAt: string;
   inquiryNumber: string;
   searchTerms: string[];
   status: DossierStatus;
   createdByAgentName: string;
+  isLatestVersion: boolean;
+  versionNumber?: number;
+  parentDossierId?: string | null;
   evidenceItems: DossierEvidenceItem[];
+  collectionResults: DossierCollectionResultItem[];
   sources: DossierSourceItem[];
   /**
    * Issue #220 — ETL-resolved persons for the dossier's parent search.
@@ -99,8 +125,26 @@ export interface DossierDetail {
   persons: PersonResult[];
 }
 
+export interface DossierVersionHistoryItem {
+  id: string;
+  searchId: number;
+  versionNumber: number;
+  status: DossierStatus;
+  isLatestVersion: boolean;
+  createdAt: string;
+  createdByAgentName: string;
+  sha256?: string;
+  sizeBytes?: number;
+  parentDossierId?: string | null;
+  revisionJustification?: string;
+  omittedEvidenceCount: number;
+  omittedResultCount: number;
+}
+
 export interface DossierListItem {
   id: string;
+  versionNumber?: number;
+  isLatestVersion?: boolean;
   createdAt: string;
   inquiryNumber: string;
   searchTerms: string[];
@@ -176,10 +220,9 @@ export interface SearchListResponse {
  * #177 — audit-log viewer (SUPERVISOR + ADMINISTRATOR).
  *
  * The ``audit_logs`` table is partitioned + write-only by trigger
- * (migrations 0005 / 0006), so each row surfaced here is structurally
- * immutable. The frontend renders an "imutável" badge from the row's
- * presence alone — there is no per-row HMAC chain (that's a separate
- * hardening follow-up).
+ * (migrations 0005 / 0006), so each row is structurally immutable.
+ * The ``row_hash`` / ``prev_hash`` fields support cryptographic verification of the
+ * global chain via ``POST /api/audit-logs/verify-chain`` (not inferred per row in the grid).
  */
 export interface AuditLogItem {
   id: number;
@@ -193,6 +236,8 @@ export interface AuditLogItem {
   sourceIp: string | null;
   userAgent: string | null;
   payload: Record<string, unknown>;
+  rowHash: string;
+  prevHash: string;
 }
 
 export interface AuditLogQuery {
@@ -211,6 +256,14 @@ export interface AuditLogListResponse {
   total: number;
   page: number;
   pageSize: number;
+}
+
+/** Response from ``POST /api/audit-logs/verify-chain`` (#183). */
+export interface VerifyHashChainResult {
+  isValid: boolean;
+  message: string;
+  rowsVerified: number;
+  tamperingDetails: string | null;
 }
 
 /**
@@ -455,6 +508,22 @@ export interface CreateDossierRequest {
 
 export interface DossierAcceptedResponse {
   searchId: number;
+  statusUrl: string;
+  streamUrl: string;
+}
+
+export interface ReviseDossierRequest {
+  searchId: number;
+  dossierId: string;
+  justification: string;
+  excludedEvidenceIds: string[];
+  excludedResultIds: string[];
+}
+
+export interface DossierRevisionAcceptedResponse {
+  searchId: number;
+  dossierId: string;
+  revisedFromDossierId: string;
   statusUrl: string;
   streamUrl: string;
 }

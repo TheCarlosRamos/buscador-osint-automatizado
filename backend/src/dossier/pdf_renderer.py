@@ -103,6 +103,7 @@ def render_dossier_pdf(
 
     story: list[Any] = []
     story.extend(_section_cover(data, styles))
+    story.extend(_revision_notice(data, styles))
     story.append(PageBreak())
     story.extend(_section_toc(styles))
     story.append(PageBreak())
@@ -218,6 +219,31 @@ def _section_cover(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> l
         _classification_banner(classification, banner_color, styles),
     ]
     return flow
+
+
+def _revision_notice(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
+    revision = data.get("revision")
+    if not revision:
+        return []
+    omitted_evidence_ids = revision.get("omitted_evidence_ids") or []
+    omitted_collection_result_ids = revision.get("omitted_collection_result_ids") or []
+    return [
+        Spacer(1, 1 * cm),
+        Paragraph("Aviso de revisão do dossiê", styles["h2"]),
+        Paragraph(
+            "Esta versão omite itens selecionados pelo investigador. Os dados brutos e versões anteriores permanecem "
+            "preservados para auditoria e cadeia de custódia.",
+            styles["body"],
+        ),
+        Spacer(1, 0.2 * cm),
+        _kv_table(
+            [
+                ("Justificativa", revision.get("justification") or "—"),
+                ("Evidências omitidas", ", ".join(map(str, omitted_evidence_ids)) or "—"),
+                ("Resultados de coleta omitidos", ", ".join(map(str, omitted_collection_result_ids)) or "—"),
+            ]
+        ),
+    ]
 
 
 def _section_toc(styles: dict[str, ParagraphStyle]) -> list[Any]:

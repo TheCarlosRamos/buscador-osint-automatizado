@@ -8,6 +8,7 @@ paths preserved here. Playwright fallback omitted (follow-up).
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import unicodedata
@@ -15,7 +16,7 @@ from typing import Any
 
 from workers.shared.base_scraper import BaseScraper
 from workers.shared.registry import scraper_plugin
-from workers.shared.result_adapter import make_results
+from workers.shared.result_adapter import make_result
 
 _API_URL = "https://www.kwai.com/rest/n/feed/profile/photolist"
 _PROFILE_URL = "https://www.kwai.com/@{username}"
@@ -56,13 +57,28 @@ class KwaiScraper(BaseScraper):
         if not value:
             return []
 
-        results: list[dict[str, Any]] = []
+        results = []
         for username in _username_candidates(value):
             data = self._fetch_api(username) or self._fetch_html(username)
             if data:
-                results.append(data)
+                url = data.get("url", "")
+                media: list[dict] = []
+                if url:
+                    try:
+                        r = self.http_client.get(url)
+                        if r.ok:
+                            media.append(
+                                {
+                                    "filename": f"kwai-{username}.html",
+                                    "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
+                                    "content_b64": base64.b64encode(r.content).decode("ascii"),
+                                }
+                            )
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+                results.append(make_result(intent, source=self.name, raw_payload=data, media=media))
 
-        return make_results(intent, source=self.name, items=results[:5])
+        return results[:5]
 
     def _fetch_api(self, username: str) -> dict[str, Any] | None:
         try:

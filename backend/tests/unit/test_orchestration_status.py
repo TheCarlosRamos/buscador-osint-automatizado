@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from database.connection import Base
 from database.models import AuditLog, Evidence, Inquiry, Search
+from src.audit import record_audit
 from src.orchestration.service import (
     ResultsNotReadyError,
     UnknownSearchError,
@@ -60,17 +61,16 @@ def _seed_search(db: Session, *, status: str = "running", created_by: int | None
 
 
 def _seed_audit(db: Session, *, search_id: int, action: str) -> None:
-    db.add(
-        AuditLog(
-            search_id=search_id,
-            actor="system:test",
-            action=action,
-            entity_type="searches",
-            entity_id=str(search_id),
-            payload={"foo": "bar"},
-        )
+    record_audit(
+        db,
+        actor="system:test",
+        action=action,
+        target_table="searches",
+        target_id=search_id,
+        ip=None,
+        user_agent=None,
+        details={"search_id": search_id, "foo": "bar"},
     )
-    db.flush()
 
 
 def _seed_worker_key(redis: fakeredis.FakeRedis, *, search_id: int, worker: str, payload: dict) -> None:

@@ -43,10 +43,12 @@ class TestTriggerRAGIngestion:
 
         monkeypatch.setattr("src.queue.etl_tasks._get_publisher", lambda: None)
 
-        result = trigger_rag_ingestion({
-            "inquiry_id": 1,
-            "rag_scraps": [{"id": "s1", "text": "t"}],
-        })
+        result = trigger_rag_ingestion(
+            {
+                "inquiry_id": 1,
+                "rag_scraps": [{"id": "s1", "text": "t"}],
+            }
+        )
 
         assert result["rag_ingestion"]["status"] == "skipped"
         assert result["rag_ingestion"]["reason"] == "missing_search_id"
@@ -57,10 +59,12 @@ class TestTriggerRAGIngestion:
 
         monkeypatch.setattr("src.queue.etl_tasks._get_publisher", lambda: None)
 
-        result = trigger_rag_ingestion({
-            "search_id": 1,
-            "rag_scraps": [{"id": "s1", "text": "t"}],
-        })
+        result = trigger_rag_ingestion(
+            {
+                "search_id": 1,
+                "rag_scraps": [{"id": "s1", "text": "t"}],
+            }
+        )
 
         assert result["rag_ingestion"]["status"] == "skipped"
         assert result["rag_ingestion"]["reason"] == "missing_inquiry_id"
@@ -71,11 +75,13 @@ class TestTriggerRAGIngestion:
 
         monkeypatch.setattr("src.queue.etl_tasks._get_publisher", lambda: None)
 
-        result = trigger_rag_ingestion({
-            "search_id": 1,
-            "inquiry_id": 1,
-            "rag_scraps": [],
-        })
+        result = trigger_rag_ingestion(
+            {
+                "search_id": 1,
+                "inquiry_id": 1,
+                "rag_scraps": [],
+            }
+        )
 
         assert result["rag_ingestion"]["status"] == "skipped"
         assert result["rag_ingestion"]["reason"] == "empty_rag_scraps"
@@ -93,11 +99,13 @@ class TestTriggerRAGIngestion:
         celery_app.conf.task_always_eager = True
 
         try:
-            result = trigger_rag_ingestion({
-                "search_id": 1,
-                "inquiry_id": 1,
-                "rag_scraps": [{"id": "s1", "text": "t"}],
-            })
+            result = trigger_rag_ingestion(
+                {
+                    "search_id": 1,
+                    "inquiry_id": 1,
+                    "rag_scraps": [{"id": "s1", "text": "t"}],
+                }
+            )
 
             assert result["rag_ingestion"]["status"] == "skipped"
             assert result["rag_ingestion"]["reason"] == "celery_eager_mode"
@@ -122,12 +130,14 @@ class TestTriggerRAGIngestion:
             id = "rag-job-42"
 
         def _fake_enqueue(*, alvo_id, scraps, inquiry_id, search_id):
-            dispatched.append({
-                "alvo_id": alvo_id,
-                "scraps": scraps,
-                "inquiry_id": inquiry_id,
-                "search_id": search_id,
-            })
+            dispatched.append(
+                {
+                    "alvo_id": alvo_id,
+                    "scraps": scraps,
+                    "inquiry_id": inquiry_id,
+                    "search_id": search_id,
+                }
+            )
             return _AsyncResult()
 
         monkeypatch.setattr("src.queue.etl_tasks._enqueue_rag_ingestion", _fake_enqueue)
@@ -136,12 +146,14 @@ class TestTriggerRAGIngestion:
         monkeypatch.setattr("src.queue.etl_tasks.logger", logger_mock)
 
         try:
-            result = trigger_rag_ingestion({
-                "search_id": 10,
-                "inquiry_id": 5,
-                "rag_scraps": [{"id": "s1", "text": "Ana Silva"}],
-                "rag_alvo_id": "search_10",
-            })
+            result = trigger_rag_ingestion(
+                {
+                    "search_id": 10,
+                    "inquiry_id": 5,
+                    "rag_scraps": [{"id": "s1", "text": "Ana Silva"}],
+                    "rag_alvo_id": "search_10",
+                }
+            )
 
             assert result["rag_ingestion"]["status"] == "dispatched"
             assert result["rag_ingestion"]["job_id"] == "rag-job-42"
@@ -162,9 +174,7 @@ class TestTriggerRAGIngestion:
             # Verify audit row
             session = sqlite_session()
             try:
-                audit = session.query(AuditLog).filter(
-                    AuditLog.action == "rag.ingestion_dispatched"
-                ).one()
+                audit = session.query(AuditLog).filter(AuditLog.action == "rag.ingestion_dispatched").one()
                 assert audit.entity_id == "10"
                 assert audit.payload["job_id"] == "rag-job-42"
             finally:
@@ -187,11 +197,13 @@ class TestTriggerRAGIngestion:
         monkeypatch.setattr("src.queue.etl_tasks._enqueue_rag_ingestion", _broken_enqueue)
 
         try:
-            result = trigger_rag_ingestion({
-                "search_id": 1,
-                "inquiry_id": 1,
-                "rag_scraps": [{"id": "s1", "text": "t"}],
-            })
+            result = trigger_rag_ingestion(
+                {
+                    "search_id": 1,
+                    "inquiry_id": 1,
+                    "rag_scraps": [{"id": "s1", "text": "t"}],
+                }
+            )
 
             assert result["rag_ingestion"]["status"] == "failed_to_dispatch"
             assert "Qdrant unreachable" in result["rag_ingestion"]["error"]
@@ -209,13 +221,15 @@ class TestTriggerRAGIngestion:
         celery_app.conf.task_always_eager = True
 
         try:
-            result = trigger_rag_ingestion({
-                "search_id": 1,
-                "inquiry_id": 1,
-                "rag_scraps": [{"id": "s1", "text": "big payload" * 100}],
-                "evidence_ids": [1, 2],
-                "person_ids": [3],
-            })
+            result = trigger_rag_ingestion(
+                {
+                    "search_id": 1,
+                    "inquiry_id": 1,
+                    "rag_scraps": [{"id": "s1", "text": "big payload" * 100}],
+                    "evidence_ids": [1, 2],
+                    "person_ids": [3],
+                }
+            )
 
             assert "rag_scraps" not in result
             assert "rag_scrap_count" in result
