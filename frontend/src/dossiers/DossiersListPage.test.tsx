@@ -36,6 +36,8 @@ function makeListItem(
 ): DossierListItem {
   return {
     id: '1',
+    versionNumber: 1,
+    isLatestVersion: true,
     createdAt: '2026-04-28T12:00:00Z',
     inquiryNumber: 'PCDF/2026/INQ-1200',
     searchTerms: ['Acme Ltda', 'CNPJ'],

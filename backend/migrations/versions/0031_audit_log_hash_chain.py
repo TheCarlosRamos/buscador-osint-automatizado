@@ -22,8 +22,8 @@ import hashlib
 import json
 from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision: str = "0031_audit_log_hash_chain"
 down_revision: str | Sequence[str] | None = "0030_dossier_revision_versioning"
@@ -50,9 +50,7 @@ def _serialize_audit_row(row: dict) -> dict:
     extracting in a predictable order (alphabetically sorted by column name).
     """
     hashable_fields = {
-        k: v
-        for k, v in sorted(row.items())
-        if k not in ("id", "prev_hash", "row_hash") and v is not None
+        k: v for k, v in sorted(row.items()) if k not in ("id", "prev_hash", "row_hash") and v is not None
     }
     # Convert datetime objects to ISO format strings for JSON serialization
     for k, v in hashable_fields.items():

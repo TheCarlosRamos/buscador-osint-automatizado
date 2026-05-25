@@ -327,6 +327,7 @@ export function getMockSearchResults(
 export function startMockDossierGeneration(
   searchId: number,
   classification: DossierClassification,
+  finalDossierId = 6000 + searchId,
 ): void {
   const cycle = ensureLifecycle(searchId);
   cycle.dossier = {
@@ -345,11 +346,10 @@ export function startMockDossierGeneration(
   });
 
   const finalise = window.setTimeout(() => {
-    const dossierId = 6000 + searchId;
     const final: DossierLifecycleStatusResponse = {
       searchId,
       state: 'final' as DossierLifecycleState,
-      dossierId,
+      dossierId: finalDossierId,
       classification,
       sha256: 'a1b2c3d4e5f6mockhashvalue00000000',
       createdAt: nowIso(),
@@ -358,7 +358,7 @@ export function startMockDossierGeneration(
     emit(searchId, {
       eventType: 'DOSSIER_GENERATION_COMPLETED',
       searchId,
-      dossierId,
+      dossierId: finalDossierId,
       timestamp: nowIso(),
       details: { sha256: final.sha256 },
     });

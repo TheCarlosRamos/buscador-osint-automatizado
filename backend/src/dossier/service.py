@@ -15,9 +15,8 @@ Portuguese ↔ English mapping:
 
 Function names retain the Portuguese form mandated by the issue spec.
 
-Out of scope (#69 owns):
-- ``Dossier.tsa_token`` is initialised to ``None``; the actual TSA call
-  belongs to issue #69 wire-in. The slot is ready.
+The generated PDF is timestamped with an RFC 3161 token before the row is
+marked ``FINAL`` so every version has its own chain-of-custody anchor.
 
 Out of scope (#108 / aggregator deviation):
 - :func:`preparar_dados_para_relatorio` filters evidences by
@@ -30,6 +29,7 @@ Out of scope (#108 / aggregator deviation):
 
 from __future__ import annotations
 
+import base64
 from datetime import UTC, datetime
 from typing import Any
 
@@ -43,6 +43,7 @@ from database.models import (
     CollectionResult,
     Dossier,
     Evidence,
+    EvidencePerson,
     Inquiry,
     Search,
     SearchCriterion,
@@ -143,6 +144,22 @@ def _get_latest_dossier_query(search_id: int):
     return select(Dossier).where(Dossier.search_id == search_id, Dossier.is_latest_version.is_(True))
 
 
+def _next_dossier_version(db: Session, search_id: int) -> int:
+    current = db.execute(select(func.max(Dossier.version_number)).where(Dossier.search_id == search_id)).scalar_one()
+    return int(current or 0) + 1
+
+
+def _timestamp_pdf(arquivo_bytes: bytes) -> str:
+    """Return a base64 RFC 3161 timestamp token for rendered PDF bytes."""
+    try:
+        from src.icp.icp_signature import timestamp_signature  # noqa: PLC0415
+
+        return base64.b64encode(timestamp_signature(arquivo_bytes)).decode("ascii")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("dossier_tsa_timestamp_failed", error=str(exc))
+        raise DossierError(f"dossier_tsa_timestamp_failed:{type(exc).__name__}") from exc
+
+
 def _ensure_revision_targets_belong_to_search(
     db: Session,
     *,
@@ -202,7 +219,7 @@ def attach_generated_pdf_to_dossier(
     """Upload ``arquivo_bytes`` and fill the pending dossier row in place."""
     upload = fazer_upload_dossier(dossier.search_id, arquivo_bytes, nome_arquivo_original)
     dossier.size_bytes = len(arquivo_bytes)
-    dossier.tsa_token = None
+    dossier.tsa_token = _timestamp_pdf(arquivo_bytes)
     dossier.storage_path = upload["caminho_storage"]
     dossier.sha256 = upload["hash"]
     db.flush()
@@ -227,9 +244,7 @@ def request_dossier_revision(
 ) -> Dossier:
     """Create a pending revision row and supersede the previous latest version."""
     dossier = db.execute(
-        select(Dossier)
-        .where(Dossier.id == dossier_id, Dossier.search_id == search_id)
-        .with_for_update()
+        select(Dossier).where(Dossier.id == dossier_id, Dossier.search_id == search_id).with_for_update()
     ).scalar_one_or_none()
     if dossier is None:
         raise UnknownDossierError(f"dossier id={dossier_id} for search id={search_id} not found")
@@ -238,6 +253,8 @@ def request_dossier_revision(
         raise InvalidDossierRevisionStateError(
             f"dossier id={dossier_id} must be {_FINAL_STATUS} and latest before revision"
         )
+    if not justification.strip():
+        raise InvalidDossierRevisionStateError("revision justification is required")
 
     deduped_evidence_ids = _dedupe_ids(excluded_evidence_ids)
     deduped_result_ids = _dedupe_ids(excluded_result_ids)
@@ -247,10 +264,16 @@ def request_dossier_revision(
         excluded_evidence_ids=deduped_evidence_ids,
         excluded_result_ids=deduped_result_ids,
     )
+    next_version_number = _next_dossier_version(db, search_id)
 
     dossier.is_latest_version = False
     dossier.status = _SUPERSEDED_STATUS
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        raise InvalidDossierRevisionStateError(
+            f"dossier id={dossier_id} was superseded by another concurrent revision"
+        ) from exc
 
     new_dossier = Dossier(
         search_id=search_id,
@@ -258,6 +281,7 @@ def request_dossier_revision(
         generated_by=dossier.generated_by,
         status=_INITIAL_STATUS,
         classification=dossier.classification,
+        version_number=next_version_number,
         is_latest_version=True,
         revision_metadata=_build_revision_metadata(
             justification=justification,
@@ -320,9 +344,8 @@ def create_dossier(
     4. Hand the bytes to ``fazer_upload_dossier`` — the storage layer
        computes SHA-256, applies Object Lock COMPLIANCE with the 5-year
        retention window, and returns ``{caminho_storage, hash}``.
-    5. Persist the ``Dossier`` row with ``status="DRAFT"``,
-       ``tsa_token=None`` (#69 owns wiring), and the storage-returned
-       hash + path.
+    5. Persist the ``Dossier`` row with ``status="DRAFT"`` and the
+       storage-returned hash/path plus a fresh TSA token.
     6. Audit ``dossier.create``.
     """
     if classificacao not in _VALID_CLASSIFICATIONS:
@@ -343,10 +366,11 @@ def create_dossier(
         generated_by=id_gerado_por,
         status=_INITIAL_STATUS,
         classification=classificacao,
+        version_number=_next_dossier_version(db, id_busca),
         is_latest_version=True,
         revision_metadata={},
         size_bytes=0,
-        tsa_token=None,  # populated by #69 wire-in
+        tsa_token=None,
         storage_path="",
         sha256="",
     )
@@ -425,12 +449,57 @@ def _collect_sources_for_search(
     ]
 
 
+def _collect_results_for_search(
+    db: Session,
+    id_busca: int,
+    *,
+    excluded_result_ids: list[int] | None = None,
+) -> list[dict[str, Any]]:
+    stmt = (
+        select(CollectionResult, Source.name)
+        .join(Source, Source.id == CollectionResult.source_id, isouter=True)
+        .where(CollectionResult.search_id == id_busca)
+        .order_by(CollectionResult.id.asc())
+    )
+    if excluded_result_ids:
+        stmt = stmt.where(CollectionResult.id.notin_(excluded_result_ids))
+    rows = db.execute(stmt).all()
+
+    content_hashes = sorted({result.content_hash for result, _source_name in rows if result.content_hash})
+    person_ids_by_content_hash: dict[str, list[int]] = {content_hash: [] for content_hash in content_hashes}
+    if content_hashes:
+        person_rows = db.execute(
+            select(Evidence.sha256, EvidencePerson.person_id)
+            .join(EvidencePerson, EvidencePerson.evidence_id == Evidence.id)
+            .where(Evidence.search_id == id_busca, Evidence.sha256.in_(content_hashes))
+            .order_by(Evidence.sha256.asc(), EvidencePerson.person_id.asc())
+        ).all()
+        for content_hash, person_id in person_rows:
+            ids = person_ids_by_content_hash.setdefault(content_hash, [])
+            if person_id not in ids:
+                ids.append(person_id)
+
+    return [
+        {
+            "id": result.id,
+            "source_name": source_name or "(desconhecida)",
+            "status": result.status,
+            "title": source_name or f"Resultado {result.id}",
+            "raw_data": result.raw_data or {},
+            "person_ids": person_ids_by_content_hash.get(result.content_hash, []),
+            "collected_at": result.collected_at,
+        }
+        for result, source_name in rows
+    ]
+
+
 def preparar_dados_para_relatorio(
     db: Session,
     id_busca: int,
     *,
     excluded_evidence_ids: list[int] | None = None,
     excluded_result_ids: list[int] | None = None,
+    revision_justification: str | None = None,
 ) -> dict[str, Any]:
     """Aggregate everything the PDF engine (#17) needs to render a dossier.
 
@@ -550,7 +619,19 @@ def preparar_dados_para_relatorio(
         "inquiry": inquiry_payload,
         "agent": agent_payload,
         "sources": _collect_sources_for_search(db, id_busca, excluded_result_ids=excluded_result_ids),
+        "collection_results": _collect_results_for_search(
+            db,
+            id_busca,
+            excluded_result_ids=excluded_result_ids,
+        ),
         "persons": list_persons_for_search_results(db, id_busca),
+        "revision": {
+            "justification": revision_justification,
+            "omitted_evidence_ids": sorted(excluded_evidence_ids or []),
+            "omitted_collection_result_ids": sorted(excluded_result_ids or []),
+        }
+        if revision_justification or excluded_evidence_ids or excluded_result_ids
+        else None,
     }
 
 
@@ -745,6 +826,8 @@ def list_dossiers(
             {
                 "id": dossier.id,
                 "search_id": dossier.search_id,
+                "version_number": dossier.version_number,
+                "is_latest_version": dossier.is_latest_version,
                 "inquiry_number": inquiry.code if inquiry else "",
                 "search_terms": criteria_values,
                 "status": frontend_status(dossier.status),
@@ -824,8 +907,6 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
     # Group by ``evidence_id`` here so the API hands the consumer a
     # ready-shaped dict; ordering by ``person_id`` keeps the wire shape
     # deterministic for response caching.
-    from database.models import EvidencePerson  # noqa: PLC0415
-
     evidence_ids = [e.id for e in evidences]
     person_ids_by_evidence: dict[int, list[int]] = {ev_id: [] for ev_id in evidence_ids}
     if evidence_ids:
@@ -840,6 +921,9 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
     detail = {
         "id": dossier.id,
         "search_id": dossier.search_id,
+        "version_number": dossier.version_number,
+        "is_latest_version": dossier.is_latest_version,
+        "parent_dossier_id": dossier.parent_dossier_id,
         "inquiry_number": inquiry.code if inquiry else "",
         "search_terms": criteria_values,
         "status": frontend_status(dossier.status),
@@ -857,7 +941,38 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
             }
             for e in evidences
         ],
+        "collection_results": _collect_results_for_search(
+            db,
+            search.id,
+            excluded_result_ids=excluded_result_ids,
+        ),
         "sources": sources_payload,
         "persons": persons_payload,
     }
     return detail, dossier.generated_by, owner_team_id
+
+
+def list_dossier_versions_for_search(db: Session, search_id: int) -> list[dict[str, Any]]:
+    """Return all dossier versions for a search, newest first."""
+    rows = db.execute(
+        select(Dossier, User.name)
+        .join(User, User.id == Dossier.generated_by, isouter=True)
+        .where(Dossier.search_id == search_id)
+        .order_by(Dossier.version_number.desc(), Dossier.id.desc())
+    ).all()
+    return [
+        {
+            "id": dossier.id,
+            "search_id": dossier.search_id,
+            "version_number": dossier.version_number,
+            "status": frontend_status(dossier.status),
+            "is_latest_version": dossier.is_latest_version,
+            "created_at": dossier.created_at,
+            "created_by_agent_name": agent_name or "",
+            "sha256": dossier.sha256 or "",
+            "size_bytes": dossier.size_bytes,
+            "parent_dossier_id": dossier.parent_dossier_id,
+            "revision_metadata": dossier.revision_metadata or {},
+        }
+        for dossier, agent_name in rows
+    ]

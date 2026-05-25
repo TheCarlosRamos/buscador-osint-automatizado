@@ -1,0 +1,225 @@
+name: Security Scan — Semgrep & Trivy
+
+# SAST + container/dependency vulnerability scanning.
+#
+# Semgrep:  static analysis across Python (backend, workers, shared) and
+#           TypeScript (frontend) using OWASP Top-10, security-audit, and
+#           secrets rulesets. SARIF output is uploaded to GitHub Code Scanning.
+#
+# Trivy FS: dependency vulnerability scan (pyproject.toml, package-lock.json)
+#           for backend, workers, and frontend directories.
+#
+# Trivy images: container image scan for backend, workers, and frontend
+#               images. Runs only on push to main or manual dispatch to keep
+#               GitHub Actions spending bounded (image builds are slow).
+#
+# All jobs are currently non-blocking (exit-code: "0" / continue-on-error).
+# Tighten after the baseline is cleaned up.
+# See documentation/secops/ for the triaging policy.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: ['**']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # ============================================================
+  # Semgrep SAST — Python + TypeScript
+  # ============================================================
+  semgrep:
+    name: Semgrep — SAST
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Semgrep
+        run: pip install semgrep
+
+      - name: Run Semgrep (SARIF output)
+        run: |
+          semgrep \
+            --config p/python \
+            --config p/typescript \
+            --config p/security-audit \
+            --config p/secrets \
+            --config p/owasp-top-ten \
+            --sarif \
+            --output semgrep.sarif \
+            --exclude '.git' \
+            --exclude 'node_modules' \
+            --exclude '__pycache__' \
+            --exclude '*.min.js' \
+            . || true
+
+      - name: Upload Semgrep SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep-sast
+        continue-on-error: true
+
+      - name: Upload Semgrep report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-report
+          path: semgrep.sarif
+          retention-days: 30
+
+  # ============================================================
+  # Trivy — Filesystem / dependency vulnerability scan
+  # ============================================================
+  trivy-fs:
+    name: Trivy — Filesystem Scan
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trivy filesystem scan — backend
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: backend/
+          format: sarif
+          output: trivy-backend-fs.sarif
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+
+      - name: Trivy filesystem scan — workers
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: workers/
+          format: sarif
+          output: trivy-workers-fs.sarif
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+
+      - name: Trivy filesystem scan — frontend
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: frontend/
+          format: sarif
+          output: trivy-frontend-fs.sarif
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+
+      - name: Upload backend FS SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-backend-fs.sarif
+          category: trivy-fs-backend
+        continue-on-error: true
+
+      - name: Upload workers FS SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-workers-fs.sarif
+          category: trivy-fs-workers
+        continue-on-error: true
+
+      - name: Upload frontend FS SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-frontend-fs.sarif
+          category: trivy-fs-frontend
+        continue-on-error: true
+
+      - name: Upload Trivy FS reports as artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-fs-reports
+          path: |
+            trivy-backend-fs.sarif
+            trivy-workers-fs.sarif
+            trivy-frontend-fs.sarif
+          retention-days: 30
+
+  # ============================================================
+  # Trivy — Container image vulnerability scan
+  # Scoped to push on main + workflow_dispatch to keep CI spend
+  # bounded (image builds are slow). See ci-actions-cap.md.
+  # ============================================================
+  trivy-images:
+    name: Trivy — Image (${{ matrix.image }})
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: osint-backend
+            dockerfile: backend/Dockerfile
+          - image: osint-workers
+            dockerfile: workers/Dockerfile
+          - image: osint-frontend
+            dockerfile: frontend/Dockerfile
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build ${{ matrix.image }} image
+        run: |
+          docker build \
+            -f ${{ matrix.dockerfile }} \
+            -t ${{ matrix.image }}:scan \
+            .
+        continue-on-error: true
+
+      - name: Trivy image scan — ${{ matrix.image }}
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: image
+          image-ref: ${{ matrix.image }}:scan
+          format: sarif
+          output: trivy-${{ matrix.image }}-image.sarif
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+
+      - name: Upload ${{ matrix.image }} image SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-${{ matrix.image }}-image.sarif
+          category: trivy-image-${{ matrix.image }}
+        continue-on-error: true
+
+      - name: Upload ${{ matrix.image }} image report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-image-${{ matrix.image }}-report
+          path: trivy-${{ matrix.image }}-image.sarif
+          retention-days: 30

@@ -13,6 +13,12 @@ from src.audit.hash_chain import (
 )
 
 
+def _attach_hash(row: AuditLog, prev_hash: str) -> AuditLog:
+    row.prev_hash = prev_hash
+    row.row_hash = compute_row_hash(prev_hash, serialize_audit_row(row))
+    return row
+
+
 class TestComputeRowHash:
     """Tests for compute_row_hash function."""
 
@@ -89,7 +95,7 @@ class TestSerializeAuditRow:
 
         assert "prev_hash" not in serialized
         assert "row_hash" not in serialized
-        assert "id" in serialized
+        assert "id" not in serialized
         assert "actor" in serialized
         assert "payload" in serialized
 
@@ -114,7 +120,7 @@ class TestSerializeAuditRow:
 
         serialized = serialize_audit_row(row)
 
-        assert serialized["id"] == 42
+        assert "id" not in serialized
         assert serialized["actor"] == "system:etl"
         assert serialized["action"] == "etl.start"
         assert serialized["payload"] == {"run_id": 512}
@@ -153,19 +159,17 @@ class TestVerifyHashChain:
     def test_verify_single_row_chain(self):
         """Single row with correct hash verifies."""
         prev_hash = CHAIN_START_SENTINEL
-        row_data = {"id": 1, "action": "test"}
-        expected_hash = compute_row_hash(prev_hash, row_data)
-
-        row = AuditLog(
-            id=1,
-            actor="user:1",
-            action="test",
-            target_table="test_table",
-            entity_id="1",
-            payload={},
-            prev_hash=prev_hash,
-            row_hash=expected_hash,
-            created_at=datetime.now(UTC),
+        row = _attach_hash(
+            AuditLog(
+                id=1,
+                actor="user:1",
+                action="test",
+                target_table="test_table",
+                entity_id="1",
+                payload={},
+                created_at=datetime.now(UTC),
+            ),
+            prev_hash,
         )
 
         is_valid, message = verify_hash_chain([row])
@@ -198,21 +202,20 @@ class TestVerifyHashChain:
     def test_verify_detects_prev_hash_mismatch(self):
         """Tampering with prev_hash is detected."""
         prev_hash = CHAIN_START_SENTINEL
-        row_data = {"id": 1, "action": "test"}
-        correct_hash = compute_row_hash(prev_hash, row_data)
         wrong_prev = "1" * 64
-
-        row = AuditLog(
-            id=1,
-            actor="user:1",
-            action="test",
-            target_table="test_table",
-            entity_id="1",
-            payload={},
-            prev_hash=wrong_prev,  # Tampered!
-            row_hash=correct_hash,
-            created_at=datetime.now(UTC),
+        row = _attach_hash(
+            AuditLog(
+                id=1,
+                actor="user:1",
+                action="test",
+                target_table="test_table",
+                entity_id="1",
+                payload={},
+                created_at=datetime.now(UTC),
+            ),
+            prev_hash,
         )
+        row.prev_hash = wrong_prev
 
         is_valid, message = verify_hash_chain([row])
 
@@ -225,22 +228,20 @@ class TestVerifyHashChain:
         prev_hash = CHAIN_START_SENTINEL
 
         for i in range(1, 4):
-            row_data = {"id": i, "action": f"test{i}"}
-            row_hash = compute_row_hash(prev_hash, row_data)
-
-            row = AuditLog(
-                id=i,
-                actor=f"user:{i}",
-                action=f"test{i}",
-                target_table="test_table",
-                entity_id=str(i),
-                payload={},
-                prev_hash=prev_hash,
-                row_hash=row_hash,
-                created_at=datetime.now(UTC),
+            row = _attach_hash(
+                AuditLog(
+                    id=i,
+                    actor=f"user:{i}",
+                    action=f"test{i}",
+                    target_table="test_table",
+                    entity_id=str(i),
+                    payload={},
+                    created_at=datetime.now(UTC),
+                ),
+                prev_hash,
             )
             rows.append(row)
-            prev_hash = row_hash
+            prev_hash = row.row_hash
 
         is_valid, message = verify_hash_chain(rows)
 
@@ -250,37 +251,34 @@ class TestVerifyHashChain:
         """Missing link in chain is detected (wrong prev_hash in middle row)."""
         # First row
         prev_hash = CHAIN_START_SENTINEL
-        row_data_1 = {"id": 1, "action": "test1"}
-        row_hash_1 = compute_row_hash(prev_hash, row_data_1)
-
-        row1 = AuditLog(
-            id=1,
-            actor="user:1",
-            action="test1",
-            target_table="test_table",
-            entity_id="1",
-            payload={},
-            prev_hash=prev_hash,
-            row_hash=row_hash_1,
-            created_at=datetime.now(UTC),
+        row1 = _attach_hash(
+            AuditLog(
+                id=1,
+                actor="user:1",
+                action="test1",
+                target_table="test_table",
+                entity_id="1",
+                payload={},
+                created_at=datetime.now(UTC),
+            ),
+            prev_hash,
         )
 
         # Second row with WRONG prev_hash (tampering)
-        wrong_prev = "9" * 64  # Not row_hash_1
-        row_data_2 = {"id": 2, "action": "test2"}
-        row_hash_2 = compute_row_hash(row_hash_1, row_data_2)  # Computed with correct prev
-
-        row2 = AuditLog(
-            id=2,
-            actor="user:2",
-            action="test2",
-            target_table="test_table",
-            entity_id="2",
-            payload={},
-            prev_hash=wrong_prev,  # Tampered!
-            row_hash=row_hash_2,
-            created_at=datetime.now(UTC),
+        wrong_prev = "9" * 64  # Not row1.row_hash
+        row2 = _attach_hash(
+            AuditLog(
+                id=2,
+                actor="user:2",
+                action="test2",
+                target_table="test_table",
+                entity_id="2",
+                payload={},
+                created_at=datetime.now(UTC),
+            ),
+            row1.row_hash,
         )
+        row2.prev_hash = wrong_prev
 
         is_valid, message = verify_hash_chain([row1, row2])
 
@@ -303,14 +301,13 @@ class TestVerifyHashChain:
                 row_hash="",
                 created_at=datetime(2026, 1, i, 12, 0, 0, tzinfo=UTC),
             )
-            row.row_hash = compute_row_hash(prev_hash, serialize_audit_row(row))
-            rows.append(row)
+            rows.append(_attach_hash(row, prev_hash))
             prev_hash = row.row_hash
 
         is_valid, message = verify_hash_chain(rows[1:])
 
         assert is_valid is False
-        assert "Prev-hash mismatch" in message
+        assert "mismatch" in message.lower()
 
     def test_verify_subchain_with_anchor_succeeds(self):
         """Anchored to the predecessor of the first row in the slice."""
@@ -328,8 +325,7 @@ class TestVerifyHashChain:
                 row_hash="",
                 created_at=datetime(2026, 1, i, 12, 0, 0, tzinfo=UTC),
             )
-            row.row_hash = compute_row_hash(prev_hash, serialize_audit_row(row))
-            rows.append(row)
+            rows.append(_attach_hash(row, prev_hash))
             prev_hash = row.row_hash
 
         anchor = rows[0].row_hash

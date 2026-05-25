@@ -127,15 +127,13 @@ def verify_hash_chain(
         if row.row_hash != expected_hash:
             return (
                 False,
-                f"Hash mismatch at row {i} (id={row.id}): "
-                f"expected {expected_hash}, got {row.row_hash}",
+                f"Hash mismatch at row {i} (id={row.id}): expected {expected_hash}, got {row.row_hash}",
             )
 
         if row.prev_hash != prev_hash:
             return (
                 False,
-                f"Prev-hash mismatch at row {i} (id={row.id}): "
-                f"expected {prev_hash}, got {row.prev_hash}",
+                f"Prev-hash mismatch at row {i} (id={row.id}): expected {prev_hash}, got {row.prev_hash}",
             )
 
         prev_hash = row.row_hash

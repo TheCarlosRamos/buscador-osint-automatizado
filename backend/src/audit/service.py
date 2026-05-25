@@ -124,9 +124,11 @@ def record_audit(
         actor = f"user:{user_id}" if user_id is not None else "anonymous"
 
     # Get the previous row's hash to seed the chain.
-    latest_rows = db.execute(
-        select(AuditLog.row_hash).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(1)
-    ).scalars().all()
+    latest_rows = (
+        db.execute(select(AuditLog.row_hash).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(1))
+        .scalars()
+        .all()
+    )
     prev_hash = get_latest_row_hash(latest_rows)
 
     created_at = datetime.now(UTC)
@@ -138,8 +140,8 @@ def record_audit(
         action=action,
         entity_type=target_table,
         entity_id=str(target_id) if target_id is not None else None,
-        evidence_id=evidence_id,
         user_id=user_id,
+        evidence_id=evidence_id,
         target_table=target_table,
         payload=payload,
         source_ip=ip,

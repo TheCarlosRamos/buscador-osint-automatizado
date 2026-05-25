@@ -238,4 +238,3 @@ def verify_hash_chain_endpoint(
         rows_verified=len(rows),
         tampering_details=tampering_details,
     )
-

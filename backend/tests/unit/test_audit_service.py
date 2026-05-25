@@ -54,6 +54,7 @@ class TestRecordAudit:
         )
 
         assert row.id is not None
+        assert row.user_id == 42
         assert row.actor == "user:42"
         assert row.action == "DOWNLOAD_DOSSIE"
         assert row.entity_type == "dossiers"
@@ -75,6 +76,7 @@ class TestRecordAudit:
         )
 
         assert row.actor == "anonymous"
+        assert row.user_id is None
         assert row.entity_id is None
         assert row.payload["ip"] is None
         assert row.payload["user_agent"] is None
@@ -96,6 +98,7 @@ class TestRecordAudit:
         )
 
         assert row.evidence_id == 99
+        assert row.user_id == 1
         assert row.entity_id == "99"
 
     def test_explicit_ip_overrides_details_ip(self, db: Session):
@@ -131,6 +134,7 @@ class TestRecordAudit:
         )
 
         assert row.actor == "system:etl"
+        assert row.user_id is None
         assert row.payload["evidence_ids"] == [1, 2, 3]
 
     def test_explicit_actor_wins_over_user_id_when_both_supplied(self, db: Session):
@@ -148,6 +152,7 @@ class TestRecordAudit:
         )
 
         assert row.actor == "system:bootstrap"
+        assert row.user_id == 42
 
     def test_neither_actor_nor_user_id_defaults_to_anonymous(self, db: Session):
         # Re-pin the default-anonymous behaviour now that ``user_id`` is also

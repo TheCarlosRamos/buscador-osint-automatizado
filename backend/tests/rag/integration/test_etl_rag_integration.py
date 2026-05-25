@@ -10,9 +10,6 @@ from __future__ import annotations
 
 import os
 
-import pytest
-from qdrant_client.http import models
-
 from src.rag.services.ingestion.etl_adapter import build_rag_scrap_from_etl_state, rag_alvo_id
 from src.rag.services.rag.retriever import QdrantEntityRetriever
 
@@ -105,9 +102,7 @@ class TestETLToRAGFullFlow:
         with_emb = components["embedder"].generate_embeddings(enriched)
         components["indexer"].index_chunks(with_emb, collection_name, "2", components["embedder"].vector_size)
 
-        points, _ = components["qdrant_client"].scroll(
-            collection_name=collection_name, limit=100, with_payload=True
-        )
+        points, _ = components["qdrant_client"].scroll(collection_name=collection_name, limit=100, with_payload=True)
         assert len(points) >= 1
         all_text = " ".join(p.payload["text"] for p in points)
         assert "João Silva" in all_text or "name=João Silva" in all_text
@@ -143,9 +138,7 @@ class TestETLToRAGFullFlow:
         with_emb = components["embedder"].generate_embeddings(enriched)
         components["indexer"].index_chunks(with_emb, collection_name, "3", components["embedder"].vector_size)
 
-        points, _ = components["qdrant_client"].scroll(
-            collection_name=collection_name, limit=100, with_payload=True
-        )
+        points, _ = components["qdrant_client"].scroll(collection_name=collection_name, limit=100, with_payload=True)
         for point in points:
             assert "12345678909" not in point.payload["text"]
             assert "12345678000199" not in point.payload["text"]
@@ -187,9 +180,7 @@ class TestETLToRAGFullFlow:
         with_emb = components["embedder"].generate_embeddings(enriched)
         components["indexer"].index_chunks(with_emb, collection_name, "30", components["embedder"].vector_size)
 
-        points, _ = components["qdrant_client"].scroll(
-            collection_name=collection_name, limit=100, with_payload=True
-        )
+        points, _ = components["qdrant_client"].scroll(collection_name=collection_name, limit=100, with_payload=True)
         for point in points:
             assert "123.456.789-00" not in point.payload["text"]
             assert "12.345.678/0001-99" not in point.payload["text"]
@@ -222,9 +213,7 @@ class TestETLToRAGFullFlow:
         with_emb = components["embedder"].generate_embeddings(enriched)
         components["indexer"].index_chunks(with_emb, collection_name, "4", components["embedder"].vector_size)
 
-        points, _ = components["qdrant_client"].scroll(
-            collection_name=collection_name, limit=100, with_payload=True
-        )
+        points, _ = components["qdrant_client"].scroll(collection_name=collection_name, limit=100, with_payload=True)
         assert len(points) >= 1
 
     def test_etl_to_rag_idempotent_scrap_id(self):
@@ -274,9 +263,7 @@ class TestETLToRAGFullFlow:
         with_emb = components["embedder"].generate_embeddings(enriched)
         components["indexer"].index_chunks(with_emb, collection_name, "6", components["embedder"].vector_size)
 
-        points, _ = components["qdrant_client"].scroll(
-            collection_name=collection_name, limit=100, with_payload=True
-        )
+        points, _ = components["qdrant_client"].scroll(collection_name=collection_name, limit=100, with_payload=True)
         assert len(points) >= 1
         metadata = points[0].payload.get("metadata", {})
         assert metadata.get("fonte") == "instagram"
@@ -305,8 +292,6 @@ class TestETLToRAGFullFlow:
             assert scrap is not None
 
             alvo_id = rag_alvo_id(state["search_id"])
-            collection_name = f"test_source_{fonte}_{os.urandom(4).hex()}"
-
             chunks = components["chunker"].chunk_all([scrap], alvo_id)
             assert len(chunks) >= 1
             # The chunker maps fonte → source_type via SOURCE_TYPE_BY_FONTE
@@ -340,9 +325,7 @@ class TestETLToRAGFullFlow:
         with_emb = components["embedder"].generate_embeddings(enriched)
         components["indexer"].index_chunks(with_emb, collection_name, "11", components["embedder"].vector_size)
 
-        points, _ = components["qdrant_client"].scroll(
-            collection_name=collection_name, limit=100, with_payload=True
-        )
+        points, _ = components["qdrant_client"].scroll(collection_name=collection_name, limit=100, with_payload=True)
         assert len(points) == len(chunks)
         scrap_ids = {p.payload.get("scrap_id") for p in points}
         assert len(scrap_ids) == 1  # All chunks share the same scrap_id
