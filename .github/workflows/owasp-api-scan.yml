@@ -1,0 +1,190 @@
+name: OWASP ZAP — API Security Scan
+
+# OWASP API Security Testing Framework via ZAP (Zed Attack Proxy).
+# Starts the FastAPI backend with minimal dependencies (Postgres + Redis),
+# exports the live OpenAPI spec and runs a full API scan.
+# Kafka unavailability is tolerated: the app starts gracefully (logs a warning)
+# and /openapi.json remains fully available for scanning.
+#
+# Scan findings are uploaded as artifacts and NEVER block CI on first run
+# (fail_action: false). Tighten to fail_action: true once the baseline is clean.
+# See documentation/secops/ for the triaging policy.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'shared/**'
+      - '.github/workflows/owasp-api-scan.yml'
+  pull_request:
+    branches: ['**']
+    paths:
+      - 'backend/**'
+      - 'shared/**'
+      - '.github/workflows/owasp-api-scan.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  owasp-zap-api-scan:
+    name: OWASP ZAP — API Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: osint
+          POSTGRES_PASSWORD: osint_dev
+          POSTGRES_DB: osint_dev
+        options: >-
+          --health-cmd "pg_isready -U osint"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install shared package
+        run: uv pip install --system -e ./shared
+
+      - name: Install backend dependencies
+        run: |
+          cd backend
+          uv pip install --system ".[dev]"
+
+      - name: Run Alembic migrations
+        env:
+          POSTGRES_HOST: localhost
+          POSTGRES_PORT: "5432"
+          POSTGRES_USER: osint
+          POSTGRES_PASSWORD: osint_dev
+          POSTGRES_DB: osint_dev
+        run: |
+          cd backend
+          python -m alembic upgrade head
+
+      - name: Start FastAPI backend
+        env:
+          POSTGRES_HOST: localhost
+          POSTGRES_PORT: "5432"
+          POSTGRES_USER: osint
+          POSTGRES_PASSWORD: osint_dev
+          POSTGRES_DB: osint_dev
+          APP_DB_USER: osint
+          APP_DB_PASSWORD: osint_dev
+          REDIS_HOST: localhost
+          REDIS_PORT: "6379"
+          REDIS_DB: "0"
+          KAFKA_BOOTSTRAP_SERVERS: localhost:9092
+          VAULT_ENABLED: "false"
+          AUTH_JWT_SECRET_KEY: ci-owasp-scan-secret-not-for-production
+          BOOTSTRAP_ADMIN_EMAIL: admin@example.com
+          BOOTSTRAP_ADMIN_PASSWORD: ChangeMeCI123!
+          CORS_ALLOWED_ORIGINS: http://localhost:5173
+          SIEM_TRANSPORT: noop
+          WORKER_API_KEY: ci-worker-key-not-for-production
+          ENVIRONMENT: test
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          cd backend
+          uvicorn src.main:app \
+            --host 0.0.0.0 --port 8000 \
+            --log-level warning &
+          echo "UVICORN_PID=$!" >> "$GITHUB_ENV"
+
+      - name: Wait for API to be ready
+        run: |
+          echo "Waiting for FastAPI /openapi.json …"
+          for attempt in $(seq 1 30); do
+            if curl -sf http://localhost:8000/openapi.json -o /dev/null; then
+              echo "API ready after ${attempt}s"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::FastAPI did not become ready in 60 s"
+          exit 1
+
+      - name: Create ZAP output directory
+        run: mkdir -p zap-reports && chmod 777 zap-reports
+
+      - name: Pull OWASP ZAP image
+        run: docker pull ghcr.io/zaproxy/zaproxy:stable
+
+      # ZAP runs with --network=host so it can reach FastAPI on localhost:8000.
+      # -I  — always exit 0 (non-blocking for CI; tighten once baseline is clean)
+      # -r  — HTML report
+      # -J  — JSON report
+      # -w  — SARIF report (compatible with GitHub code scanning)
+      # -S  — do not show informational (PASS) alerts in stdout
+      - name: Run OWASP ZAP API Scan
+        run: |
+          docker run --rm \
+            --network host \
+            -v "$(pwd)/zap-reports:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-api-scan.py \
+              -t http://localhost:8000/openapi.json \
+              -f openapi \
+              -r zap-api-report.html \
+              -J zap-api-report.json \
+              -w zap-api-report.sarif \
+              -S \
+              -I
+
+      - name: Stop FastAPI backend
+        if: always()
+        run: |
+          if [ -n "${UVICORN_PID:-}" ]; then
+            kill "$UVICORN_PID" 2>/dev/null || true
+          fi
+
+      - name: Upload ZAP HTML + JSON reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: owasp-zap-api-report
+          path: |
+            zap-reports/zap-api-report.html
+            zap-reports/zap-api-report.json
+            zap-reports/zap-api-report.sarif
+          retention-days: 30
+
+      - name: Upload SARIF to GitHub Code Scanning
+        if: always() && github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: zap-reports/zap-api-report.sarif
+          category: owasp-zap-api
+        continue-on-error: true
