@@ -12,8 +12,8 @@ where canonical_json serializes the row deterministically (sorted keys,
 no extra whitespace). The first row in the chain after this migration
 will have prev_hash set to a sentinel value (the SHA-256 of 'CHAIN_START').
 
-Revision ID: 0030_audit_log_hash_chain
-Revises: 0029_api_worker_grants_completeness
+Revision ID: 0032_audit_log_hash_chain
+Revises: 0031_add_version_number
 Create Date: 2026-05-12 00:00:00.000000
 
 """
@@ -25,8 +25,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0031_audit_log_hash_chain"
-down_revision: str | Sequence[str] | None = "0030_dossier_revision_versioning"
+revision: str = "0032_audit_log_hash_chain"
+down_revision: str | Sequence[str] | None = "0031_add_version_number"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
