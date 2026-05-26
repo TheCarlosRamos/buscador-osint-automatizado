@@ -133,7 +133,7 @@ describe('DossierDetailPage empty-state branches', () => {
       screen.getByText(/Você não tem permissão para visualizar/),
     ).toBeInTheDocument();
     // The 404 message must NOT also render — issue #155's whole point.
-    expect(screen.queryByText('Dossier nao encontrado')).not.toBeInTheDocument();
+    expect(screen.queryByText('Dossiê não encontrado')).not.toBeInTheDocument();
   });
 
   it('renders the "não encontrado" branch when getDossierById returns null', async () => {
@@ -142,7 +142,7 @@ describe('DossierDetailPage empty-state branches', () => {
     renderAt('/dossiers/missing');
 
     await waitFor(() => {
-      expect(screen.getByText('Dossier nao encontrado')).toBeInTheDocument();
+      expect(screen.getByText('Dossiê não encontrado')).toBeInTheDocument();
     });
     expect(screen.queryByText('Acesso negado')).not.toBeInTheDocument();
   });
@@ -166,7 +166,7 @@ describe('DossierDetailPage empty-state branches', () => {
       expect(screen.getByText('Erro ao carregar')).toBeInTheDocument();
     });
     expect(screen.queryByText('Acesso negado')).not.toBeInTheDocument();
-    expect(screen.queryByText('Dossier nao encontrado')).not.toBeInTheDocument();
+    expect(screen.queryByText('Dossiê não encontrado')).not.toBeInTheDocument();
   });
 });
 
@@ -185,13 +185,10 @@ describe('DossierDetailPage real-API PDF download (#154)', () => {
       expiresAt: '2026-05-04T12:05:00Z',
     });
 
-    // Spy ``window.location.assign`` — jsdom defines it as a stub, so
-    // override with a vi.fn before render.
-    const assignSpy = vi.fn();
-    Object.defineProperty(window, 'location', {
-      value: { assign: assignSpy },
-      writable: true,
-    });
+    // Spy ``window.open`` — downloads now open in a new tab instead of
+    // replacing the current page, so the user stays on the dossier page.
+    const openSpy = vi.fn();
+    vi.stubGlobal('open', openSpy);
 
     renderAt('/dossiers/42');
 
@@ -199,8 +196,10 @@ describe('DossierDetailPage real-API PDF download (#154)', () => {
     await userEvent.click(button);
 
     await waitFor(() => {
-      expect(assignSpy).toHaveBeenCalledWith(
+      expect(openSpy).toHaveBeenCalledWith(
         'https://example-minio/buscas/1/dossier/abc.pdf?Sig=z',
+        '_blank',
+        'noopener,noreferrer',
       );
     });
   });
@@ -326,7 +325,7 @@ describe('DossierDetailPage dossier revision workflow (#245)', () => {
         excludedResultIds: ['10'],
       });
     });
-    expect(await screen.findByText(/Nova versao em processamento: 43/)).toBeInTheDocument();
+    expect(await screen.findByText(/Nova versão em processamento: 43/)).toBeInTheDocument();
   });
 
   it('renders version history with superseded versions still downloadable', async () => {

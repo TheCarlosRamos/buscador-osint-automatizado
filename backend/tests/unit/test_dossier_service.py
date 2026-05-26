@@ -648,7 +648,22 @@ class TestPrepararDadosParaRelatorio:
         db.flush()
 
         report = preparar_dados_para_relatorio(db, search.id)
-        assert report["sources"] == [{"id": cr.id, "name": "receita", "status": "success"}]
+        assert report["sources"] == [{"id": source.id, "name": "receita", "status": "success"}]
+        assert report["source_results"] == [
+            {
+                "id": cr.id,
+                "source": "receita",
+                "status": "success",
+                "raw_data": {},
+                "content_hash": "0" * 64,
+                "size_bytes": 0,
+                "source_name": "receita",
+                "title": "receita",
+                "person_ids": [],
+                "collected_at": cr.collected_at,
+            }
+        ]
+        assert report["collection_results"] == report["source_results"]
 
     def test_collection_results_include_person_ids_without_duplicating_raw_data(self, db: Session):
         search = _make_search(db, code="INQ-COLLECTION-PERSONS")

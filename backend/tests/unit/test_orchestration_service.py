@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from typing import Any
 
@@ -16,7 +17,7 @@ from src.orchestration.rate_limiter import (
     ConcurrencyRateLimiter,
     RateLimitExceeded,
 )
-from src.orchestration.service import start_search
+from src.orchestration.service import get_search_results, start_search
 
 _VALID_CPF = "11144477735"
 _VALID_INQUIRY = "0001-2026.0001.12345.0001"
@@ -71,6 +72,45 @@ class _RecordingDispatcher:
 
     def __call__(self, payload: dict[str, Any]) -> None:
         self.calls.append(payload)
+
+
+@pytest.mark.unit
+class TestGetSearchResults:
+    def test_includes_source_counts_from_redis_worker_status(self, db: Session):
+        user = _make_user(db)
+        inquiry = _make_inquiry(db)
+        search = Search(
+            inquiry_id=inquiry.id,
+            query="name=Joana",
+            status="completed",
+            created_by=user.id,
+        )
+        db.add(search)
+        db.flush()
+
+        redis_client = fakeredis.FakeRedis(decode_responses=True)
+        redis_client.set(
+            f"task:{search.id}:status:dodf",
+            json.dumps(
+                {
+                    "status": "SUCCESS",
+                    "result_count": 8,
+                    "task_id": "task-1",
+                }
+            ),
+        )
+
+        payload = get_search_results(db, search.id, redis_client=redis_client)
+
+        assert payload["fontes"] == [
+            {
+                "nome": "dodf",
+                "name": "dodf",
+                "status": "success",
+                "total": 8,
+                "resultados": [],
+            }
+        ]
 
 
 @pytest.mark.unit

@@ -24,7 +24,7 @@ from shared.celery.base_task import BaseScraperTask
 from workers.shared.proxy_client import ProxyClient
 from workers.shared.proxy_pool import ProxyPool, load_user_agents
 from workers.shared.registry import get_plugin
-from workers.shared.telemetry_client import report_telemetry
+from workers.shared.telemetry_client import report_search_scraper_status, report_telemetry
 
 logger = structlog.get_logger(__name__)
 
@@ -93,6 +93,14 @@ def run_scraper_plugin(self, plugin_name: str, intent: dict[str, Any]) -> list[d
         return []
 
     plugin = cls(http_client=_get_proxy_client())
+    search_id = int(intent.get("search_id") or 0)
+    if search_id > 0:
+        report_search_scraper_status(
+            search_id=search_id,
+            source_name=plugin_name,
+            task_id=str(self.request.id),
+            status="RUNNING",
+        )
 
     started = time.monotonic()
     success = False
@@ -100,9 +108,25 @@ def run_scraper_plugin(self, plugin_name: str, intent: dict[str, Any]) -> list[d
     try:
         results = plugin.search(intent)
         success = True
+        if search_id > 0:
+            report_search_scraper_status(
+                search_id=search_id,
+                source_name=plugin_name,
+                task_id=str(self.request.id),
+                status="SUCCESS",
+                result_count=len(results),
+            )
         return results
     except Exception as exc:  # noqa: BLE001
         failure_reason = f"{type(exc).__name__}: {exc}"[:512]
+        if search_id > 0:
+            report_search_scraper_status(
+                search_id=search_id,
+                source_name=plugin_name,
+                task_id=str(self.request.id),
+                status="FAILURE",
+                error=failure_reason,
+            )
         # Re-raising lets BaseScraperTask.on_failure / on_retry fire.
         raise
     finally:

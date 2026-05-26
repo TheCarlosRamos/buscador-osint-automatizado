@@ -66,12 +66,26 @@ class FakeExplainer:
             "source_attribution": source_attribution,
         }
 
+    async def summarize_dossier(self, **_kwargs):
+        return {
+            "status": "ok",
+            "generated_by": "ollama",
+            "model": self.model_name,
+            "prompt_version": "test-summary",
+            "is_ai_generated": True,
+            "text": "Resumo executivo gerado pelo LLM local.",
+            "source_chunk_ids": ["chunk-1"],
+        }
+
 
 class FailingExplainer(FakeExplainer):
     async def explain_link(self, **_kwargs):
         raise RuntimeError("ollama offline")
 
     async def explain_post(self, **_kwargs):
+        raise RuntimeError("ollama offline")
+
+    async def summarize_dossier(self, **_kwargs):
         raise RuntimeError("ollama offline")
 
 
@@ -97,6 +111,34 @@ def test_repository_normalizes_qdrant_payloads():
     assert chunks[0]["fonte"] == "instagram"
     assert chunks[0]["data_criacao"] == "2026-04-21"
     assert chunks[0]["entities"][0]["name"] == "Joao Silva"
+
+
+def test_timeline_builder_sorts_mixed_timezone_dates():
+    builder = TimelineBuilder()
+    chunks = [
+        {
+            "chunk_id": "chunk-aware",
+            "source_id": "scrap-1",
+            "fonte": "instagram",
+            "data_criacao": "2026-04-21T10:00:00+00:00",
+            "text": "Evento com timezone",
+            "entities": [],
+            "metadata": {},
+        },
+        {
+            "chunk_id": "chunk-naive",
+            "source_id": "scrap-2",
+            "fonte": "diario_oficial",
+            "data_criacao": "2026-04-20T08:00:00",
+            "text": "Evento sem timezone",
+            "entities": [],
+            "metadata": {},
+        },
+    ]
+
+    timeline = builder.build(chunks)
+
+    assert [event["data"] for event in timeline] == ["2026-04-20T08:00:00", "2026-04-21T10:00:00+00:00"]
 
 
 def test_timeline_builder_sorts_events_and_keeps_chain_of_custody_fields():
@@ -167,6 +209,8 @@ def test_dossie_compiler_adds_local_llm_explanations():
     assert dossie["collection_name"] == "inquiry_7_alvo_1"
     assert dossie["resumo"]["total_vinculos"] == 1
     assert dossie["resumo"]["total_postagens"] == 1
+    assert dossie["resumo_llm"]["status"] == "ok"
+    assert dossie["resumo_llm"]["text"] == "Resumo executivo gerado pelo LLM local."
     assert dossie["vinculos"][0]["explicacao_llm"]["status"] == "ok"
     assert dossie["postagens"][0]["chunk_id"] == "chunk-1"
     assert dossie["postagens"][0]["fonte"] == "instagram"
@@ -176,6 +220,24 @@ def test_dossie_compiler_adds_local_llm_explanations():
     assert dossie["postagens"][0]["explicacao_llm"]["source_chunk_ids"] == ["chunk-1"]
     assert dossie["postagens"][0]["explicacao_llm"]["source_attribution"]["usuario"] == "@fulano"
     assert dossie["timeline"][0]["fonte"] == "instagram"
+
+
+class EmptyEngine:
+    def infer_links(self, **_kwargs):
+        return []
+
+
+def test_dossie_compiler_skips_llm_summary_when_no_rag_content():
+    compiler = DossieCompiler(
+        repository=QdrantDossieRepository(client=FakeQdrantClient([])),
+        engine=EmptyEngine(),
+        explainer=FakeExplainer(),
+    )
+
+    dossie = asyncio.run(compiler.compile(alvo_id="alvo_1", inquiry_id=7, include_explanations=False))
+
+    assert dossie["resumo_llm"]["status"] == "skipped"
+    assert dossie["resumo_llm"]["is_ai_generated"] is False
 
 
 def test_dossie_compiler_keeps_dossier_available_when_ollama_fails():
@@ -190,6 +252,9 @@ def test_dossie_compiler_keeps_dossier_available_when_ollama_fails():
     explanation = dossie["vinculos"][0]["explicacao_llm"]
     assert explanation["status"] == "unavailable"
     assert explanation["source_chunk_ids"] == ["chunk-1"]
+    assert dossie["resumo_llm"]["status"] == "unavailable"
+    assert dossie["resumo_llm"]["is_ai_generated"] is False
+    assert dossie["resumo_llm"]["error"] == "RuntimeError"
 
 
 def test_dossie_compiler_keeps_scraped_posts_when_post_llm_fails():

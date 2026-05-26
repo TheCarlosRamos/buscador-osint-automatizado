@@ -247,6 +247,8 @@ class ProxyClient:
                     args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
                     **proxy_kwargs,
                 )
+                context = None
+                page = None
                 try:
                     context = browser.new_context(user_agent=lease.user_agent)
                     # Hide ``navigator.webdriver`` — bot-detection on Google /
@@ -260,6 +262,10 @@ class ProxyClient:
                     page.wait_for_timeout(wait_ms)
                     payload = page.screenshot(full_page=True) if mode == "screenshot" else page.content()
                 finally:
+                    if page is not None:
+                        page.close()
+                    if context is not None:
+                        context.close()
                     browser.close()
             self._pool.report_success(lease)
             return payload

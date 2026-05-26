@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -154,6 +154,7 @@ class DossieCompiler:
         limit: int = 1000,
         include_explanations: bool = True,
         include_post_explanations: bool = True,
+        include_summary: bool = True,
         post_explanation_limit: int | None = None,
         objective: str = DEFAULT_PROJECT_OBJECTIVE,
     ) -> dict[str, Any]:
@@ -169,9 +170,17 @@ class DossieCompiler:
             limit=capped_limit,
         )
 
+        resumo_llm = await self._build_summary(
+            alvo_id=alvo_id,
+            chunks=chunks,
+            links=links,
+            include_summary=include_summary,
+            objective=objective,
+            target_name=target_name,
+        )
+
         if include_explanations:
             links = [await self._with_explanation(alvo_id=alvo_id, link=link, objective=objective) for link in links]
-
         timeline = self.timeline_builder.build(chunks)
         postagens = await self._build_postagens(
             alvo_id=alvo_id,
@@ -210,6 +219,7 @@ class DossieCompiler:
                 ),
             },
             "vinculos": links,
+            "resumo_llm": resumo_llm,
             "postagens": postagens,
             "timeline": timeline,
             "observacoes": [
@@ -240,6 +250,55 @@ class DossieCompiler:
                 "error": exc.__class__.__name__,
             }
         return enriched
+
+    async def _build_summary(
+        self,
+        *,
+        alvo_id: str,
+        chunks: list[dict[str, Any]],
+        links: list[dict[str, Any]],
+        include_summary: bool,
+        objective: str,
+        target_name: str | None = None,
+    ) -> dict[str, Any] | None:
+        if not include_summary:
+            return None
+        if not chunks and not links:
+            return {
+                "status": "skipped",
+                "generated_by": "ollama",
+                "model": getattr(self.explainer, "model_name", None),
+                "is_ai_generated": False,
+                "text": (
+                    "Nao ha trechos indexados nem vinculos inferidos para este alvo; "
+                    "o resumo executivo depende de dados RAG previamente ingeridos."
+                ),
+                "source_chunk_ids": [],
+            }
+        try:
+            return await self.explainer.summarize_dossier(
+                alvo_id=alvo_id,
+                chunks=chunks,
+                links=links,
+                objective=objective,
+                target_name=target_name,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "llm_dossier_summary_failed",
+                alvo_id=alvo_id,
+                error_class=exc.__class__.__name__,
+                error=str(exc) or repr(exc),
+            )
+            return {
+                "status": "unavailable",
+                "generated_by": "ollama",
+                "model": getattr(self.explainer, "model_name", None),
+                "is_ai_generated": False,
+                "text": "Resumo LLM indisponivel no momento; consulte vinculos, timeline e evidencias.",
+                "source_chunk_ids": [str(chunk["chunk_id"]) for chunk in chunks if chunk.get("chunk_id")],
+                "error": exc.__class__.__name__,
+            }
 
     async def _build_postagens(
         self,
@@ -354,7 +413,10 @@ def _date_sort_key(value: str | None) -> tuple[int, datetime | str]:
         return (1, "")
     normalized = value.replace("Z", "+00:00")
     try:
-        return (0, datetime.fromisoformat(normalized))
+        parsed = datetime.fromisoformat(normalized)
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(UTC).replace(tzinfo=None)
+        return (0, parsed)
     except ValueError:
         return (0, value)
 

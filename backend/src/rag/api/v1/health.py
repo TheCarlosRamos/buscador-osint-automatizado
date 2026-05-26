@@ -56,11 +56,13 @@ async def health_check():
         async with httpx.AsyncClient() as client:
             resp = await client.get(f"{settings.OLLAMA_BASE_URL}/api/tags")
             if resp.status_code == 200:
-                models = resp.json().get("models", [])
-                if any(m.get("name") == settings.LLM_MODEL_NAME for m in models):
+                models = {m.get("name") for m in resp.json().get("models", [])}
+                configured = settings.LLM_MODEL_NAME
+                resolved = configured if configured in models else f"{configured}:latest"
+                if configured in models or resolved in models:
                     status["ollama"] = "ok"
                 else:
-                    status["ollama"] = f"model {settings.LLM_MODEL_NAME} not loaded"
+                    status["ollama"] = f"model {configured} not loaded"
                     status["status"] = "warning"
             else:
                 status["ollama"] = f"error: status code {resp.status_code}"

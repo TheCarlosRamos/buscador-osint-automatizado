@@ -232,6 +232,61 @@ def get_revision_filters(dossier: Dossier) -> tuple[list[int], list[int]]:
     return _dedupe_ids(metadata.get("excluded_evidence_ids")), _dedupe_ids(metadata.get("excluded_result_ids"))
 
 
+def approve_dossier(
+    db: Session,
+    *,
+    search_id: int,
+    dossier_id: int,
+    approved_by_user_id: int,
+    notes: str = "",
+) -> tuple[Dossier, str]:
+    """Mark a dossier as approved without creating a new revision.
+
+    Stores approval metadata on the existing dossier row and sets the
+    search status to 'approved'. Returns the dossier row and the ISO
+    timestamp of approval.
+    """
+    dossier = db.execute(
+        select(Dossier).where(Dossier.id == dossier_id, Dossier.search_id == search_id).with_for_update()
+    ).scalar_one_or_none()
+    if dossier is None:
+        raise UnknownDossierError(f"dossier id={dossier_id} for search id={search_id} not found")
+
+    if dossier.status != _FINAL_STATUS or not dossier.is_latest_version:
+        raise InvalidDossierRevisionStateError(
+            f"dossier id={dossier_id} must be {_FINAL_STATUS} and latest before approval"
+        )
+
+    approved_at = datetime.now(UTC).isoformat()
+    existing_metadata: dict[str, Any] = dict(dossier.revision_metadata or {})
+    existing_metadata["approval"] = {
+        "approved_by": approved_by_user_id,
+        "approved_at": approved_at,
+        "notes": notes,
+    }
+    dossier.revision_metadata = existing_metadata
+
+    search = db.get(Search, search_id)
+    if search is not None:
+        search.status = "approved"
+
+    db.flush()
+
+    record_audit(
+        db,
+        actor=f"user:{approved_by_user_id}",
+        action="dossier.approved",
+        target_table="dossiers",
+        target_id=dossier_id,
+        ip=None,
+        user_agent=None,
+        details={"notes": notes, "approved_at": approved_at},
+    )
+
+    logger.info("dossier.approved", dossier_id=dossier_id, search_id=search_id, user_id=approved_by_user_id)
+    return dossier, approved_at
+
+
 def request_dossier_revision(
     db: Session,
     *,
@@ -459,7 +514,7 @@ def _collect_results_for_search(
         select(CollectionResult, Source.name)
         .join(Source, Source.id == CollectionResult.source_id, isouter=True)
         .where(CollectionResult.search_id == id_busca)
-        .order_by(CollectionResult.id.asc())
+        .order_by(CollectionResult.collected_at.asc(), CollectionResult.id.asc())
     )
     if excluded_result_ids:
         stmt = stmt.where(CollectionResult.id.notin_(excluded_result_ids))
@@ -482,10 +537,13 @@ def _collect_results_for_search(
     return [
         {
             "id": result.id,
+            "source": source_name or "(desconhecida)",
             "source_name": source_name or "(desconhecida)",
             "status": result.status,
             "title": source_name or f"Resultado {result.id}",
             "raw_data": result.raw_data or {},
+            "content_hash": result.content_hash,
+            "size_bytes": result.size_bytes,
             "person_ids": person_ids_by_content_hash.get(result.content_hash, []),
             "collected_at": result.collected_at,
         }
@@ -538,6 +596,18 @@ def preparar_dados_para_relatorio(
             } | None,
             "agent": {"id": int, "name": str, "role": str} | None,
             "sources": [{"id": int, "name": str, "status": str}, ...],
+            "source_results": [
+                {
+                    "id": int,
+                    "source": str,
+                    "status": str,
+                    "raw_data": dict,
+                    "content_hash": str,
+                    "size_bytes": int,
+                    "collected_at": datetime,
+                },
+                ...
+            ],
             "persons": [
                 # Shape per ``list_persons_for_search_results``; ``sources`` is
                 # the list of scraper names that surfaced the person, used by
@@ -585,6 +655,12 @@ def preparar_dados_para_relatorio(
 
     from src.persons import list_persons_for_search_results  # noqa: PLC0415
 
+    collection_results_payload = _collect_results_for_search(
+        db,
+        id_busca,
+        excluded_result_ids=excluded_result_ids,
+    )
+
     return {
         "search": {
             "id": search.id,
@@ -619,11 +695,8 @@ def preparar_dados_para_relatorio(
         "inquiry": inquiry_payload,
         "agent": agent_payload,
         "sources": _collect_sources_for_search(db, id_busca, excluded_result_ids=excluded_result_ids),
-        "collection_results": _collect_results_for_search(
-            db,
-            id_busca,
-            excluded_result_ids=excluded_result_ids,
-        ),
+        "source_results": collection_results_payload,
+        "collection_results": collection_results_payload,
         "persons": list_persons_for_search_results(db, id_busca),
         "revision": {
             "justification": revision_justification,
@@ -649,13 +722,17 @@ _DOSSIER_STATUS_TO_FRONTEND: dict[str, str] = {
 }
 
 
-def frontend_status(dossier_status: str) -> str:
+def frontend_status(dossier_status: str, revision_metadata: dict[str, Any] | None = None) -> str:
     """Translate ``Dossier.status`` to the frontend enum value.
 
-    Unknown statuses (a future ``IN_REVIEW`` etc.) fall back to
-    ``in_progress`` so a partially-rolled-out backend doesn't 500 the
-    entire listing on a single unmapped row.
+    When the dossier carries approval metadata (revision_metadata['approval']),
+    FINAL maps to 'approved' instead of 'completed'.
+
+    Unknown statuses fall back to ``in_progress`` so a partially-rolled-out
+    backend doesn't 500 the entire listing on a single unmapped row.
     """
+    if dossier_status == "FINAL" and (revision_metadata or {}).get("approval"):
+        return "approved"
     return _DOSSIER_STATUS_TO_FRONTEND.get(dossier_status, "in_progress")
 
 
@@ -830,7 +907,7 @@ def list_dossiers(
                 "is_latest_version": dossier.is_latest_version,
                 "inquiry_number": inquiry.code if inquiry else "",
                 "search_terms": criteria_values,
-                "status": frontend_status(dossier.status),
+                "status": frontend_status(dossier.status, dossier.revision_metadata),
                 "classification": dossier.classification,
                 "sha256": dossier.sha256 or "",
                 "size_bytes": dossier.size_bytes,
@@ -926,7 +1003,7 @@ def get_dossier_detail(db: Session, dossier_id: int) -> tuple[dict[str, Any], in
         "parent_dossier_id": dossier.parent_dossier_id,
         "inquiry_number": inquiry.code if inquiry else "",
         "search_terms": criteria_values,
-        "status": frontend_status(dossier.status),
+        "status": frontend_status(dossier.status, dossier.revision_metadata),
         "classification": dossier.classification,
         "sha256": dossier.sha256 or "",
         "size_bytes": dossier.size_bytes,
@@ -965,7 +1042,7 @@ def list_dossier_versions_for_search(db: Session, search_id: int) -> list[dict[s
             "id": dossier.id,
             "search_id": dossier.search_id,
             "version_number": dossier.version_number,
-            "status": frontend_status(dossier.status),
+            "status": frontend_status(dossier.status, dossier.revision_metadata),
             "is_latest_version": dossier.is_latest_version,
             "created_at": dossier.created_at,
             "created_by_agent_name": agent_name or "",

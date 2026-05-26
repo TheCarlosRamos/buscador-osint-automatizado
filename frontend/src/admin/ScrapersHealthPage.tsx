@@ -6,6 +6,8 @@ import type {
   ScraperHealthListResponse,
   ScraperHealthStatus,
 } from '../api/types';
+
+const MIN_SAMPLES = 2;
 import { Alert, Button, Card } from '../design-system/components';
 import { formatDateTimePt } from '../dossiers/dossier-present';
 import '../dossiers/dossiers-pages.css';
@@ -14,8 +16,8 @@ import { ScrapersHistoryModal } from './ScrapersHistoryModal';
 
 const REFRESH_INTERVAL_MS = 30_000;
 
-function statusLabel(status: ScraperHealthStatus): string {
-  switch (status) {
+function statusLabel(item: ScraperHealthItem): string {
+  switch (item.status) {
     case 'ACTIVE':
       return 'Ativo';
     case 'DEGRADED':
@@ -23,9 +25,9 @@ function statusLabel(status: ScraperHealthStatus): string {
     case 'BROKEN':
       return 'Quebrado';
     case 'UNKNOWN':
-      return 'Desconhecido';
+      return `Aguardando (${item.totalAttempts}/${MIN_SAMPLES} amostras)`;
     default: {
-      const exhaustive: never = status;
+      const exhaustive: never = item.status;
       return exhaustive;
     }
   }
@@ -151,7 +153,7 @@ export function ScrapersHealthPage() {
     <main className="dossiers-shell">
       <header className="dossiers-nav">
         <div className="dossiers-nav__brand">
-          <p className="dossiers-nav__eyebrow">PCDF · OSINT · OPS</p>
+          <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
           <h1 className="dossiers-nav__title">Saúde dos scrapers</h1>
           {refreshedAt ? (
             <p className="scrapers-refreshed-line">
@@ -175,12 +177,10 @@ export function ScrapersHealthPage() {
       ) : items.length === 0 ? (
         <Card>
           <div className="dossiers-empty">
-            <h2 className="dossiers-empty__title">
-              Nenhum scraper registrado
-            </h2>
+            <h2 className="dossiers-empty__title">Nenhum scraper registrado</h2>
             <p className="dossiers-empty__body">
-              O catálogo de fontes está vazio. Cadastre uma fonte para começar
-              a coletar telemetria.
+              O catálogo de fontes está vazio. Cadastre uma fonte para começar a
+              coletar telemetria.
             </p>
           </div>
         </Card>
@@ -217,7 +217,7 @@ function ScraperHealthCard({ item, onShowHistory }: ScraperHealthCardProps) {
       <header className="scrapers-card__head">
         <h2 className="scrapers-card__title">{item.name}</h2>
         <span className={statusBadgeClass(item.status)}>
-          {statusLabel(item.status)}
+          {statusLabel(item)}
         </span>
       </header>
       <dl className="scrapers-card__metrics">
@@ -231,9 +231,7 @@ function ScraperHealthCard({ item, onShowHistory }: ScraperHealthCardProps) {
         </div>
         <div>
           <dt>Última verificação</dt>
-          <dd>
-            {item.lastCheckAt ? formatDateTimePt(item.lastCheckAt) : '—'}
-          </dd>
+          <dd>{item.lastCheckAt ? formatDateTimePt(item.lastCheckAt) : '—'}</dd>
         </div>
         <div>
           <dt>Última falha</dt>

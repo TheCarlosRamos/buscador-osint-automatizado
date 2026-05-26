@@ -9,6 +9,7 @@ from src.rag.api.v1.timeline import get_timeline
 class FakeCompiler:
     async def compile(self, **kwargs):
         assert kwargs["include_post_explanations"] is False
+        assert kwargs["include_summary"] is False
         assert kwargs["post_explanation_limit"] == 2
         return {
             "alvo": {"alvo_id": kwargs["alvo_id"]},
@@ -17,6 +18,7 @@ class FakeCompiler:
             "objetivo_projeto": kwargs["objective"],
             "resumo": {"total_vinculos": 0, "total_eventos_timeline": 0, "total_postagens": 0},
             "vinculos": [],
+            "resumo_llm": None,
             "postagens": [],
             "timeline": [],
             "observacoes": [],
@@ -63,6 +65,7 @@ def test_get_dossie_delegates_to_compiler_for_admin_user():
             limit=50,
             include_explanations=False,
             include_post_explanations=False,
+            include_summary=False,
             post_explanation_limit=2,
             objective="Objetivo de teste",
         )

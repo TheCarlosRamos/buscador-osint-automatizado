@@ -36,6 +36,22 @@ class ReviseDossierRequest(BaseModel):
     excluded_result_ids: list[int] = Field(default_factory=list)
 
 
+class ApproveDossierRequest(BaseModel):
+    """Request body for ``POST /api/searches/{search_id}/dossiers/{dossier_id}/approve``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    notes: str = Field(default="", max_length=4000, description="Optional approval notes.")
+
+
+class DossierApproveResponse(BaseModel):
+    """200-response shape for a dossier approval."""
+
+    search_id: int
+    dossier_id: int
+    approved_at: str
+
+
 class DossierAcceptedResponse(BaseModel):
     """202-Accepted response shape for ``POST /api/dossiers``."""
 
@@ -89,7 +105,7 @@ class DossierStatusResponse(BaseModel):
 # ``frontend/src/api/types.ts``). The backend ``Dossier.status`` column
 # carries the wire-level lifecycle (``DRAFT`` | ``FINAL`` | ``REVOKED``);
 # :func:`src.dossier.service.frontend_status` maps between the two.
-DossierFrontendStatus = Literal["completed", "in_progress", "failed"]
+DossierFrontendStatus = Literal["completed", "in_progress", "failed", "approved"]
 
 
 class DossierListItemResponse(BaseModel):

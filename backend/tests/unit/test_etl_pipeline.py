@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from database import connection as db_connection
-from database.models import AuditLog, Evidence, EvidencePerson, Inquiry, Person, Search
+from database.models import AuditLog, CollectionResult, Evidence, EvidencePerson, Inquiry, Person, Search
 from src.core.celery_app import app as celery_app
 from src.etl.schemas import ScrapedMedia, ScraperResult
 
@@ -138,7 +138,14 @@ def test_pipeline_loads_person_evidence_and_audit_rows(sqlite_session, eager_cel
         assert join_rows[0].person_id == person.id
         assert join_rows[0].weight == pytest.approx(float(person.confidence_score), abs=0.001)
 
+        collection_results = session.query(CollectionResult).all()
+        assert len(collection_results) == 1
+        assert collection_results[0].raw_data["bio"] == "Contato: bob@example.com"
+        assert collection_results[0].content_hash
+        assert collection_results[0].status == "consolidated"
+
         actions = {row.action for row in session.query(AuditLog).all()}
+        assert "collection.persist_scraper_result" in actions
         assert "etl.extract" in actions
         assert "etl.transform_normalize" in actions
         assert "etl.transform_entities" in actions
@@ -537,6 +544,60 @@ def test_pipeline_persists_ner_entities_under_person_extras(sqlite_session, eage
         assert "Petrobras" in extras.get("organizations", [])
         assert "Brasília" in extras.get("locations", [])
         assert "Maria Souza" in extras.get("persons_mentioned", [])
+    finally:
+        session.close()
+
+
+@pytest.mark.unit
+def test_pipeline_creates_person_from_ner_when_scraper_has_only_text(
+    sqlite_session,
+    eager_celery,
+    mock_minio,
+    monkeypatch,
+):
+    """Text-only scraper hits must still feed dossier link inference.
+
+    Many migrated scrapers return only title/url/snippet. When NER finds a
+    person in that text, the ETL should create a Person row so repeated hits
+    across sources can merge and expose ``sources`` to the PDF.
+    """
+    from src.etl import entities as entities_mod
+    from src.queue.etl_tasks import run_pipeline
+
+    def _fake_ner(text: str) -> dict[str, list[str]]:
+        if "João Silva" in text:
+            return {"persons": ["João Silva"], "organizations": [], "locations": []}
+        return {"persons": [], "organizations": [], "locations": []}
+
+    monkeypatch.setattr(entities_mod, "extract_named_entities", _fake_ner)
+
+    first = ScraperResult(
+        search_id=1,
+        inquiry_id=1,
+        source="dou",
+        source_url="https://example.test/dou/1",
+        scraped_at=datetime.now(UTC),
+        raw_payload={"title": "Portaria referente a João Silva"},
+        media=[],
+    )
+    second = ScraperResult(
+        search_id=1,
+        inquiry_id=1,
+        source="jusbrasil",
+        source_url="https://example.test/jus/1",
+        scraped_at=datetime.now(UTC),
+        raw_payload={"title": "Processo menciona João Silva"},
+        media=[],
+    )
+
+    run_pipeline(first.model_dump(mode="json")).get()
+    run_pipeline(second.model_dump(mode="json")).get()
+
+    session = sqlite_session()
+    try:
+        person = session.query(Person).one()
+        assert person.full_name_normalized == "João Silva"
+        assert sorted((person.extras or {}).get("_sources", [])) == ["dou", "jusbrasil"]
     finally:
         session.close()
 

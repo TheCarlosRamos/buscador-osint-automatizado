@@ -2,10 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { listSearches } from '../api/searches';
-import type {
-  SearchListResponse,
-  SearchStatus,
-} from '../api/types';
+import type { SearchListResponse, SearchStatus } from '../api/types';
 import {
   Alert,
   Button,
@@ -47,6 +44,7 @@ function searchStatusLabel(status: SearchStatus): string {
     case 'dispatched':
       return 'Despachada';
     case 'completed':
+    case 'approved':
       return 'Concluída';
     case 'partial':
       return 'Parcial';
@@ -65,6 +63,7 @@ function statusBadgeClass(status: SearchStatus): string {
   // map to the in_progress hue.
   switch (status) {
     case 'completed':
+    case 'approved':
       return 'dossiers-status dossiers-status--completed';
     case 'failed':
       return 'dossiers-status dossiers-status--failed';
@@ -159,7 +158,10 @@ export function MinhasBuscasPage() {
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const activeFilters = Boolean(
-    filters.date_from || filters.date_to || filters.inquiry_number || filters.status,
+    filters.date_from ||
+    filters.date_to ||
+    filters.inquiry_number ||
+    filters.status,
   );
   const emptyBecauseFilters = total === 0 && activeFilters;
   const emptyCatalog = total === 0 && !activeFilters;
@@ -168,7 +170,7 @@ export function MinhasBuscasPage() {
     <main className="dossiers-shell">
       <header className="dossiers-nav">
         <div className="dossiers-nav__brand">
-          <p className="dossiers-nav__eyebrow">PCDF · OSINT · RF03</p>
+          <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
           <h1 className="dossiers-nav__title">Minhas buscas</h1>
         </div>
         <div className="dossiers-nav__actions">
@@ -191,9 +193,18 @@ export function MinhasBuscasPage() {
                 id="filter-search-date-from"
                 type="date"
                 value={draft.dateFrom}
-                onChange={(event) =>
-                  setDraft((d) => ({ ...d, dateFrom: event.target.value }))
-                }
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setDraft((d) => ({ ...d, dateFrom: val }));
+                  if (val) {
+                    queryState.setFilters({
+                      date_from: val,
+                      date_to: draft.dateTo.trim() || undefined,
+                      inquiry_number: draft.inquiryNumber.trim() || undefined,
+                      status: draft.status || undefined,
+                    });
+                  }
+                }}
               />
             </FormField>
             <FormField label="Data final" htmlFor="filter-search-date-to">
@@ -201,9 +212,18 @@ export function MinhasBuscasPage() {
                 id="filter-search-date-to"
                 type="date"
                 value={draft.dateTo}
-                onChange={(event) =>
-                  setDraft((d) => ({ ...d, dateTo: event.target.value }))
-                }
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setDraft((d) => ({ ...d, dateTo: val }));
+                  if (val) {
+                    queryState.setFilters({
+                      date_from: draft.dateFrom.trim() || undefined,
+                      date_to: val,
+                      inquiry_number: draft.inquiryNumber.trim() || undefined,
+                      status: draft.status || undefined,
+                    });
+                  }
+                }}
               />
             </FormField>
             <FormField

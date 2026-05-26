@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../api/dossiers', () => ({
   createDossier: vi.fn(),
   getDossierDownloadUrl: vi.fn(),
-  getDossierStatusBySearchId: vi.fn(),
 }));
 
 vi.mock('../../api/runtime', () => ({

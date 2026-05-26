@@ -55,7 +55,7 @@ export interface AuthenticatedUserApiResponse {
 }
 
 /** RF05 — listagem e acesso a dossiês gerados */
-export type DossierStatus = 'completed' | 'in_progress' | 'failed';
+export type DossierStatus = 'completed' | 'in_progress' | 'failed' | 'approved';
 
 export type SourceConsultStatus = 'success' | 'failed' | 'skipped' | 'pending';
 
@@ -109,6 +109,7 @@ export interface DossierDetail {
   inquiryNumber: string;
   searchTerms: string[];
   status: DossierStatus;
+  sha256?: string;
   createdByAgentName: string;
   isLatestVersion: boolean;
   versionNumber?: number;
@@ -186,7 +187,8 @@ export type SearchStatus =
   | 'dispatched'
   | 'completed'
   | 'partial'
-  | 'failed';
+  | 'failed'
+  | 'approved';
 
 export interface SearchListItem {
   id: number;
@@ -336,8 +338,8 @@ export interface ScraperHealthItem {
   successRate: number | null;
   avgLatencyMs: number | null;
   lastCheckAt: string | null;
-  /** Currently always null — see follow-up issue (column not on Source yet). */
   lastFailureReason: string | null;
+  totalAttempts: number;
 }
 
 export interface ScraperHealthListResponse {

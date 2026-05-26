@@ -1,4 +1,4 @@
-/* Buscador OSINT — design-system primitives.
+/* Difraudes / CORF / PCDF — design-system primitives.
    All colors and tokens come from frontend/src/index.css. */
 
 /* ====================== Button ====================== */
@@ -65,7 +65,7 @@
 }
 
 .ds-button--secondary:not(:disabled):hover {
-  background-color: rgba(46, 100, 192, 0.12);
+  background-color: rgba(201, 161, 74, 0.12);
 }
 
 .ds-button--gold {
@@ -122,7 +122,7 @@
 
 .ds-input:focus {
   border-color: var(--color-border-focus);
-  box-shadow: 0 0 0 3px rgba(46, 100, 192, 0.25);
+  box-shadow: 0 0 0 3px rgba(201, 161, 74, 0.25);
   outline: none;
 }
 
@@ -184,7 +184,8 @@
 }
 
 .ds-card--elevated {
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  border-color: rgba(201, 161, 74, 0.2);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
 }
 
 /* ====================== Alert ====================== */
@@ -230,4 +231,47 @@
   background-color: var(--color-status-info-bg);
   border-color: var(--color-status-info);
   color: var(--color-status-info);
+}
+
+
+/* ====================== Password Field ====================== */
+.auth-password-field {
+  display: flex;
+  align-items: stretch;
+  position: relative;
+}
+
+.auth-password-field .ds-input {
+  flex: 1;
+  padding-right: 44px;
+}
+
+.auth-password-toggle {
+  background: none;
+  border: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: 16px;
+  padding: 0 12px;
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.auth-password-toggle:hover {
+  color: var(--color-brand-gold);
+}
+
+/* ====================== Date Input ====================== */
+input[type="date"].ds-input::-webkit-calendar-picker-indicator {
+  filter: invert(75%) sepia(50%) saturate(400%) hue-rotate(10deg) brightness(95%);
+  cursor: pointer;
+}
+
+input[type="date"].ds-input::-webkit-inner-spin-button {
+  display: none;
 }

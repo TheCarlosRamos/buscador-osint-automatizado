@@ -2,10 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import { Alert, Card } from '../design-system/components';
-import {
-  getSearchResults,
-  getSearchStatus,
-} from '../api/searches';
+import { getSearchResults, getSearchStatus } from '../api/searches';
 import { getDossierStatusBySearchId } from '../api/dossiers';
 import { ApiError } from '../api/errors';
 import { apiRuntime } from '../api/runtime';
@@ -16,6 +13,7 @@ import type {
   SearchResultsResponse,
   SearchStatus,
   SearchWorkerStatus,
+  SourceConsultStatus,
 } from '../api/types';
 import { useEventStream } from '../lib/useEventStream';
 
@@ -71,10 +69,7 @@ function readScraperFromEventDetails(
   return out;
 }
 
-function applyEvent(
-  prev: ProgressState,
-  event: SearchEvent,
-): ProgressState {
+function applyEvent(prev: ProgressState, event: SearchEvent): ProgressState {
   switch (event.eventType) {
     case 'SCRAPER_STARTED': {
       const info = readScraperFromEventDetails(event.details);
@@ -117,11 +112,59 @@ function applyEvent(
       return { ...prev, dossierState: 'draft' };
     case 'DOSSIER_GENERATION_COMPLETED':
       return { ...prev, dossierState: 'final' };
-    case 'DOSSIER_GENERATION_FAILED':
+    case 'DOSSIER_GENERATION_FAILED': {
+      if (prev.dossierState === 'final') {
+        return prev;
+      }
+      const code =
+        typeof event.details?.code === 'string' ? event.details.code : undefined;
+      if (code === 'dossier_already_exists') {
+        return prev;
+      }
       return { ...prev, dossierState: 'failed' };
+    }
     default:
       return prev;
   }
+}
+
+function mapScraperStatusToSourceStatus(
+  status: ScraperRunStatus,
+): SourceConsultStatus {
+  switch (status) {
+    case 'SUCCESS':
+      return 'success';
+    case 'FAILURE':
+      return 'failed';
+    case 'RUNNING':
+      return 'pending';
+    case 'PENDING':
+      return 'pending';
+  }
+}
+
+function withScraperSummaryFallback(
+  results: SearchResultsResponse,
+  scrapers: Record<string, SearchWorkerStatus>,
+): SearchResultsResponse {
+  if (results.sources.length > 0) {
+    return results;
+  }
+
+  const sources = Object.entries(scrapers).map(([name, worker]) => ({
+    name,
+    resultCount: worker.resultCount ?? 0,
+    status: mapScraperStatusToSourceStatus(worker.status),
+  }));
+  if (sources.length === 0) {
+    return results;
+  }
+
+  return {
+    ...results,
+    sources,
+    totalResults: sources.reduce((sum, source) => sum + source.resultCount, 0),
+  };
 }
 
 /**
@@ -161,7 +204,8 @@ export function SearchProgressPage() {
     setState((prev) => applyEvent(prev, event));
   }, []);
 
-  const validSearchId = Number.isFinite(searchId) && searchId > 0 ? searchId : null;
+  const validSearchId =
+    Number.isFinite(searchId) && searchId > 0 ? searchId : null;
   const sseUrl = useMemo(() => {
     if (validSearchId === null) return null;
     return `${apiRuntime.baseUrl}/events/stream?search_id=${validSearchId}`;
@@ -317,6 +361,7 @@ export function SearchProgressPage() {
     running: 'Em execução',
     dispatched: 'Despachada',
     completed: 'Concluída',
+    approved: 'Concluída',
     partial: 'Concluída (parcial)',
     failed: 'Falhou',
   };
@@ -330,11 +375,14 @@ export function SearchProgressPage() {
     };
     return order[a[1].status] - order[b[1].status];
   });
+  const resultsForDisplay = state.results
+    ? withScraperSummaryFallback(state.results, state.scrapers)
+    : null;
 
   return (
     <main className="dossiers-shell">
       <header className="dossiers-nav__brand">
-        <p className="dossiers-nav__eyebrow">PCDF · OSINT · RF01 / RF05</p>
+        <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
         <h1 className="dossiers-nav__title">Busca #{validSearchId}</h1>
         <p className="search-progress__connection" aria-live="polite">
           <span
@@ -380,12 +428,12 @@ export function SearchProgressPage() {
         )}
       </Card>
 
-      {TERMINAL_STATUSES.has(state.searchStatus) && state.results ? (
-        <ResultsSummary data={state.results} />
+      {TERMINAL_STATUSES.has(state.searchStatus) && resultsForDisplay ? (
+        <ResultsSummary data={resultsForDisplay} />
       ) : null}
 
-      {TERMINAL_STATUSES.has(state.searchStatus) && state.results ? (
-        <PersonResultsList persons={state.results.persons} />
+      {TERMINAL_STATUSES.has(state.searchStatus) && resultsForDisplay ? (
+        <PersonResultsList persons={resultsForDisplay.persons} />
       ) : null}
 
       {TERMINAL_STATUSES.has(state.searchStatus) ? (

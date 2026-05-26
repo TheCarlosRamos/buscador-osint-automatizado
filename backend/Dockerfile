@@ -26,6 +26,9 @@ COPY shared /shared
 COPY backend/pyproject.toml ./
 COPY backend/src ./src
 
+# sentence-transformers pulls torch; PyPI default on aarch64 pulls large
+# NVIDIA CUDA wheels, so pin torch to the CPU index before installing the app.
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 RUN --mount=type=cache,target=/root/.cache/pip \
     set -eu; \
     retry() { \
@@ -43,6 +46,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     }; \
     retry 3 python -m pip install --upgrade pip; \
     retry 3 python -m pip install /shared; \
+    retry 3 python -m pip install torch --index-url "${TORCH_INDEX_URL}"; \
     retry 3 python -m pip install .
 
 RUN --mount=type=cache,target=/root/.cache/pip \
@@ -67,36 +71,44 @@ FROM python:3.12-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    HF_HOME=/tmp/hf-cache \
+    HF_HUB_CACHE=/tmp/hf-cache/hub \
+    SENTENCE_TRANSFORMERS_HOME=/tmp/hf-cache/sentence-transformers \
+    TRANSFORMERS_CACHE=/tmp/hf-cache/transformers \
+    XDG_CACHE_HOME=/tmp/.cache
 
+ARG INSTALL_WAZUH_AGENT=false
 ARG WAZUH_AGENT_VERSION=4.9.2-1
 ARG TARGETARCH
 
 WORKDIR /app
 
-# Runtime apt deps + Wazuh agent install (issue #30). The agent is dormant
-# unless backend/entrypoint.sh starts it (it only starts when SIEM_TRANSPORT
-# is set to anything other than `noop`), so dev workflows that don't run the
-# Wazuh stack still work without modification.
+# Runtime apt deps. Wazuh is opt-in at build time because the default local
+# stack runs with SIEM_TRANSPORT=noop and should not depend on the external
+# Wazuh package repository being reachable.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         curl \
         libpq5 \
-        gnupg \
         gosu \
-        lsb-release \
- && arch="${TARGETARCH:-}" \
- && if [ -z "$arch" ]; then arch="$(dpkg --print-architecture)"; fi \
- && case "$arch" in amd64|arm64) ;; *) echo "Unsupported Wazuh agent architecture: $arch" >&2; exit 1 ;; esac \
- && curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_${arch}.deb" \
-        -o /tmp/wazuh-agent.deb \
- && WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='fastapi' \
-        dpkg -i /tmp/wazuh-agent.deb \
- && rm -f /tmp/wazuh-agent.deb \
- && apt-get purge -y --auto-remove gnupg \
+ && if [ "${INSTALL_WAZUH_AGENT}" = "true" ]; then \
+        apt-get install -y --no-install-recommends gnupg lsb-release; \
+        arch="${TARGETARCH:-}"; \
+        if [ -z "$arch" ]; then arch="$(dpkg --print-architecture)"; fi; \
+        case "$arch" in amd64|arm64) ;; *) echo "Unsupported Wazuh agent architecture: $arch" >&2; exit 1 ;; esac; \
+        curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_${arch}.deb" \
+          -o /tmp/wazuh-agent.deb; \
+        WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='fastapi' \
+          dpkg -i /tmp/wazuh-agent.deb; \
+        rm -f /tmp/wazuh-agent.deb; \
+        apt-get purge -y --auto-remove gnupg lsb-release; \
+    fi \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system osint \
- && useradd --system --gid osint --home-dir /app --shell /usr/sbin/nologin osint
+ && useradd --system --gid osint --home-dir /app --shell /usr/sbin/nologin osint \
+ && mkdir -p /tmp/hf-cache/hub /tmp/hf-cache/sentence-transformers /tmp/hf-cache/transformers /tmp/.cache \
+ && chown -R osint:osint /tmp/hf-cache /tmp/.cache
 
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin

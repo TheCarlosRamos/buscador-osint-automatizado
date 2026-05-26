@@ -45,6 +45,7 @@ class DossieResponse(BaseModel):
     objetivo_projeto: str
     resumo: dict[str, Any]
     vinculos: list[dict[str, Any]]
+    resumo_llm: LLMExplanation | None = None
     postagens: list[ScrapedPost] = Field(default_factory=list)
     timeline: list[TimelineEvent]
     observacoes: list[str]
@@ -67,6 +68,7 @@ async def get_dossie(
     limit: Annotated[int, Query(ge=1, le=MAX_CHUNKS_PER_INFERENCE)] = 1000,
     include_explanations: bool = True,
     include_post_explanations: bool = True,
+    include_summary: bool = True,
     post_explanation_limit: Annotated[int, Query(ge=0, le=50)] = settings.LLM_POST_EXPLANATION_LIMIT,
     objective: str = DEFAULT_PROJECT_OBJECTIVE,
 ) -> dict[str, Any]:
@@ -81,6 +83,7 @@ async def get_dossie(
         limit=limit,
         include_explanations=include_explanations,
         include_post_explanations=include_post_explanations,
+        include_summary=include_summary,
         post_explanation_limit=post_explanation_limit,
         objective=objective,
     )

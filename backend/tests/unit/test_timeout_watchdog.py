@@ -138,6 +138,11 @@ class TestCeleryAppImports:
 
         assert "src.orchestration.timeout_watchdog" in app.conf.imports
 
+    def test_restamp_tasks_in_imports(self):
+        from src.core.celery_app import app
+
+        assert "src.queue.restamp_tasks" in app.conf.imports
+
 
 # ---------------------------------------------------------------------------
 # 3. scan_timeouts task logic

@@ -3,16 +3,9 @@ name: CI Quality & Security
 on:
   push:
     branches: [main]
-  # NOTE: PR-time CI stays path-scoped to workers + secops changes to keep
-  # GitHub Actions spend bounded while still enforcing the issue #24
-  # ProxyClient-only HTTP import gate before merge. See
-  # ``documentation/secops/ci-actions-cap.md`` for the current policy.
-  pull_request:
-    branches: ['**']
-    paths:
-      - 'workers/**'
-      - 'documentation/secops/**'
-      - '.github/workflows/ci-quality.yml'
+  # NOTE: PR-time CI is disabled while the organization has no
+  # GitHub Actions minutes available. Run this workflow manually when
+  # quality/security checks are needed before merge.
   workflow_dispatch:
 
 concurrency:

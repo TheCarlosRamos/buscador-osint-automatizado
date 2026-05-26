@@ -31,6 +31,7 @@ function makeItem(overrides: Partial<ScraperHealthItem> = {}): ScraperHealthItem
     avgLatencyMs: 412,
     lastCheckAt: '2026-04-28T14:25:00Z',
     lastFailureReason: null,
+    totalAttempts: 10,
     ...overrides,
   };
 }
@@ -92,6 +93,7 @@ describe('ScrapersHealthPage', () => {
           successRate: null,
           avgLatencyMs: null,
           lastCheckAt: null,
+          totalAttempts: 1,
         }),
       ]),
     );
@@ -106,7 +108,7 @@ describe('ScrapersHealthPage', () => {
     expect(screen.getByText('Ativo')).toBeInTheDocument();
     expect(screen.getByText('Degradado')).toBeInTheDocument();
     expect(screen.getByText('Quebrado')).toBeInTheDocument();
-    expect(screen.getByText('Desconhecido')).toBeInTheDocument();
+    expect(screen.getByText('Aguardando (1/2 amostras)')).toBeInTheDocument();
   });
 
   it('formats success rate as a percentage and latency >= 1s as seconds', async () => {

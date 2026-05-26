@@ -84,6 +84,7 @@ def list_scraper_health(db: Session) -> list[dict[str, Any]]:
             "avg_latency_ms": row.avg_latency_ms,
             "last_check_at": row.last_check_at,
             "last_failure_reason": row.last_failure_reason,
+            "total_attempts": row.total_attempts or 0,
         }
         for row in rows
     ]

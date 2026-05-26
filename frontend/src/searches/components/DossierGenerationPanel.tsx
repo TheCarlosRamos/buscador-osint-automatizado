@@ -4,7 +4,6 @@ import { Alert, Button, Card } from '../../design-system/components';
 import {
   createDossier,
   getDossierDownloadUrl,
-  getDossierStatusBySearchId,
 } from '../../api/dossiers';
 import {
   ApiError,
@@ -100,7 +99,7 @@ export function DossierGenerationPanel({
         // No-op — the sentinel URL isn't real. Real backend flow uses
         // ``window.location.assign`` like ``DossierDetailPage``.
       } else {
-        window.location.assign(url.downloadUrl);
+        window.open(url.downloadUrl, '_blank', 'noopener,noreferrer');
       }
     } catch (caught) {
       const message =
@@ -112,18 +111,6 @@ export function DossierGenerationPanel({
       setError(message);
     } finally {
       setDownloading(false);
-    }
-  }
-
-  // Refresh button on demand so the user can manually re-check status
-  // when the SSE stream is in fallback mode (5s polling will get there
-  // too, but a manual nudge is friendlier UX while we're waiting).
-  async function handleRefresh() {
-    setError(null);
-    try {
-      await getDossierStatusBySearchId(searchId);
-    } catch {
-      setError('Não foi possível atualizar o status. Tente novamente.');
     }
   }
 
@@ -171,11 +158,8 @@ export function DossierGenerationPanel({
         ) : state === 'draft' ? (
           <div className="dossier-panel__row">
             <p className="scraper-status-card__count">
-              ⏳ Gerando dossiê... (estado: rascunho)
+              ⏳ Gerando dossiê… aguarde.
             </p>
-            <Button type="button" variant="secondary" onClick={handleRefresh}>
-              Atualizar status
-            </Button>
           </div>
         ) : state === 'final' ? (
           <div className="dossier-panel__row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>

@@ -11,6 +11,8 @@ import {
   Input,
 } from '../../design-system/components';
 import { useSession } from '../use-session';
+import brasaoPCDF from '../../design-system/assets/20-brasao_PCDF.png';
+import { PasswordToggleIcon } from '../../design-system/components/PasswordToggleIcon';
 import './auth-pages.css';
 
 function mapLoginError(error: unknown): string {
@@ -47,6 +49,7 @@ export function LoginPage() {
   const { signIn } = useSession();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -71,8 +74,9 @@ export function LoginPage() {
     <main className="auth-shell">
       <Card elevated className="auth-card">
         <div className="auth-card__brand">
-          <p className="auth-card__eyebrow">PCDF · OSINT</p>
-          <h1 className="auth-card__title">Buscador OSINT</h1>
+          <img src={brasaoPCDF} alt="Brasão PCDF" className="auth-card__logo" />
+          <p className="auth-card__eyebrow">CORF / PCDF</p>
+          <h1 className="auth-card__title">Difraudes</h1>
           <p className="auth-card__subtitle">
             Acesse com suas credenciais institucionais.
           </p>
@@ -99,17 +103,28 @@ export function LoginPage() {
           </FormField>
 
           <FormField label="Senha" htmlFor="login-password">
-            <Input
-              id="login-password"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              required
-              minLength={1}
-              onChange={(e) => setPassword(e.target.value)}
-              disabled={submitting}
-            />
+            <div className="auth-password-field">
+              <Input
+                id="login-password"
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                value={password}
+                required
+                minLength={1}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={submitting}
+              />
+              <button
+                type="button"
+                className="auth-password-toggle"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                tabIndex={-1}
+              >
+                <PasswordToggleIcon visible={showPassword} />
+              </button>
+            </div>
           </FormField>
 
           <div className="auth-form__actions">

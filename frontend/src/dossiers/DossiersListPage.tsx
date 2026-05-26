@@ -43,6 +43,8 @@ function statusBadgeClass(status: DossierStatus): string {
   switch (status) {
     case 'completed':
       return 'dossiers-status dossiers-status--completed';
+    case 'approved':
+      return 'dossiers-status dossiers-status--approved';
     case 'in_progress':
       return 'dossiers-status dossiers-status--in_progress';
     case 'failed':
@@ -98,7 +100,7 @@ export function DossiersListPage() {
       } catch {
         if (!cancelled) {
           setError(
-            'Nao foi possivel carregar os dossiês. Tente novamente em instantes.',
+            'Não foi possível carregar os dossiês. Tente novamente em instantes.',
           );
           setData(null);
         }
@@ -155,11 +157,11 @@ export function DossiersListPage() {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const activeFilters = Boolean(
     filters.date_from ||
-      filters.date_to ||
-      filters.inquiry_number ||
-      filters.search_terms ||
-      filters.text_search ||
-      filters.status,
+    filters.date_to ||
+    filters.inquiry_number ||
+    filters.search_terms ||
+    filters.text_search ||
+    filters.status,
   );
   const emptyBecauseFilters = total === 0 && activeFilters;
   const emptyCatalog = total === 0 && !activeFilters;
@@ -167,14 +169,14 @@ export function DossiersListPage() {
   return (
     <main className="dossiers-shell">
       <header className="dossiers-nav__brand">
-        <p className="dossiers-nav__eyebrow">PCDF · OSINT · RF05</p>
+        <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
         <h1 className="dossiers-nav__title">Dossiês gerados</h1>
       </header>
 
       <Card>
         <section aria-labelledby="dossiers-filters-heading">
           <h2 id="dossiers-filters-heading" className="sr-only">
-            Filtros e ordenacao
+            Filtros e ordenação
           </h2>
           <div className="dossiers-filters">
             <FormField label="Data inicial" htmlFor="filter-date-from">
@@ -182,9 +184,20 @@ export function DossiersListPage() {
                 id="filter-date-from"
                 type="date"
                 value={draft.dateFrom}
-                onChange={(event) =>
-                  setDraft((d) => ({ ...d, dateFrom: event.target.value }))
-                }
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setDraft((d) => ({ ...d, dateFrom: val }));
+                  if (val) {
+                    queryState.setFilters({
+                      date_from: val,
+                      date_to: draft.dateTo.trim() || undefined,
+                      inquiry_number: draft.inquiryNumber.trim() || undefined,
+                      search_terms: draft.searchTerms.trim() || undefined,
+                      text_search: draft.textSearch.trim() || undefined,
+                      status: draft.status || undefined,
+                    });
+                  }
+                }}
               />
             </FormField>
             <FormField label="Data final" htmlFor="filter-date-to">
@@ -192,12 +205,23 @@ export function DossiersListPage() {
                 id="filter-date-to"
                 type="date"
                 value={draft.dateTo}
-                onChange={(event) =>
-                  setDraft((d) => ({ ...d, dateTo: event.target.value }))
-                }
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setDraft((d) => ({ ...d, dateTo: val }));
+                  if (val) {
+                    queryState.setFilters({
+                      date_from: draft.dateFrom.trim() || undefined,
+                      date_to: val,
+                      inquiry_number: draft.inquiryNumber.trim() || undefined,
+                      search_terms: draft.searchTerms.trim() || undefined,
+                      text_search: draft.textSearch.trim() || undefined,
+                      status: draft.status || undefined,
+                    });
+                  }
+                }}
               />
             </FormField>
-            <FormField label="Numero do inquerito" htmlFor="filter-inquiry">
+            <FormField label="Número do inquérito" htmlFor="filter-inquiry">
               <Input
                 id="filter-inquiry"
                 value={draft.inquiryNumber}
@@ -238,6 +262,7 @@ export function DossiersListPage() {
               >
                 <option value="">Todos</option>
                 <option value="completed">Concluído</option>
+                <option value="approved">Aprovado</option>
                 <option value="in_progress">Em andamento</option>
                 <option value="failed">Falhou</option>
               </select>
@@ -257,7 +282,7 @@ export function DossiersListPage() {
             </FormField>
             <div className="dossiers-filters__full">
               <FormField
-                label="Busca textual (inquerito ou termos)"
+                label="Busca textual (inquérito ou termos)"
                 htmlFor="filter-text"
               >
                 <Input
@@ -269,7 +294,7 @@ export function DossiersListPage() {
                       textSearch: event.target.value,
                     }))
                   }
-                  placeholder="Combina numero do inquerito e termos utilizados"
+                  placeholder="Combina número do inquérito e termos utilizados"
                 />
               </FormField>
             </div>
@@ -304,10 +329,10 @@ export function DossiersListPage() {
           <p className="dossiers-loading-line">Carregando dossiês...</p>
         ) : emptyCatalog ? (
           <div className="dossiers-empty">
-            <h2 className="dossiers-empty__title">Ainda nao ha dossiês</h2>
+            <h2 className="dossiers-empty__title">Ainda não há dossiês</h2>
             <p className="dossiers-empty__body">
-              Quando novas consultas forem concluídas, elas aparecerao nesta
-              lista com hash de evidencias e historico de fontes.
+              Quando novas consultas forem concluídas, elas aparecerão nesta
+              lista com hash de evidências e histórico de fontes.
             </p>
           </div>
         ) : emptyBecauseFilters ? (
@@ -316,7 +341,7 @@ export function DossiersListPage() {
               Nenhum resultado para os filtros
             </h2>
             <p className="dossiers-empty__body">
-              Ajuste o intervalo de datas, o numero do inquerito ou limpe os
+              Ajuste o intervalo de datas, o número do inquérito ou limpe os
               filtros para visualizar novamente todo o acervo disponível para
               seu perfil.
             </p>
@@ -328,7 +353,7 @@ export function DossiersListPage() {
                 <thead>
                   <tr>
                     <th scope="col">Criado em</th>
-                    <th scope="col">Inquerito</th>
+                    <th scope="col">Inquérito</th>
                     <th scope="col">Termos utilizados</th>
                     <th scope="col">Status</th>
                     <th scope="col">Agente</th>
@@ -367,7 +392,7 @@ export function DossiersListPage() {
 
             <div className="dossiers-pagination">
               <p className="dossiers-pagination__meta">
-                Mostrando {data?.items.length ?? 0} de {total} dossiês · Pagina{' '}
+                Mostrando {data?.items.length ?? 0} de {total} dossiês · Página{' '}
                 {page} de {totalPages}
               </p>
               <div className="dossiers-pagination__buttons">
@@ -389,7 +414,7 @@ export function DossiersListPage() {
                     queryState.setPage(Math.min(totalPages, page + 1))
                   }
                 >
-                  Proxima
+                  Próxima
                 </Button>
               </div>
             </div>

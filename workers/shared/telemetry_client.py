@@ -66,6 +66,42 @@ def report_telemetry(
         return False
 
 
+def report_search_scraper_status(
+    *,
+    search_id: int,
+    source_name: str,
+    task_id: str,
+    status: str,
+    result_count: int = 0,
+    error: str | None = None,
+    timeout: float = _DEFAULT_TIMEOUT_S,
+) -> bool:
+    """POST one per-search scraper lifecycle update to the backend."""
+    url = f"{_backend_url()}/api/internal/searches/{search_id}/scrapers/{source_name}/status"
+    headers = {"X-Worker-Key": _worker_api_key()}
+    payload: dict[str, Any] = {
+        "task_id": task_id,
+        "status": status,
+        "result_count": max(0, int(result_count)),
+        "error": error,
+    }
+    try:
+        response = httpx.post(url, json=payload, headers=headers, timeout=timeout)
+        if 200 <= response.status_code < 300:
+            return True
+        logger.warning(
+            "search_scraper_status_non_2xx",
+            source=source_name,
+            search_id=search_id,
+            status=response.status_code,
+            body=response.text[:200],
+        )
+        return False
+    except httpx.RequestError as exc:
+        logger.warning("search_scraper_status_failed", source=source_name, search_id=search_id, error=str(exc))
+        return False
+
+
 def ensure_source_registered(
     *,
     source_name: str,

@@ -16,10 +16,18 @@
 }
 
 .auth-card__brand {
-  align-items: flex-start;
+  align-items: center;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  text-align: center;
+}
+
+.auth-card__logo {
+  height: 96px;
+  margin-bottom: var(--space-2);
+  object-fit: contain;
+  width: 96px;
 }
 
 .auth-card__eyebrow {
@@ -32,10 +40,12 @@
 }
 
 .auth-card__title {
-  color: var(--color-text-primary);
+  color: var(--color-brand-gold);
   font-family: var(--font-display);
-  font-size: 28px;
+  font-size: 32px;
+  font-weight: 700;
   margin: 0;
+  text-transform: uppercase;
 }
 
 .auth-card__subtitle {

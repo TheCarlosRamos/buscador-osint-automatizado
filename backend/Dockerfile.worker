@@ -18,9 +18,15 @@ RUN apt-get update \
          libpq-dev \
  && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml ./
-COPY src ./src
+# Build context is the repo root (see docker-compose.yml backend-worker /
+# backend-beat build.context: .) so the local shared/ package is reachable.
+COPY shared /shared
+COPY backend/pyproject.toml ./
+COPY backend/src ./src
 
+# sentence-transformers pulls torch; PyPI default on aarch64 pulls large
+# NVIDIA CUDA wheels, so pin torch to the CPU index before installing the app.
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 RUN --mount=type=cache,target=/root/.cache/pip \
     set -eu; \
     retry() { \
@@ -37,50 +43,81 @@ RUN --mount=type=cache,target=/root/.cache/pip \
         done; \
     }; \
     retry 3 python -m pip install --upgrade pip; \
+    retry 3 python -m pip install /shared; \
+    retry 3 python -m pip install torch --index-url "${TORCH_INDEX_URL}"; \
     retry 3 python -m pip install .; \
     retry 3 python -m pip install "celery[redis]>=5.4.0" "alembic>=1.13.0"
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    set -eu; \
+    retry() { \
+        attempts="$1"; shift; \
+        n=1; \
+        while true; do \
+            "$@" && break; \
+            if [ "$n" -ge "$attempts" ]; then \
+                return 1; \
+            fi; \
+            echo "Command failed, retrying ($n/$attempts): $*" >&2; \
+            sleep "$((n * 5))"; \
+            n=$((n + 1)); \
+        done; \
+    }; \
+    retry 3 python -m spacy download pt_core_news_sm
 
 
 FROM python:3.12-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    HF_HOME=/tmp/hf-cache \
+    HF_HUB_CACHE=/tmp/hf-cache/hub \
+    SENTENCE_TRANSFORMERS_HOME=/tmp/hf-cache/sentence-transformers \
+    TRANSFORMERS_CACHE=/tmp/hf-cache/transformers \
+    XDG_CACHE_HOME=/tmp/.cache
 
+ARG INSTALL_WAZUH_AGENT=false
 ARG WAZUH_AGENT_VERSION=4.9.2-1
 ARG TARGETARCH
 
 WORKDIR /app
 
-# Runtime apt deps + Wazuh agent install (issue #97). The agent is dormant
-# unless backend/entrypoint.worker.sh starts it (it only starts when SIEM_TRANSPORT
-# is set to anything other than `noop`), so dev workflows that don't run the
-# Wazuh stack still work without modification.
+# Runtime apt deps. Wazuh is opt-in at build time because the default local
+# stack runs with SIEM_TRANSPORT=noop and should not depend on the external
+# Wazuh package repository being reachable.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
          curl \
+         gosu \
          libpq5 \
-         gnupg \
- && arch="${TARGETARCH:-}" \
- && if [ -z "$arch" ]; then arch="$(dpkg --print-architecture)"; fi \
- && case "$arch" in amd64|arm64) ;; *) echo "Unsupported Wazuh agent architecture: $arch" >&2; exit 1 ;; esac \
- && curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_${arch}.deb" \
-         -o /tmp/wazuh-agent.deb \
- && WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='worker' \
-         dpkg -i /tmp/wazuh-agent.deb \
- && rm -f /tmp/wazuh-agent.deb \
- && apt-get purge -y --auto-remove gnupg \
+ && if [ "${INSTALL_WAZUH_AGENT}" = "true" ]; then \
+        apt-get install -y --no-install-recommends gnupg; \
+        arch="${TARGETARCH:-}"; \
+        if [ -z "$arch" ]; then arch="$(dpkg --print-architecture)"; fi; \
+        case "$arch" in amd64|arm64) ;; *) echo "Unsupported Wazuh agent architecture: $arch" >&2; exit 1 ;; esac; \
+        curl -fsSL "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}_${arch}.deb" \
+          -o /tmp/wazuh-agent.deb; \
+        WAZUH_MANAGER='wazuh.manager' WAZUH_AGENT_NAME='worker' \
+          dpkg -i /tmp/wazuh-agent.deb; \
+        rm -f /tmp/wazuh-agent.deb; \
+        apt-get purge -y --auto-remove gnupg; \
+    fi \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system osint \
- && useradd --system --gid osint --home-dir /app --shell /usr/sbin/nologin osint
+ && useradd --system --gid osint --home-dir /app --shell /usr/sbin/nologin osint \
+ && mkdir -p /tmp/hf-cache/hub /tmp/hf-cache/sentence-transformers /tmp/hf-cache/transformers /tmp/.cache \
+ && chown -R osint:osint /tmp/hf-cache /tmp/.cache
 
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
-COPY --chown=osint:osint src ./src
-COPY --chown=osint:osint database ./database
-COPY --chown=osint:osint alembic.ini ./alembic.ini
-COPY --chown=osint:osint entrypoint.worker.sh ./entrypoint.worker.sh
+COPY --chown=osint:osint backend/src ./src
+COPY --chown=osint:osint backend/database ./database
+COPY --chown=osint:osint backend/storage ./storage
+COPY --chown=osint:osint backend/migrations ./migrations
+COPY --chown=osint:osint backend/alembic.ini ./alembic.ini
+COPY --chown=osint:osint backend/entrypoint.worker.sh ./entrypoint.worker.sh
 RUN chmod +x ./entrypoint.worker.sh
 
 # The Wazuh agent must run as root to bind 1514/udp etc.; entrypoint drops

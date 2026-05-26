@@ -78,6 +78,7 @@ def _baseline_data(**overrides: Any) -> dict[str, Any]:
             {"id": 1, "name": "dodf", "status": "success"},
             {"id": 2, "name": "jusbrasil", "status": "success"},
         ],
+        "source_results": [],
         "persons": [
             {
                 "id": 500,
@@ -158,6 +159,101 @@ class TestRendererContent:
         # Both contributing sources are named in the link-inference section.
         assert "dodf" in text and "jusbrasil" in text
 
+    def test_renders_rag_summary_and_typed_links_when_available(self) -> None:
+        data = _baseline_data()
+        data["rag_dossie"] = {
+            "resumo_llm": {
+                "status": "ok",
+                "generated_by": "ollama",
+                "model": "llama3.1:8b",
+                "is_ai_generated": True,
+                "text": "Resumo executivo gerado pelo LLM local com base nos chunks recuperados.",
+                "source_chunk_ids": ["chunk-1", "chunk-2"],
+            },
+            "vinculos": [
+                {
+                    "pessoa_id": "person_maria",
+                    "nome": "Maria Souza",
+                    "score_vinculo": 0.87,
+                    "tipo_vinculo": "profissional",
+                    "regras": ["co_ocorrencia", "contexto_comum"],
+                    "fontes_distintas": ["dodf", "jusbrasil"],
+                    "contextos_comuns": ["ORG:empresa_x"],
+                    "entidades_relacionadas": ["person_joao"],
+                    "evidencias": [
+                        {
+                            "chunk_id": "chunk-1",
+                            "fonte": "dodf",
+                            "regra": "co_ocorrencia",
+                            "texto": "Maria Souza aparece no mesmo contexto de Joao Silva.",
+                        }
+                    ],
+                    "explicacao_llm": {
+                        "status": "ok",
+                        "generated_by": "ollama",
+                        "model": "llama3.1:8b",
+                        "is_ai_generated": True,
+                        "text": "A correlacao e preliminar e depende de revisao humana.",
+                        "source_chunk_ids": ["chunk-1"],
+                    },
+                }
+            ],
+        }
+
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+
+        assert "Resumo Gerado por LLM" in text
+        assert "Resumo executivo gerado pelo LLM local" in text
+        assert "Tipo do vínculo" in text
+        assert "Profissional / organização" in text
+        assert "Explicação gerada por LLM" in text
+        assert "A correlacao e preliminar" in text
+
+    def test_pdf_strips_markdown_from_llm_summary(self) -> None:
+        data = _baseline_data()
+        data["rag_dossie"] = {
+            "resumo_llm": {
+                "status": "ok",
+                "generated_by": "ollama",
+                "model": "llama3.2:1b",
+                "is_ai_generated": True,
+                "text": "**Resumo Executivo** O alvo é Joao Silva. **Coleta** Fontes dodf e wikipedia.",
+                "source_chunk_ids": ["chunk-1"],
+            },
+            "vinculos": [],
+        }
+
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+
+        assert "Resumo Executivo" in text
+        assert "Joao Silva" in text
+        assert "**" not in text
+
+    def test_renders_unavailable_summary_without_source_chunk_dump(self) -> None:
+        data = _baseline_data()
+        data["rag_dossie"] = {
+            "resumo_llm": {
+                "status": "unavailable",
+                "generated_by": "ollama",
+                "model": "llama3.1:8b",
+                "is_ai_generated": False,
+                "text": "Resumo LLM indisponivel no momento; consulte vinculos, timeline e evidencias.",
+                "source_chunk_ids": ["chunk-1", "chunk-2"],
+                "error": "TimeoutError",
+            },
+            "vinculos": [],
+        }
+
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: _png_bytes())
+        text = _extract_text(out)
+
+        assert "Resumo LLM indisponivel no momento" in text
+        assert "IA: não" in text
+        assert "Erro: TimeoutError" in text
+        assert "Chunks de origem" not in text
+
     def test_link_inference_when_no_multi_source_persons(self) -> None:
         data = _baseline_data()
         data["persons"] = [
@@ -230,6 +326,32 @@ class TestRendererEdgeCases:
         out = render_dossier_pdf(data, fetch_bytes=lambda _path: b"")
         text = _extract_text(out)
         assert "Sem evidências consolidadas" in text or "Nenhuma fonte com resultados consolidados" in text
+
+    def test_renders_textual_source_results_without_binary_evidence(self) -> None:
+        data = _baseline_data()
+        data["evidences"] = []
+        data["sources"] = [{"id": 1, "name": "dou", "status": "consolidated"}]
+        data["source_results"] = [
+            {
+                "id": 77,
+                "source": "dou",
+                "status": "consolidated",
+                "raw_data": {
+                    "title": "Portaria nº 123/2026 - Referente a Joao Silva",
+                    "url": "https://www.in.gov.br/web/dou/-/portaria-123",
+                    "tipo": "diario_oficial",
+                    "data": "02/04/2026",
+                },
+                "content_hash": "c" * 64,
+                "size_bytes": 180,
+                "collected_at": datetime(2026, 5, 1, 12, 20, 0, tzinfo=UTC),
+            }
+        ]
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: b"")
+        text = _extract_text(out)
+        assert "Portaria nº 123/2026" in text
+        assert "diario_oficial" in text
+        assert "Sem evidências binárias consolidadas" in text
 
     def test_renders_when_inquiry_and_agent_are_none(self) -> None:
         data = _baseline_data()

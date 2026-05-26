@@ -176,11 +176,11 @@ export function AuditLogPage() {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const activeFilters = Boolean(
     filters.action ||
-      filters.user_id ||
-      filters.target_table ||
-      filters.target_id ||
-      filters.date_from ||
-      filters.date_to,
+    filters.user_id ||
+    filters.target_table ||
+    filters.target_id ||
+    filters.date_from ||
+    filters.date_to,
   );
   const emptyBecauseFilters = total === 0 && activeFilters;
   const emptyCatalog = total === 0 && !activeFilters;
@@ -188,11 +188,11 @@ export function AuditLogPage() {
   return (
     <main className="dossiers-shell">
       <header className="dossiers-nav__brand">
-        <p className="dossiers-nav__eyebrow">PCDF · OSINT · LGPD</p>
+        <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
         <h1 className="dossiers-nav__title">Trilha de auditoria</h1>
         <p className="audit-log-subtitle">
-          Registros imutáveis (partição mensal + trigger de bloqueio em nível
-          de banco). Cada acesso a esta tela também é auditado.
+          Registros imutáveis (partição mensal + trigger de bloqueio em nível de
+          banco). Cada acesso a esta tela também é auditado.
         </p>
       </header>
 
