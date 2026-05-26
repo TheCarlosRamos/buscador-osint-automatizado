@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# nginx:alpine does not ship openssl — install it if missing
+command -v openssl >/dev/null 2>&1 || apk add --no-cache openssl
+
 mkdir -p /etc/nginx/certs
 
 if [ ! -f /etc/nginx/certs/fullchain.pem ] || [ ! -f /etc/nginx/certs/privkey.pem ]; then
