@@ -176,6 +176,7 @@ def gerar_url_download_dossier(
     storage_path: str,
     *,
     ttl_seconds: int = 300,
+    filename: str | None = None,
 ) -> str | None:
     """Return a presigned ``GET`` URL for ``storage_path`` (#154).
 
@@ -201,9 +202,13 @@ def gerar_url_download_dossier(
             return None
         raise
 
+    params: dict[str, str] = {"Bucket": NOME_DO_BUCKET, "Key": storage_path}
+    if filename:
+        safe = filename.replace('"', "")
+        params["ResponseContentDisposition"] = f'inline; filename="{safe}"'
     return get_s3_public_client().generate_presigned_url(
         "get_object",
-        Params={"Bucket": NOME_DO_BUCKET, "Key": storage_path},
+        Params=params,
         ExpiresIn=ttl_seconds,
     )
 

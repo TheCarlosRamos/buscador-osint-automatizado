@@ -238,6 +238,77 @@ def generate_dossier_revision(self, dossier_id: int) -> dict[str, Any]:
         session.close()
 
 
+@app.task(
+    name="src.queue.dossier.regenerate_approved_dossier_pdf",
+    bind=True,
+    autoretry_for=(),
+)
+def regenerate_approved_dossier_pdf(self, dossier_id: int) -> dict[str, Any]:
+    """Re-render the PDF for an approved dossier so it shows 'APROVADO' on the cover.
+
+    Updates the existing dossier row in-place (no new version). The renderer
+    detects the approval metadata via revision_metadata['approval'] and
+    substitutes the classification banner with an approval stamp.
+    """
+    publisher = _get_publisher()
+    session = SessionLocal()
+    _search_id: int = 0
+    _user_id: int | None = None
+    try:
+        dossier = session.get(Dossier, dossier_id)
+        if dossier is None:
+            raise UnknownDossierError(f"dossier id={dossier_id} not found")
+
+        _search_id = dossier.search_id
+        _user_id = _requested_by_user_id(dossier)
+
+        excluded_evidence_ids, excluded_result_ids = get_revision_filters(dossier)
+        data = preparar_dados_para_relatorio(
+            session,
+            dossier.search_id,
+            excluded_evidence_ids=excluded_evidence_ids,
+            excluded_result_ids=excluded_result_ids,
+        )
+        # Pass approval metadata so the renderer can render the APROVADO stamp.
+        data["approval_metadata"] = (dossier.revision_metadata or {}).get("approval")
+        data["rag_dossie"] = _compile_rag_dossie_for_pdf(data)
+        pdf_bytes = render_dossier_pdf(data)
+
+        attach_generated_pdf_to_dossier(session, dossier=dossier, arquivo_bytes=pdf_bytes)
+        session.flush()
+        session.commit()
+
+        publish_event(
+            publisher,
+            event_type=EventType.DOSSIER_GENERATION_COMPLETED,
+            search_id=_search_id,
+            dossier_id=dossier.id,
+            user_id=_user_id,
+            details={
+                "classification": dossier.classification,
+                "size_bytes": dossier.size_bytes,
+                "sha256": dossier.sha256,
+                "phase": "approval_pdf_regenerated",
+            },
+        )
+        return {"dossier_id": dossier.id, "search_id": _search_id}
+
+    except Exception as exc:
+        session.rollback()
+        logger.exception("dossier_approval_regen_failed", dossier_id=dossier_id)
+        publish_event(
+            publisher,
+            event_type=EventType.DOSSIER_GENERATION_FAILED,
+            search_id=_search_id,
+            dossier_id=dossier_id,
+            user_id=_user_id or 0,
+            details={"error": str(exc)[:512], "type": type(exc).__name__},
+        )
+        raise
+    finally:
+        session.close()
+
+
 def _compile_rag_dossie_for_pdf(data: dict[str, Any]) -> dict[str, Any]:
     """Request the RAG dossier payload used by the PDF summary/RF06 sections."""
     search = data.get("search") or {}

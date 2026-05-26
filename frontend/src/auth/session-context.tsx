@@ -1,8 +1,8 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { getCurrentUser, logout as logoutRequest } from '../api/auth';
-import { clearTokens, setTokens } from '../api/token-store';
+import { clearTokens, setTokens, tokenStore } from '../api/token-store';
 import type { TokenPair } from '../api/types';
 import {
   SessionContext,
@@ -15,6 +15,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     user: null,
     tokens: null,
   });
+
+  useEffect(() => {
+    const { accessToken, refreshToken, tokenType, expiresIn } = tokenStore;
+    if (!accessToken || !refreshToken) return;
+    getCurrentUser()
+      .then(user => setState({
+        tokens: { accessToken, refreshToken, tokenType: tokenType ?? 'bearer', expiresIn: expiresIn ?? 0 },
+        user,
+      }))
+      .catch(() => clearTokens());
+  }, []); // runs once on mount to restore session from sessionStorage
 
   const signIn = useCallback(async (tokens: TokenPair) => {
     setTokens(tokens);

@@ -104,8 +104,8 @@ class ResultsNotReadyError(OrchestrationError):
 
 # Statuses for which :func:`get_search_results` is willing to return
 # data. ``running`` and ``dispatched`` are too early; ``failed`` means
-# nothing landed; ``completed`` and ``partial`` are the happy paths.
-_RESULTS_READY_STATUSES: frozenset[str] = frozenset({"completed", "partial"})
+# nothing landed; ``completed``, ``partial``, and ``approved`` are the happy paths.
+_RESULTS_READY_STATUSES: frozenset[str] = frozenset({"completed", "partial", "approved"})
 
 
 def start_search(
@@ -171,7 +171,7 @@ def start_search(
         if implicit_create:
             try:
                 with db.begin_nested():
-                    inquiry = Inquiry(code=canonical_inquiry)
+                    inquiry = Inquiry(code=canonical_inquiry, responsible_agent_id=user.id)
                     db.add(inquiry)
                     db.flush()
             except IntegrityError:
@@ -825,7 +825,55 @@ def maybe_mark_search_completed(
         user_id=search.created_by,
         details={"partial": False},
     )
+
+    # Auto-generate dossier with default RESTRICTED classification unless
+    # one already exists for this search.
+    _auto_generate_dossier(db, search.id, search.created_by, publisher)
+
     return True
+
+
+def _auto_generate_dossier(
+    db: Session,
+    search_id: int,
+    requested_by_user_id: int | None,
+    publisher: KafkaEventPublisher | None,
+) -> None:
+    """Dispatch dossier generation automatically after a search completes.
+
+    Skipped when a dossier already exists (idempotent) or when the
+    Celery dispatcher is unavailable (test / smoke-test environments).
+    """
+    if os.environ.get("ORCHESTRATION_DISPATCH_DISABLED") == "1":
+        return
+
+    from database.models import Dossier  # noqa: PLC0415
+
+    existing = db.query(Dossier).filter(
+        Dossier.search_id == search_id,
+        Dossier.is_latest_version.is_(True),
+    ).first()
+    if existing is not None:
+        return
+
+    try:
+        from src.queue.dossier_tasks import generate_dossier  # noqa: PLC0415
+    except ImportError:
+        return
+
+    publish_event(
+        publisher,
+        event_type=EventType.DOSSIER_GENERATION_STARTED,
+        search_id=search_id,
+        user_id=requested_by_user_id,
+        details={"classification": "RESTRICTED", "phase": "auto"},
+    )
+
+    def _dispatch(_session: Session) -> None:
+        generate_dossier.delay(search_id, requested_by_user_id or 0, "RESTRICTED")
+
+    from sqlalchemy import event  # noqa: PLC0415
+    event.listen(db, "after_commit", _dispatch, once=True)
 
 
 def get_search_status(

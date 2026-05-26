@@ -38,8 +38,10 @@ from database.models import Dossier, Search, User
 from src.audit import record_audit
 from src.auth.dependencies import get_db, require_role
 from src.dossier.schemas import (
+    ApproveDossierRequest,
     CreateDossierRequest,
     DossierAcceptedResponse,
+    DossierApproveResponse,
     DossierDetailResponse,
     DossierDownloadResponse,
     DossierListItemResponse,
@@ -54,6 +56,7 @@ from src.dossier.service import (
     InvalidDossierRevisionStateError,
     InvalidRevisionTargetsError,
     UnknownDossierError,
+    approve_dossier,
     can_view_dossier,
     get_dossier_detail,
     list_dossier_versions_for_search,
@@ -282,6 +285,81 @@ def revise_dossier_endpoint(
         revised_from_dossier_id=dossier_id,
         status_url=f"/api/dossiers/{search_id}/status",
         stream_url=f"/api/events/stream?search_id={search_id}",
+    )
+
+
+@router.post(
+    "/api/searches/{search_id}/dossiers/{dossier_id}/approve",
+    response_model=DossierApproveResponse,
+    status_code=status.HTTP_200_OK,
+)
+def approve_dossier_endpoint(
+    search_id: int,
+    dossier_id: int,
+    request: Request,
+    payload: ApproveDossierRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(_require_investigator),
+) -> DossierApproveResponse:
+    """Approve a dossier without creating a new revision.
+
+    Marks the dossier as approved in its revision_metadata, sets
+    search.status = 'approved', and enqueues PDF re-generation so the
+    downloaded PDF reflects the approval.
+    """
+    search = db.get(Search, search_id)
+    if search is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="search_not_found")
+
+    user_role = user.role.value if hasattr(user.role, "value") else user.role
+    creator_team_id: int | None = None
+    if search.created_by is not None:
+        creator = db.get(User, search.created_by)
+        creator_team_id = creator.team_id if creator is not None else None
+    if not can_view_dossier(
+        requester_role=user_role,
+        requester_id=user.id,
+        requester_team_id=user.team_id,
+        owner_id=search.created_by,
+        owner_team_id=creator_team_id,
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
+
+    try:
+        dossier, approved_at = approve_dossier(
+            db,
+            search_id=search_id,
+            dossier_id=dossier_id,
+            approved_by_user_id=user.id,
+            notes=payload.notes,
+        )
+    except UnknownDossierError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="dossier_not_found") from exc
+    except InvalidDossierRevisionStateError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    publisher = getattr(request.app.state, "kafka_publisher", None)
+    publish_event(
+        publisher,
+        event_type=EventType.DOSSIER_GENERATION_STARTED,
+        search_id=search_id,
+        dossier_id=dossier.id,
+        user_id=user.id,
+        details={"phase": "approval", "approved_at": approved_at},
+    )
+
+    # Re-generate the PDF so the downloaded file reflects the approval stamp.
+    def _dispatch_regen(_session: object) -> None:
+        from src.queue.dossier_tasks import regenerate_approved_dossier_pdf  # noqa: PLC0415
+
+        regenerate_approved_dossier_pdf.delay(dossier.id)
+
+    event.listen(db, "after_commit", _dispatch_regen, once=True)
+
+    return DossierApproveResponse(
+        search_id=search_id,
+        dossier_id=dossier.id,
+        approved_at=approved_at,
     )
 
 
@@ -520,9 +598,14 @@ def get_dossier_pdf_endpoint(
         },
     )
 
+    inquiry_number = payload.get("inquiry_number") if isinstance(payload, dict) else getattr(payload, "inquiry_number", None)
+    safe_inquiry = (inquiry_number or "").replace("/", "-").replace("\\", "-").strip("-") or f"dossier-{dossier_id}"
+    pdf_filename = f"dossie_{safe_inquiry}.pdf"
+
     download_url = gerar_url_download_dossier(
         storage_path,
         ttl_seconds=_DOWNLOAD_URL_TTL_SECONDS,
+        filename=pdf_filename,
     )
     if download_url is None:
         # head_object 404'd: row exists but the bytes are gone.

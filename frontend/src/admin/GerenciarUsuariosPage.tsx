@@ -22,6 +22,7 @@ import {
 } from '../design-system/components';
 import { formatDateTimePt } from '../dossiers/dossier-present';
 import '../dossiers/dossiers-pages.css';
+import { PasswordToggleIcon } from '../design-system/components/PasswordToggleIcon';
 import { useFilterQueryParams } from '../lib/useFilterQueryParams';
 
 const PAGE_SIZE = 20;
@@ -474,6 +475,7 @@ function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showCreatePassword, setShowCreatePassword] = useState(false);
   const [role, setRole] = useState<UserRole>('INVESTIGATOR');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -516,12 +518,23 @@ function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
           />
         </FormField>
         <FormField label="Senha inicial" htmlFor="modal-create-password">
-          <Input
-            id="modal-create-password"
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
+          <div className="auth-password-field">
+            <Input
+              id="modal-create-password"
+              type={showCreatePassword ? 'text' : 'password'}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+            <button
+              type="button"
+              className="auth-password-toggle"
+              onClick={() => setShowCreatePassword((v) => !v)}
+              aria-label={showCreatePassword ? 'Ocultar senha' : 'Mostrar senha'}
+              tabIndex={-1}
+            >
+              <PasswordToggleIcon visible={showCreatePassword} />
+            </button>
+          </div>
         </FormField>
         <FormField label="Perfil" htmlFor="modal-create-role">
           <select
@@ -647,6 +660,8 @@ function ResetPasswordModal({
 }: ResetPasswordModalProps) {
   const [newPassword, setNewPassword] = useState('');
   const [adminConfirmation, setAdminConfirmation] = useState('');
+  const [showNewPwd, setShowNewPwd] = useState(false);
+  const [showAdminPwd, setShowAdminPwd] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -674,24 +689,46 @@ function ResetPasswordModal({
           label="Nova senha do alvo"
           htmlFor="modal-reset-new-password"
         >
-          <Input
-            id="modal-reset-new-password"
-            type="password"
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-          />
+          <div className="auth-password-field">
+            <Input
+              id="modal-reset-new-password"
+              type={showNewPwd ? 'text' : 'password'}
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+            />
+            <button
+              type="button"
+              className="auth-password-toggle"
+              onClick={() => setShowNewPwd((v) => !v)}
+              aria-label={showNewPwd ? 'Ocultar senha' : 'Mostrar senha'}
+              tabIndex={-1}
+            >
+              <PasswordToggleIcon visible={showNewPwd} />
+            </button>
+          </div>
         </FormField>
         <FormField
           label="Sua senha de administrador (confirmação)"
           htmlFor="modal-reset-admin-confirmation"
           helperText="Necessária para confirmar que é você executando a ação."
         >
-          <Input
-            id="modal-reset-admin-confirmation"
-            type="password"
-            value={adminConfirmation}
-            onChange={(event) => setAdminConfirmation(event.target.value)}
-          />
+          <div className="auth-password-field">
+            <Input
+              id="modal-reset-admin-confirmation"
+              type={showAdminPwd ? 'text' : 'password'}
+              value={adminConfirmation}
+              onChange={(event) => setAdminConfirmation(event.target.value)}
+            />
+            <button
+              type="button"
+              className="auth-password-toggle"
+              onClick={() => setShowAdminPwd((v) => !v)}
+              aria-label={showAdminPwd ? 'Ocultar senha' : 'Mostrar senha'}
+              tabIndex={-1}
+            >
+              <PasswordToggleIcon visible={showAdminPwd} />
+            </button>
+          </div>
         </FormField>
         {error ? (
           <Alert tone="error" title="Erro">

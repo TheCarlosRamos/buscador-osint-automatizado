@@ -57,7 +57,7 @@ _HEALTH_BROKEN = "BROKEN"
 # Don't transition health_status until we have enough samples to trust the
 # rate — a single failure on attempt #1 would otherwise flag a brand-new
 # source as BROKEN.
-_MIN_SAMPLES = 5
+_MIN_SAMPLES = 2
 _BROKEN_RATE = 0.20
 _DEGRADED_RATE = 0.50
 # Issue #23: literal "3 consecutive failures → BROKEN" trip count. Bypasses

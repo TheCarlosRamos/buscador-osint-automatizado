@@ -338,21 +338,6 @@ export function SearchProgressPage() {
     setState((prev) => ({ ...prev, dossierState: 'pending' }));
   }
 
-  function handleDossierStatusRefreshed(status: DossierLifecycleStatusResponse) {
-    setState((prev) => ({
-      ...prev,
-      dossier: status,
-      dossierState:
-        status.state === 'final'
-          ? 'final'
-          : status.state === 'draft'
-            ? 'draft'
-            : status.state === 'pending'
-              ? 'pending'
-              : prev.dossierState,
-    }));
-  }
-
   if (validSearchId === null) {
     return (
       <main className="dossiers-shell">
@@ -376,6 +361,7 @@ export function SearchProgressPage() {
     running: 'Em execução',
     dispatched: 'Despachada',
     completed: 'Concluída',
+    approved: 'Concluída',
     partial: 'Concluída (parcial)',
     failed: 'Falhou',
   };
@@ -456,7 +442,6 @@ export function SearchProgressPage() {
           state={state.dossierState}
           dossier={state.dossier}
           onGenerationStarted={handleDossierStarted}
-          onStatusRefreshed={handleDossierStatusRefreshed}
         />
       ) : null}
     </main>

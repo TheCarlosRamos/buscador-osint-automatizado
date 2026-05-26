@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { listInquiries } from '../api/inquiries';
-import type { InquiryListResponse, InquiryStatus } from '../api/types';
+import type { InquiryListResponse } from '../api/types';
 import {
   Alert,
   Button,
@@ -20,55 +20,20 @@ interface InquiryFilters extends Record<string, string | undefined> {
   date_from?: string;
   date_to?: string;
   code?: string;
-  status?: string;
 }
 
 const defaultFilters: InquiryFilters = {
   date_from: undefined,
   date_to: undefined,
   code: undefined,
-  status: undefined,
 };
 
 const defaultDraft = {
   dateFrom: '',
   dateTo: '',
   code: '',
-  status: '' as InquiryStatus | '',
 };
 
-function inquiryStatusLabel(status: InquiryStatus): string {
-  switch (status) {
-    case 'open':
-      return 'Aberto';
-    case 'closed':
-      return 'Fechado';
-    case 'suspended':
-      return 'Suspenso';
-    default: {
-      const exhaustive: never = status;
-      return exhaustive;
-    }
-  }
-}
-
-function statusBadgeClass(status: InquiryStatus): string {
-  // Reuses the dossier-status palette so the look is consistent across
-  // list pages: open → in-progress hue, closed → completed (green),
-  // suspended → failed (red).
-  switch (status) {
-    case 'open':
-      return 'dossiers-status dossiers-status--in_progress';
-    case 'closed':
-      return 'dossiers-status dossiers-status--completed';
-    case 'suspended':
-      return 'dossiers-status dossiers-status--failed';
-    default: {
-      const exhaustive: never = status;
-      return exhaustive;
-    }
-  }
-}
 
 function formatDeadline(iso: string | null): string {
   if (!iso) {
@@ -94,7 +59,6 @@ export function InqueritosListPage() {
     dateFrom: filters.date_from ?? '',
     dateTo: filters.date_to ?? '',
     code: filters.code ?? '',
-    status: (filters.status ?? '') as InquiryStatus | '',
   }));
   const [data, setData] = useState<InquiryListResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -114,7 +78,6 @@ export function InqueritosListPage() {
           dateFrom: filters.date_from,
           dateTo: filters.date_to,
           code: filters.code,
-          status: (filters.status ?? '') as InquiryStatus | '',
         });
         if (!cancelled) {
           setData(response);
@@ -143,7 +106,6 @@ export function InqueritosListPage() {
     filters.date_from,
     filters.date_to,
     filters.code,
-    filters.status,
   ]);
 
   function handleApplyFilters() {
@@ -151,7 +113,6 @@ export function InqueritosListPage() {
       date_from: draft.dateFrom.trim() || undefined,
       date_to: draft.dateTo.trim() || undefined,
       code: draft.code.trim() || undefined,
-      status: draft.status || undefined,
     });
   }
 
@@ -163,7 +124,7 @@ export function InqueritosListPage() {
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const activeFilters = Boolean(
-    filters.date_from || filters.date_to || filters.code || filters.status,
+    filters.date_from || filters.date_to || filters.code,
   );
   const emptyBecauseFilters = total === 0 && activeFilters;
   const emptyCatalog = total === 0 && !activeFilters;
@@ -214,24 +175,6 @@ export function InqueritosListPage() {
                 placeholder="Ex.: 0001-2026"
                 mono
               />
-            </FormField>
-            <FormField label="Status" htmlFor="filter-inquiry-status">
-              <select
-                id="filter-inquiry-status"
-                className="dossiers-select"
-                value={draft.status}
-                onChange={(event) =>
-                  setDraft((d) => ({
-                    ...d,
-                    status: event.target.value as InquiryStatus | '',
-                  }))
-                }
-              >
-                <option value="">Todos</option>
-                <option value="open">Aberto</option>
-                <option value="closed">Fechado</option>
-                <option value="suspended">Suspenso</option>
-              </select>
             </FormField>
             <FormField label="Ordenar por data" htmlFor="filter-inquiry-sort">
               <select
@@ -306,7 +249,6 @@ export function InqueritosListPage() {
                   <tr>
                     <th scope="col">Criado em</th>
                     <th scope="col">Inquérito</th>
-                    <th scope="col">Status</th>
                     <th scope="col">Agente responsável</th>
                     <th scope="col">Prazo</th>
                     <th scope="col">Buscas</th>
@@ -318,11 +260,6 @@ export function InqueritosListPage() {
                     <tr key={row.id}>
                       <td>{formatDateTimePt(row.createdAt)}</td>
                       <td className="dossiers-table__mono">{row.code}</td>
-                      <td>
-                        <span className={statusBadgeClass(row.status)}>
-                          {inquiryStatusLabel(row.status)}
-                        </span>
-                      </td>
                       <td>{row.responsibleAgentName ?? '—'}</td>
                       <td>{formatDeadline(row.deadline)}</td>
                       <td>{row.linkedSearchCount}</td>

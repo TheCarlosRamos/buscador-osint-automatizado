@@ -223,6 +223,56 @@
   color: var(--color-status-success);
 }
 
+.dossiers-status--approved {
+  background-color: #d1fae5;
+  border: 1px solid #059669;
+  color: #065f46;
+}
+
+.dossier-approved-badge {
+  align-items: center;
+  border: 1px solid #059669;
+  border-radius: var(--radius-md);
+  color: #059669;
+  display: inline-flex;
+  font-family: var(--font-body);
+  font-size: 16px;
+  font-weight: 600;
+  height: 44px;
+  justify-content: center;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  padding: 0 var(--space-6);
+  white-space: nowrap;
+}
+
+.dossiers-approve-inline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+}
+
+.dossiers-approve-inline label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.dossiers-approve-inline textarea {
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  resize: vertical;
+  min-height: 60px;
+}
+
 .dossiers-status--in_progress {
   background-color: var(--color-status-warning-bg);
   border: 1px solid var(--color-status-warning);

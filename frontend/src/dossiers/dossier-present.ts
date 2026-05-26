@@ -13,12 +13,16 @@ export function dossierStatusLabel(status: DossierStatus): string {
   switch (status) {
     case 'completed':
       return 'Concluído';
+    case 'approved':
+      return 'Aprovado';
     case 'in_progress':
       return 'Em andamento';
     case 'failed':
       return 'Falhou';
-    default:
-      return status;
+    default: {
+      const exhaustive: never = status;
+      return exhaustive;
+    }
   }
 }
 

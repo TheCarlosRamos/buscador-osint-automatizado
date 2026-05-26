@@ -232,3 +232,46 @@
   border-color: var(--color-status-info);
   color: var(--color-status-info);
 }
+
+
+/* ====================== Password Field ====================== */
+.auth-password-field {
+  display: flex;
+  align-items: stretch;
+  position: relative;
+}
+
+.auth-password-field .ds-input {
+  flex: 1;
+  padding-right: 44px;
+}
+
+.auth-password-toggle {
+  background: none;
+  border: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: 16px;
+  padding: 0 12px;
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.auth-password-toggle:hover {
+  color: var(--color-brand-gold);
+}
+
+/* ====================== Date Input ====================== */
+input[type="date"].ds-input::-webkit-calendar-picker-indicator {
+  filter: invert(75%) sepia(50%) saturate(400%) hue-rotate(10deg) brightness(95%);
+  cursor: pointer;
+}
+
+input[type="date"].ds-input::-webkit-inner-spin-button {
+  display: none;
+}

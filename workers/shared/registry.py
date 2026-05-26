@@ -24,6 +24,17 @@ logger = structlog.get_logger(__name__)
 _REGISTRY: dict[str, type[BaseScraper]] = {}
 
 
+def _stub_scraper_enabled() -> bool:
+    """``True`` when ``ENABLE_STUB_SCRAPER=1`` (or ``true``).
+
+    The stub scraper generates synthetic deterministic evidence for CI / local
+    development only. It must never run in production because it pollutes
+    dossiers with fake results. Guard both ``list_active_plugins`` and
+    ``select_for_query`` so it can't slip through either path.
+    """
+    return os.environ.get("ENABLE_STUB_SCRAPER", "").strip().lower() in ("1", "true")
+
+
 def _residential_proxy_enabled() -> bool:
     """``True`` when ``RESIDENTIAL_PROXY_ENABLED`` is set to a truthy value.
 
@@ -124,12 +135,14 @@ def select_for_query(
     — see :func:`_residential_proxy_enabled` and #198.
     """
     residential_ok = _residential_proxy_enabled()
+    stub_ok = _stub_scraper_enabled()
     return [
         cls
-        for cls in _REGISTRY.values()
+        for name, cls in _REGISTRY.items()
         if cls.can_handle(intent_type)
         and cls.role_satisfied_by(caller_role)
         and (residential_ok or not cls.requires_residential_proxy)
+        and (stub_ok or name != "stub")
     ]
 
 
@@ -149,7 +162,13 @@ def list_active_plugins() -> dict[str, type[BaseScraper]]:
     var flips after #198 lands.
     """
     residential_ok = _residential_proxy_enabled()
-    return {name: cls for name, cls in _REGISTRY.items() if residential_ok or not cls.requires_residential_proxy}
+    stub_ok = _stub_scraper_enabled()
+    return {
+        name: cls
+        for name, cls in _REGISTRY.items()
+        if (residential_ok or not cls.requires_residential_proxy)
+        and (stub_ok or name != "stub")
+    }
 
 
 def _reset_for_tests() -> None:

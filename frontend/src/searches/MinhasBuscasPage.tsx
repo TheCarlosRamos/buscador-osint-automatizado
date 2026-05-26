@@ -44,6 +44,7 @@ function searchStatusLabel(status: SearchStatus): string {
     case 'dispatched':
       return 'Despachada';
     case 'completed':
+    case 'approved':
       return 'Concluída';
     case 'partial':
       return 'Parcial';
@@ -62,6 +63,7 @@ function statusBadgeClass(status: SearchStatus): string {
   // map to the in_progress hue.
   switch (status) {
     case 'completed':
+    case 'approved':
       return 'dossiers-status dossiers-status--completed';
     case 'failed':
       return 'dossiers-status dossiers-status--failed';
@@ -191,9 +193,18 @@ export function MinhasBuscasPage() {
                 id="filter-search-date-from"
                 type="date"
                 value={draft.dateFrom}
-                onChange={(event) =>
-                  setDraft((d) => ({ ...d, dateFrom: event.target.value }))
-                }
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setDraft((d) => ({ ...d, dateFrom: val }));
+                  if (val) {
+                    queryState.setFilters({
+                      date_from: val,
+                      date_to: draft.dateTo.trim() || undefined,
+                      inquiry_number: draft.inquiryNumber.trim() || undefined,
+                      status: draft.status || undefined,
+                    });
+                  }
+                }}
               />
             </FormField>
             <FormField label="Data final" htmlFor="filter-search-date-to">
@@ -201,9 +212,18 @@ export function MinhasBuscasPage() {
                 id="filter-search-date-to"
                 type="date"
                 value={draft.dateTo}
-                onChange={(event) =>
-                  setDraft((d) => ({ ...d, dateTo: event.target.value }))
-                }
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setDraft((d) => ({ ...d, dateTo: val }));
+                  if (val) {
+                    queryState.setFilters({
+                      date_from: draft.dateFrom.trim() || undefined,
+                      date_to: val,
+                      inquiry_number: draft.inquiryNumber.trim() || undefined,
+                      status: draft.status || undefined,
+                    });
+                  }
+                }}
               />
             </FormField>
             <FormField

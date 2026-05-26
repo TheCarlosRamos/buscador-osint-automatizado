@@ -85,6 +85,8 @@ class DODFScraper(BaseScraper):
                 continue
             if not ("dodf" in href.lower() or "materia" in href.lower()):
                 continue
+            if q.lower() not in title.lower():
+                continue
             full_url = href if href.startswith("http") else f"https://www.dodf.df.gov.br{href}"
             if full_url in seen:
                 continue

@@ -83,7 +83,7 @@ function buildTargetGroups(detail: DossierDetail): RevisionGroup[] {
   groups.push({
     id: 'person-unassigned',
     title: 'Sem pessoa vinculada',
-    subtitle: 'Itens preservados no dossie sem atribuicao direta a uma entidade.',
+    subtitle: 'Itens preservados no dossiê sem atribuição direta a uma entidade.',
     evidenceItems: detail.evidenceItems.filter((item) =>
       belongsToPerson(item.personIds, null),
     ),
@@ -180,7 +180,7 @@ export function DossierRevisionModal({
           type="button"
           className="revision-evidence__preview"
           onClick={() => setLightboxEvidence(item)}
-          aria-label={`Ampliar evidencia ${item.title}`}
+          aria-label={`Ampliar evidência ${item.title}`}
         >
           {item.previewUrl ? (
             <img src={item.previewUrl} alt={`Miniatura de ${item.title}`} />
@@ -259,7 +259,7 @@ export function DossierRevisionModal({
               setExpandedResultIds((current) => toggleId(current, item.id))
             }
           >
-            {expanded ? 'Ocultar dados tecnicos' : 'Ver dados tecnicos'}
+            {expanded ? 'Ocultar dados técnicos' : 'Ver dados técnicos'}
           </Button>
           <Button
             type="button"
@@ -293,10 +293,10 @@ export function DossierRevisionModal({
         <header className="admin-modal__header revision-modal__header">
           <div>
             <h2 id="revision-modal-title" className="admin-modal__title">
-              Revisar dossie
+              Revisar Dossiê
             </h2>
             <p className="revision-modal__subtitle">
-              {totalItems} itens disponiveis para avaliacao
+              {totalItems} itens disponíveis para avaliação
             </p>
           </div>
           <Button type="button" variant="ghost" size="sm" onClick={onClose}>
@@ -325,16 +325,16 @@ export function DossierRevisionModal({
 
         <div className="admin-modal__body revision-modal__body">
           {error ? (
-            <Alert tone="error" title="Erro ao solicitar revisao">
+            <Alert tone="error" title="Erro ao solicitar revisão">
               {error}
             </Alert>
           ) : null}
 
           {groups.length === 0 ? (
             <div className="dossiers-empty">
-              <h3 className="dossiers-empty__title">Nenhum item revisavel</h3>
+              <h3 className="dossiers-empty__title">Nenhum item revisável</h3>
               <p className="dossiers-empty__body">
-                Este dossie nao possui evidencias ou resultados disponiveis na
+                Este dossiê não possui evidências ou resultados disponíveis na
                 resposta atual da API.
               </p>
             </div>
@@ -345,7 +345,7 @@ export function DossierRevisionModal({
               <summary>
                 <span>{group.title}</span>
                 <small>
-                  {group.evidenceItems.length} evidencias ·{' '}
+                  {group.evidenceItems.length} evidências ·{' '}
                   {group.collectionResults.length} resultados
                 </small>
               </summary>
@@ -354,7 +354,7 @@ export function DossierRevisionModal({
               ) : null}
               {group.evidenceItems.length > 0 ? (
                 <div className="revision-section">
-                  <h3>Evidencias</h3>
+                  <h3>Evidências</h3>
                   <div className="revision-evidence-grid">
                     {group.evidenceItems.map(renderEvidence)}
                   </div>
@@ -376,22 +376,22 @@ export function DossierRevisionModal({
           <p>
             <strong>{selectedCount}</strong>{' '}
             {selectedCount === 1
-              ? 'item selecionado para remocao'
-              : 'itens selecionados para remocao'}
+              ? 'item selecionado para remoção'
+              : 'itens selecionados para remoção'}
           </p>
           <label className="revision-justification" htmlFor="revision-justification">
-            Justificativa da Revisao
+            Justificativa da Revisão
             <textarea
               id="revision-justification"
               value={justification}
               onChange={(event) => setJustification(event.target.value)}
               required
               rows={3}
-              placeholder="Ex: Remocao de resultados fora de escopo."
+              placeholder="Ex: Remoção de resultados fora de escopo."
             />
           </label>
           <Button type="submit" variant="gold" loading={submitting} disabled={!canConfirm}>
-            Confirmar Revisao
+            Confirmar Revisão
           </Button>
         </footer>
       </form>

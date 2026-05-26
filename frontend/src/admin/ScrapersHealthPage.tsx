@@ -6,6 +6,8 @@ import type {
   ScraperHealthListResponse,
   ScraperHealthStatus,
 } from '../api/types';
+
+const MIN_SAMPLES = 2;
 import { Alert, Button, Card } from '../design-system/components';
 import { formatDateTimePt } from '../dossiers/dossier-present';
 import '../dossiers/dossiers-pages.css';
@@ -14,8 +16,8 @@ import { ScrapersHistoryModal } from './ScrapersHistoryModal';
 
 const REFRESH_INTERVAL_MS = 30_000;
 
-function statusLabel(status: ScraperHealthStatus): string {
-  switch (status) {
+function statusLabel(item: ScraperHealthItem): string {
+  switch (item.status) {
     case 'ACTIVE':
       return 'Ativo';
     case 'DEGRADED':
@@ -23,9 +25,9 @@ function statusLabel(status: ScraperHealthStatus): string {
     case 'BROKEN':
       return 'Quebrado';
     case 'UNKNOWN':
-      return 'Desconhecido';
+      return `Aguardando (${item.totalAttempts}/${MIN_SAMPLES} amostras)`;
     default: {
-      const exhaustive: never = status;
+      const exhaustive: never = item.status;
       return exhaustive;
     }
   }
@@ -215,7 +217,7 @@ function ScraperHealthCard({ item, onShowHistory }: ScraperHealthCardProps) {
       <header className="scrapers-card__head">
         <h2 className="scrapers-card__title">{item.name}</h2>
         <span className={statusBadgeClass(item.status)}>
-          {statusLabel(item.status)}
+          {statusLabel(item)}
         </span>
       </header>
       <dl className="scrapers-card__metrics">

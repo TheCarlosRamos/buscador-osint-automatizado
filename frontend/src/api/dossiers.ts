@@ -453,6 +453,7 @@ function mapRealDetail(data: BackendDossierDetail): DossierDetail {
     inquiryNumber: data.inquiry_number,
     searchTerms: data.search_terms,
     status: data.status,
+    sha256: data.sha256 || undefined,
     createdByAgentName: data.created_by_agent_name,
     isLatestVersion: data.is_latest_version ?? true,
     versionNumber: data.version_number ?? undefined,
@@ -831,6 +832,27 @@ export async function reviseDossier(
     revisedFromDossierId: String(response.data.revised_from_dossier_id),
     statusUrl: response.data.status_url,
     streamUrl: response.data.stream_url,
+  };
+}
+
+export async function approveDossier(
+  searchId: number,
+  dossierId: string,
+  notes: string,
+): Promise<{ searchId: number; dossierId: string; approvedAt: string }> {
+  if (apiRuntime.useMockApi) {
+    await mockDelay();
+    return { searchId, dossierId, approvedAt: new Date().toISOString() };
+  }
+  const response = await apiClient.post<{
+    search_id: number;
+    dossier_id: number;
+    approved_at: string;
+  }>(`/searches/${searchId}/dossiers/${dossierId}/approve`, { notes });
+  return {
+    searchId: response.data.search_id,
+    dossierId: String(response.data.dossier_id),
+    approvedAt: response.data.approved_at,
   };
 }
 

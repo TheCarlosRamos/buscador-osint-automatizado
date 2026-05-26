@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { listInquiries } from '../../api/inquiries';
 
 import '../searches-pages.css';
 
@@ -80,6 +81,24 @@ export function SearchForm({
   const [touched, setTouched] = useState<
     Partial<Record<keyof SearchFormState, boolean>>
   >({});
+  const [inquirySuggestions, setInquirySuggestions] = useState<string[]>([]);
+  const [showInquiryDropdown, setShowInquiryDropdown] = useState(false);
+
+  function generateInquiryNumber(): string {
+    const now = new Date();
+    const year = now.getFullYear();
+    const seq = String(Math.floor(Math.random() * 9000) + 1000);
+    const court = String(Math.floor(Math.random() * 9000) + 1000);
+    const unit = String(Math.floor(Math.random() * 90000) + 10000);
+    const verifier = String(Math.floor(Math.random() * 9000) + 1000);
+    return `${seq}-${year}.${court}.${unit}.${verifier}`;
+  }
+
+  useEffect(() => {
+    listInquiries({ page: 1, pageSize: 50, sortDirection: 'desc' })
+      .then((res) => setInquirySuggestions(res.items.map((i) => i.code)))
+      .catch(() => {}); // suggestions are best-effort
+  }, []);
 
   function handleField<K extends keyof SearchFormState>(key: K, value: string) {
     setValues((prev) => ({ ...prev, [key]: value }));
@@ -218,16 +237,61 @@ export function SearchForm({
             error={touched.inquiryNumber ? errors.inquiryNumber : undefined}
             helperText="Formato: XXXX-YYYY.ZZZZ.WWWWW.UUUU · será registrado automaticamente se for novo"
           >
-            <Input
-              id="search-form-inquiry"
-              value={values.inquiryNumber}
-              onChange={(e) => handleField('inquiryNumber', e.target.value)}
-              onBlur={() => handleBlur('inquiryNumber')}
-              placeholder="0000-0000.0000.00000.0000"
-              mono
-              invalid={Boolean(touched.inquiryNumber && errors.inquiryNumber)}
-              required
-            />
+            <div className="search-form__inquiry-row">
+              <Input
+                id="search-form-inquiry"
+                value={values.inquiryNumber}
+                onChange={(e) => handleField('inquiryNumber', e.target.value)}
+                onBlur={() => handleBlur('inquiryNumber')}
+                placeholder="0000-0000.0000.00000.0000"
+                mono
+                invalid={Boolean(touched.inquiryNumber && errors.inquiryNumber)}
+                required
+              />
+              <button
+                type="button"
+                className="search-form__inquiry-trigger"
+                onClick={() => handleField('inquiryNumber', generateInquiryNumber())}
+                title="Gerar número automaticamente"
+                aria-label="Gerar número de inquérito automaticamente"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" height="18" width="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
+                </svg>
+              </button>
+              {inquirySuggestions.length > 0 ? (
+                <div className="search-form__inquiry-picker">
+                  <button
+                    type="button"
+                    className="search-form__inquiry-trigger"
+                    onClick={() => setShowInquiryDropdown((v) => !v)}
+                    aria-label="Selecionar inquérito existente"
+                    title="Inquéritos existentes"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" height="18" width="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/>
+                    </svg>
+                  </button>
+                  {showInquiryDropdown ? (
+                    <ul className="search-form__inquiry-dropdown">
+                      {inquirySuggestions.map((code) => (
+                        <li key={code}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleField('inquiryNumber', code);
+                              setShowInquiryDropdown(false);
+                            }}
+                          >
+                            {code}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </FormField>
         </fieldset>
 

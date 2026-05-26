@@ -110,7 +110,7 @@ describe('DossiersListPage', () => {
     // are unambiguous in the mock history.
     await waitFor(() => expect(listDossiers).toHaveBeenCalledTimes(1));
 
-    const inquiryInput = screen.getByLabelText('Numero do inquerito');
+    const inquiryInput = screen.getByLabelText('Número do inquérito');
     await userEvent.type(inquiryInput, 'INQ-1200');
 
     const textInput = screen.getByLabelText(/Busca textual/);
@@ -139,7 +139,7 @@ describe('DossiersListPage', () => {
     renderListPage();
     await waitFor(() => expect(listDossiers).toHaveBeenCalledTimes(1));
 
-    const inquiryInput = screen.getByLabelText('Numero do inquerito');
+    const inquiryInput = screen.getByLabelText('Número do inquérito');
     await userEvent.type(inquiryInput, 'INQ-1200');
     await userEvent.click(
       screen.getByRole('button', { name: 'Aplicar filtros' }),
@@ -156,7 +156,7 @@ describe('DossiersListPage', () => {
     expect(cleared.inquiryNumber).toBeUndefined();
     expect(cleared.status).toBe('');
     expect(
-      (screen.getByLabelText('Numero do inquerito') as HTMLInputElement).value,
+      (screen.getByLabelText('Número do inquérito') as HTMLInputElement).value,
     ).toBe('');
   });
 
@@ -167,11 +167,11 @@ describe('DossiersListPage', () => {
     // to the "no results for these filters" state.
     renderListPage();
     await waitFor(() => expect(listDossiers).toHaveBeenCalledTimes(1));
-    expect(screen.getByText('Ainda nao ha dossiês')).toBeInTheDocument();
+    expect(screen.getByText('Ainda não há dossiês')).toBeInTheDocument();
 
     vi.mocked(listDossiers).mockResolvedValueOnce(makeResponse([]));
     await userEvent.type(
-      screen.getByLabelText('Numero do inquerito'),
+      screen.getByLabelText('Número do inquérito'),
       'NOMATCH',
     );
     await userEvent.click(
@@ -200,7 +200,7 @@ describe('DossiersListPage', () => {
     );
 
     const prev = screen.getByRole('button', { name: 'Anterior' });
-    const next = screen.getByRole('button', { name: 'Proxima' });
+    const next = screen.getByRole('button', { name: 'Próxima' });
     expect(prev).toBeDisabled();
     expect(next).not.toBeDisabled();
 
@@ -216,7 +216,7 @@ describe('DossiersListPage', () => {
     );
 
     expect(screen.getByRole('button', { name: 'Anterior' })).not.toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Proxima' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Próxima' })).toBeDisabled();
   });
 
   it('hydrates form draft and query from URL search params on mount (#186)', async () => {
@@ -235,7 +235,7 @@ describe('DossiersListPage', () => {
     expect(firstCall.page).toBe(2);
 
     expect(
-      (screen.getByLabelText('Numero do inquerito') as HTMLInputElement).value,
+      (screen.getByLabelText('Número do inquérito') as HTMLInputElement).value,
     ).toBe('PCDF/2026/INQ-1200');
     expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe(
       'completed',

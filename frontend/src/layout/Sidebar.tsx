@@ -60,7 +60,7 @@ export function Sidebar() {
             <li key={item.to}>
               <NavLink
                 to={item.to}
-                end={item.to === '/'}
+                end
                 className={({ isActive }) =>
                   isActive
                     ? 'app-sidebar__link app-sidebar__link--active'

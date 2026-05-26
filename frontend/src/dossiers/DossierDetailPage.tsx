@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import {
+  approveDossier,
   getDossierById,
   getDossierDownloadUrl,
   getDossierVersionHistory,
@@ -41,7 +42,7 @@ function triggerMockPdfDownload(
     '',
     'Dossier simulado para desenvolvimento local.',
     `Identificador interno: ${detail.id}`,
-    `Inquerito: ${detail.inquiryNumber}`,
+    `Inquérito: ${detail.inquiryNumber}`,
     `Gerado em: ${detail.createdAt}`,
     '',
     'Substitua este arquivo pelo PDF oficial quando o pipeline de geracao estiver integrado ao MinIO.',
@@ -66,6 +67,8 @@ function statusBadgeClass(status: DossierDetail['status']): string {
   switch (status) {
     case 'completed':
       return 'dossiers-status dossiers-status--completed';
+    case 'approved':
+      return 'dossiers-status dossiers-status--approved';
     case 'in_progress':
       return 'dossiers-status dossiers-status--in_progress';
     case 'failed':
@@ -101,7 +104,7 @@ function versionBadgeClass(item: DossierVersionHistoryItem): string {
 }
 
 function versionBadgeLabel(item: DossierVersionHistoryItem): string {
-  return item.isLatestVersion ? 'Versao Atual' : 'Versao Substituida / Antiga';
+  return item.isLatestVersion ? 'Versão Atual' : 'Versão Substituída / Antiga';
 }
 
 export function DossierDetailPage() {
@@ -128,6 +131,11 @@ export function DossierDetailPage() {
   const [revisionError, setRevisionError] = useState<string | null>(null);
   const [revisionSuccess, setRevisionSuccess] =
     useState<DossierRevisionAcceptedResponse | null>(null);
+  const [approveOpen, setApproveOpen] = useState(false);
+  const [approveNotes, setApproveNotes] = useState('');
+  const [approveSubmitting, setApproveSubmitting] = useState(false);
+  const [approveError, setApproveError] = useState<string | null>(null);
+  const [pdfRegenerating, setPdfRegenerating] = useState(false);
 
   async function handleDownloadClick(
     dossierIdToDownload: string,
@@ -147,12 +155,10 @@ export function DossierDetailPage() {
     setDownloadingDossierId(dossierIdToDownload);
     try {
       const { downloadUrl } = await getDossierDownloadUrl(dossierIdToDownload);
-      // Browser navigates to the presigned URL — bytes flow MinIO → browser
-      // without crossing FastAPI (issue #154's "no PDF bytes through FastAPI"
-      // AC). ``window.location.assign`` is preferred over a synthetic anchor
-      // because the URL is fully signed; the browser's native handling
-      // respects ``Content-Disposition: attachment`` from MinIO.
-      window.location.assign(downloadUrl);
+      // Open in a new tab so the user stays on the dossier page.
+      // MinIO's Content-Disposition: attachment triggers the browser download
+      // automatically; the new tab closes immediately after the response.
+      window.open(downloadUrl, '_blank', 'noopener,noreferrer');
     } catch (caught) {
       if (caught instanceof DossierDownloadGoneError) {
         setDownloadError(
@@ -201,7 +207,7 @@ export function DossierDetailPage() {
           return;
         }
         setError(
-          'Nao foi possivel carregar este dossier. Atualize a pagina ou volte para a lista.',
+          'Não foi possível carregar este dossiê. Atualize a página ou volte para a lista.',
         );
         setDetail(null);
       }
@@ -229,7 +235,7 @@ export function DossierDetailPage() {
       } catch {
         if (!cancelled) {
           setHistoryError(
-            'Nao foi possivel carregar o historico de versoes.',
+            'Não foi possível carregar o histórico de versões.',
           );
           setVersionHistory([]);
         }
@@ -268,10 +274,42 @@ export function DossierDetailPage() {
       setVersionHistory(items);
     } catch {
       setRevisionError(
-        'Nao foi possivel solicitar a revisao. Confira os itens e tente novamente.',
+        'Não foi possível solicitar a revisão. Confira os itens e tente novamente.',
       );
     } finally {
       setRevisionSubmitting(false);
+    }
+  }
+
+  async function handleConfirmApprove(): Promise<void> {
+    if (!detail) return;
+    setApproveSubmitting(true);
+    setApproveError(null);
+    const originalSha = detail.sha256;
+    try {
+      await approveDossier(detail.searchId, detail.id, approveNotes);
+      setApproveOpen(false);
+      setApproveNotes('');
+      const updated = await getDossierById(detail.id);
+      setDetail(updated);
+      // Block download while the approved PDF is being regenerated.
+      // Poll until sha256 changes (new PDF written) or 2 min timeout.
+      setPdfRegenerating(true);
+      const deadline = Date.now() + 120_000;
+      const poll = setInterval(() => {
+        void getDossierById(detail.id).then((latest) => {
+          if (!latest) return;
+          setDetail(latest);
+          if (latest.sha256 !== originalSha || Date.now() > deadline) {
+            clearInterval(poll);
+            setPdfRegenerating(false);
+          }
+        });
+      }, 4000);
+    } catch {
+      setApproveError('Não foi possível aprovar o dossiê. Tente novamente.');
+    } finally {
+      setApproveSubmitting(false);
     }
   }
 
@@ -280,10 +318,10 @@ export function DossierDetailPage() {
 
   return (
     <main className="dossiers-shell">
-      <nav className="dossiers-nav" aria-label="Navegacao do dossier">
+      <nav className="dossiers-nav" aria-label="Navegação do dossiê">
         <div className="dossiers-nav__brand">
           <p className="dossiers-nav__eyebrow">Difraudes · CORF / PCDF</p>
-          <h1 className="dossiers-nav__title">Detalhe do dossier</h1>
+          <h1 className="dossiers-nav__title">Detalhe do dossiê</h1>
         </div>
         <div className="dossiers-nav__actions">
           <Link className="dossiers-nav__link" to="/dossiers">
@@ -303,7 +341,7 @@ export function DossierDetailPage() {
 
       {loading ? (
         <Card>
-          <p className="dossiers-loading-line">Carregando dossier...</p>
+          <p className="dossiers-loading-line">Carregando dossiê...</p>
         </Card>
       ) : null}
 
@@ -325,9 +363,9 @@ export function DossierDetailPage() {
       {!loading && resolvedDetail === null && error === null && !forbidden ? (
         <Card>
           <div className="dossiers-empty">
-            <h2 className="dossiers-empty__title">Dossier nao encontrado</h2>
+            <h2 className="dossiers-empty__title">Dossiê não encontrado</h2>
             <p className="dossiers-empty__body">
-              Verifique se o identificador esta correto ou retorne para a lista
+              Verifique se o identificador está correto ou retorne para a lista
               para escolher outro registro.
             </p>
             <Link className="dossiers-nav__link" to="/dossiers">
@@ -347,7 +385,7 @@ export function DossierDetailPage() {
                   <dd>{formatDateTimePt(resolvedDetail.createdAt)}</dd>
                 </div>
                 <div>
-                  <dt>Inquerito</dt>
+                  <dt>Inquérito</dt>
                   <dd className="dossiers-table__mono">
                     {resolvedDetail.inquiryNumber}
                   </dd>
@@ -357,7 +395,7 @@ export function DossierDetailPage() {
                   <dd>{resolvedDetail.createdByAgentName}</dd>
                 </div>
                 <div>
-                  <dt>Status da geracao</dt>
+                  <dt>Status da geração</dt>
                   <dd>
                     <span className={statusBadgeClass(resolvedDetail.status)}>
                       {dossierStatusLabel(resolvedDetail.status)}
@@ -365,7 +403,7 @@ export function DossierDetailPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt>Versao</dt>
+                  <dt>Versão</dt>
                   <dd>
                     <span
                       className={versionBadgeClass({
@@ -382,14 +420,14 @@ export function DossierDetailPage() {
                       })}
                     >
                       {resolvedDetail.isLatestVersion
-                        ? `Versao ${resolvedDetail.versionNumber ?? 1} Atual`
-                        : `Versao ${resolvedDetail.versionNumber ?? 1} Substituida`}
+                        ? `Versão ${resolvedDetail.versionNumber ?? 1} Atual`
+                        : `Versão ${resolvedDetail.versionNumber ?? 1} Substituída`}
                     </span>
                   </dd>
                 </div>
               </dl>
               <div>
-                <h2 className="dossiers-empty__title">Parametros da busca</h2>
+                <h2 className="dossiers-empty__title">Parâmetros da busca</h2>
                 <ul className="dossiers-evidence-list">
                   {resolvedDetail.searchTerms.map((term, index) => (
                     <li
@@ -405,16 +443,76 @@ export function DossierDetailPage() {
             <div className="dossiers-card-actions">
               {resolvedDetail.status === 'completed' &&
               resolvedDetail.isLatestVersion ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => {
-                    setRevisionError(null);
-                    setRevisionOpen(true);
-                  }}
-                >
-                  Revisar Dossie
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setRevisionError(null);
+                      setRevisionOpen(true);
+                    }}
+                  >
+                    Revisar Dossiê
+                  </Button>
+                  {!approveOpen ? (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      onClick={() => {
+                        setApproveError(null);
+                        setApproveOpen(true);
+                      }}
+                    >
+                      Aprovar
+                    </Button>
+                  ) : (
+                    <div className="dossiers-approve-inline">
+                      <label htmlFor="approve-notes">
+                        Observações (opcional)
+                        <textarea
+                          id="approve-notes"
+                          value={approveNotes}
+                          onChange={(e) => setApproveNotes(e.target.value)}
+                          rows={2}
+                          placeholder="Dossiê revisado e aprovado sem alterações."
+                          disabled={approveSubmitting}
+                        />
+                      </label>
+                      {approveError ? (
+                        <Alert tone="error" title="Erro ao aprovar">
+                          {approveError}
+                        </Alert>
+                      ) : null}
+                      <div className="dossiers-card-actions">
+                        <Button
+                          type="button"
+                          variant="gold"
+                          loading={approveSubmitting}
+                          onClick={() => void handleConfirmApprove()}
+                        >
+                          Confirmar aprovação
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={approveSubmitting}
+                          onClick={() => {
+                            setApproveOpen(false);
+                            setApproveNotes('');
+                            setApproveError(null);
+                          }}
+                        >
+                          Cancelar
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : null}
+              {resolvedDetail.status === 'approved' ? (
+                <span className="dossier-approved-badge">
+                  Dossiê aprovado
+                </span>
               ) : null}
               <Button
                 type="button"
@@ -422,13 +520,17 @@ export function DossierDetailPage() {
                 onClick={() =>
                   void handleDownloadClick(resolvedDetail.id, resolvedDetail)
                 }
-                disabled={downloadingDossierId === resolvedDetail.id}
+                disabled={
+                  downloadingDossierId === resolvedDetail.id || pdfRegenerating
+                }
               >
-                {downloadingDossierId === resolvedDetail.id
-                  ? 'Gerando link...'
-                  : apiRuntime.useMockApi
-                    ? 'Baixar PDF (mock)'
-                    : 'Baixar PDF'}
+                {pdfRegenerating
+                  ? '⏳ Gerando PDF aprovado...'
+                  : downloadingDossierId === resolvedDetail.id
+                    ? 'Gerando link...'
+                    : apiRuntime.useMockApi
+                      ? 'Baixar PDF (mock)'
+                      : 'Baixar PDF'}
               </Button>
               {downloadError ? (
                 <Alert tone="error" title="Erro ao baixar">
@@ -436,8 +538,8 @@ export function DossierDetailPage() {
                 </Alert>
               ) : null}
               {revisionSuccess ? (
-                <Alert tone="success" title="Revisao solicitada">
-                  Nova versao em processamento: {revisionSuccess.dossierId}.
+                <Alert tone="success" title="Revisão solicitada">
+                  Nova versão em processamento: {revisionSuccess.dossierId}.
                 </Alert>
               ) : null}
             </div>
@@ -447,18 +549,18 @@ export function DossierDetailPage() {
             <div className="dossiers-section-head">
               <div>
                 <h2 className="dossiers-empty__title">
-                  Historico de Versoes
+                  Histórico de Versões
                 </h2>
                 <p className="dossiers-empty__body">
-                  Versoes substituidas continuam disponiveis para auditoria.
+                  Versões substituídas continuam disponíveis para auditoria.
                 </p>
               </div>
             </div>
             {historyLoading ? (
-              <p className="dossiers-loading-line">Carregando historico...</p>
+              <p className="dossiers-loading-line">Carregando histórico...</p>
             ) : null}
             {historyError ? (
-              <Alert tone="error" title="Historico indisponivel">
+              <Alert tone="error" title="Histórico indisponível">
                 {historyError}
               </Alert>
             ) : null}
@@ -472,7 +574,7 @@ export function DossierDetailPage() {
                       </span>
                       <div>
                         <p className="dossiers-source-name">
-                          Versao {item.versionNumber}
+                          Versão {item.versionNumber}
                         </p>
                         <p className="dossiers-source-detail">
                           {formatDateTimePt(item.createdAt)}
@@ -488,7 +590,7 @@ export function DossierDetailPage() {
                         {item.omittedEvidenceCount + item.omittedResultCount >
                         0 ? (
                           <p className="dossiers-source-detail">
-                            {item.omittedEvidenceCount} evidencias e{' '}
+                            {item.omittedEvidenceCount} evidências e{' '}
                             {item.omittedResultCount} resultados omitidos
                           </p>
                         ) : null}
@@ -518,10 +620,10 @@ export function DossierDetailPage() {
           </Card>
 
           <Card>
-            <h2 className="dossiers-empty__title">Evidencias e integridade</h2>
+            <h2 className="dossiers-empty__title">Evidências e integridade</h2>
             <p className="dossiers-empty__body">
-              Cada evidencia abaixo referencia o binario armazenado com hash
-              SHA-256 para cadeia de custodia (CPP Art. 158-B — referencia
+              Cada evidência abaixo referencia o binário armazenado com hash
+              SHA-256 para cadeia de custódia (CPP Art. 158-B — referência
               arquitetural).
             </p>
             <ol className="dossiers-evidence-list">

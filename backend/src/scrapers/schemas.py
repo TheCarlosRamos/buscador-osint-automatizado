@@ -38,6 +38,10 @@ class ScraperHealthItemResponse(BaseModel):
             "Human-readable last-failure cause (issue #188). Written on scrape failure, cleared on the next success."
         ),
     )
+    total_attempts: int = Field(
+        default=0,
+        description="Total scrape attempts recorded. Used by the frontend to show progress toward the UNKNOWN→ACTIVE threshold.",
+    )
 
 
 class ScraperHealthListResponse(BaseModel):

@@ -38,6 +38,7 @@ from reportlab.lib.units import cm
 from reportlab.platypus import (
     BaseDocTemplate,
     Frame,
+    HRFlowable,
     Image,
     PageBreak,
     PageTemplate,
@@ -87,6 +88,7 @@ def render_dossier_pdf(
     buffer = BytesIO()
     inquiry = data.get("inquiry") or {}
     classification = (inquiry.get("classification") or "").upper() or "NAO CLASSIFICADO"
+    approved = bool(data.get("approval_metadata"))
 
     styles = _build_styles()
 
@@ -99,6 +101,7 @@ def render_dossier_pdf(
         bottomMargin=_PAGE_MARGIN,
         inquiry_code=inquiry.get("code") or "—",
         classification=classification,
+        approved=approved,
     )
 
     story: list[Any] = []
@@ -127,10 +130,11 @@ class _DossierDoc(BaseDocTemplate):
     """Document template that paints header/footer on every page and
     routes ``TOCH1``-styled paragraphs into the TableOfContents flowable."""
 
-    def __init__(self, *args: Any, inquiry_code: str, classification: str, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, inquiry_code: str, classification: str, approved: bool = False, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._inquiry_code = inquiry_code
-        self._classification = classification
+        self._classification = "APROVADO" if approved else classification
+        self._approved = approved
         frame = Frame(
             self.leftMargin,
             self.bottomMargin,
@@ -171,7 +175,7 @@ def _build_styles() -> dict[str, ParagraphStyle]:
         "h1": ParagraphStyle("TOCH1", parent=base["Heading1"], fontSize=16, leading=20, spaceBefore=12, spaceAfter=10),
         "h2": ParagraphStyle("H2", parent=base["Heading2"], fontSize=13, leading=16, spaceBefore=8, spaceAfter=6),
         "body": ParagraphStyle("Body", parent=base["BodyText"], fontSize=10, leading=13),
-        "mono": ParagraphStyle("Mono", parent=base["BodyText"], fontName="Courier", fontSize=8, leading=10),
+        "mono": ParagraphStyle("Mono", parent=base["BodyText"], fontName="Courier", fontSize=8, leading=10, wordWrap="CJK"),
         "small": ParagraphStyle("Small", parent=base["BodyText"], fontSize=8, leading=10, textColor=colors.grey),
         "banner": ParagraphStyle(
             "Banner",
@@ -186,37 +190,46 @@ def _build_styles() -> dict[str, ParagraphStyle]:
 
 
 def _section_cover(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
-    """Cover page — inquiry code, generation date, agent, classification banner."""
+    """Cover page — inquiry code, generation date, agent, classification or approval banner."""
     inquiry = data.get("inquiry") or {}
     agent = data.get("agent") or {}
     search = data.get("search") or {}
+    approval = data.get("approval_metadata")
 
     code = inquiry.get("code") or "—"
     classification = (inquiry.get("classification") or "NAO CLASSIFICADO").upper()
-    banner_color = _CLASSIFICATION_COLORS.get(classification, colors.HexColor("#607D8B"))
     agent_name = agent.get("name") or "Agente desconhecido"
     agent_role = agent.get("role") or "—"
     created_at = search.get("created_at")
 
+    kv_rows = [
+        ("Inquérito", code),
+        ("Data de geração", _format_dt(datetime.utcnow())),
+        ("Data da busca", _format_dt(created_at)),
+        ("Agente gerador", f"{agent_name} ({agent_role})"),
+    ]
+    if approval:
+        approved_at = approval.get("approved_at") or ""
+        kv_rows.append(("Aprovado em", _format_dt(approved_at) if approved_at else "—"))
+
+    if approval:
+        banner = _classification_banner("APROVADO", colors.HexColor("#1a7a3c"), styles)
+    else:
+        banner_color = _CLASSIFICATION_COLORS.get(classification, colors.HexColor("#607D8B"))
+        banner = _classification_banner(classification, banner_color, styles)
+
     flow: list[Any] = [
         Spacer(1, 3 * cm),
         Paragraph("Dossiê de Investigação OSINT", styles["title"]),
-        Spacer(1, 0.6 * cm),
+        Spacer(1, 0.4 * cm),
         Paragraph(
             "Polícia Civil do Distrito Federal — Buscador OSINT Automatizado",
             styles["body"],
         ),
+        Spacer(1, 1.2 * cm),
+        _kv_table(kv_rows),
         Spacer(1, 1.5 * cm),
-        _kv_table(
-            [
-                ("Inquérito", code),
-                ("Data de geração", _format_dt(datetime.utcnow())),
-                ("Data da busca", _format_dt(created_at)),
-                ("Agente gerador", f"{agent_name} ({agent_role})"),
-            ]
-        ),
-        Spacer(1, 2 * cm),
-        _classification_banner(classification, banner_color, styles),
+        banner,
     ]
     return flow
 
@@ -277,7 +290,9 @@ def _section_per_source(
         return flow
 
     for source_name, source_status, source_evidences, textual_results in grouped:
-        flow.append(Spacer(1, 0.4 * cm))
+        flow.append(Spacer(1, 0.2 * cm))
+        flow.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cccccc")))
+        flow.append(Spacer(1, 0.1 * cm))
         flow.append(Paragraph(f"Fonte: {source_name}", styles["h2"]))
         flow.append(Paragraph(f"Status da coleta: {source_status or '—'}", styles["small"]))
         if not textual_results and not source_evidences:
@@ -542,14 +557,14 @@ def _section_evidence_summary(data: dict[str, Any], styles: dict[str, ParagraphS
             flow.append(Paragraph("Sem evidências consolidadas.", styles["body"]))
         return flow
 
-    rows = [["#", "Fonte", "Tipo", "SHA-256", "Coletada em"]]
+    rows = [["#", "Fonte", "Tipo", "SHA-256 (parcial)", "Coletada em"]]
     for ev in evidences:
         rows.append(
             [
                 str(ev.get("id") or "—"),
                 ev.get("source") or "—",
                 ev.get("content_type") or "—",
-                ev.get("sha256") or "—",
+                _short_sha(ev.get("sha256")),
                 _format_dt(ev.get("created_at")),
             ]
         )
@@ -566,7 +581,9 @@ def _section_chain_of_custody(data: dict[str, Any], styles: dict[str, ParagraphS
         return flow
 
     for ev in evidences:
-        flow.append(Spacer(1, 0.3 * cm))
+        flow.append(Spacer(1, 0.1 * cm))
+        flow.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#cccccc")))
+        flow.append(Spacer(1, 0.1 * cm))
         flow.append(Paragraph(f"Evidência #{ev.get('id') or '—'} — {ev.get('source') or '—'}", styles["h2"]))
         flow.append(
             _kv_table(

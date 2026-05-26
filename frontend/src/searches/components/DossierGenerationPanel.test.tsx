@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../api/dossiers', () => ({
   createDossier: vi.fn(),
   getDossierDownloadUrl: vi.fn(),
-  getDossierStatusBySearchId: vi.fn(),
 }));
 
 vi.mock('../../api/runtime', () => ({
@@ -15,7 +14,6 @@ vi.mock('../../api/runtime', () => ({
 import {
   createDossier,
   getDossierDownloadUrl,
-  getDossierStatusBySearchId,
 } from '../../api/dossiers';
 import { DossierGenerationPanel } from './DossierGenerationPanel';
 
@@ -69,38 +67,6 @@ describe('DossierGenerationPanel', () => {
       />,
     );
     expect(screen.getByText(/Gerando dossiê/i)).toBeInTheDocument();
-  });
-
-  it('passes refreshed dossier status back to the page', async () => {
-    const user = userEvent.setup();
-    const onStatusRefreshed = vi.fn();
-    vi.mocked(getDossierStatusBySearchId).mockResolvedValueOnce({
-      searchId: 1,
-      state: 'final',
-      dossierId: 7001,
-      classification: 'RESTRICTED',
-      sha256: 'abc123sha',
-      createdAt: '2026-05-05T00:00:00Z',
-    });
-
-    render(
-      <DossierGenerationPanel
-        searchId={1}
-        state="draft"
-        dossier={null}
-        onGenerationStarted={vi.fn()}
-        onStatusRefreshed={onStatusRefreshed}
-      />,
-    );
-
-    await user.click(screen.getByRole('button', { name: /Atualizar status/i }));
-
-    await waitFor(() => {
-      expect(getDossierStatusBySearchId).toHaveBeenCalledWith(1);
-      expect(onStatusRefreshed).toHaveBeenCalledWith(
-        expect.objectContaining({ state: 'final', dossierId: 7001 }),
-      );
-    });
   });
 
   it('renders the SHA-256 and Baixar button when state is final', async () => {

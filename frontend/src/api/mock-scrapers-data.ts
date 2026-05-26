@@ -18,6 +18,7 @@ export const MOCK_SCRAPER_HEALTH: ScraperHealthItem[] = [
     avgLatencyMs: 412,
     lastCheckAt: fixedDate(2026, 4, 28, 14, 25),
     lastFailureReason: null,
+    totalAttempts: 142,
   },
   {
     name: 'social-search-x',
@@ -26,6 +27,7 @@ export const MOCK_SCRAPER_HEALTH: ScraperHealthItem[] = [
     avgLatencyMs: 2890,
     lastCheckAt: fixedDate(2026, 4, 28, 14, 23),
     lastFailureReason: 'HTTP 429 from upstream — rate-limited',
+    totalAttempts: 37,
   },
   {
     name: 'darkweb-mirror-pool',
@@ -34,6 +36,7 @@ export const MOCK_SCRAPER_HEALTH: ScraperHealthItem[] = [
     avgLatencyMs: 8120,
     lastCheckAt: fixedDate(2026, 4, 28, 14, 18),
     lastFailureReason: 'TLS handshake timeout after 30s',
+    totalAttempts: 71,
   },
   {
     name: 'legacy-no-telemetry',
@@ -42,6 +45,7 @@ export const MOCK_SCRAPER_HEALTH: ScraperHealthItem[] = [
     avgLatencyMs: null,
     lastCheckAt: null,
     lastFailureReason: null,
+    totalAttempts: 1,
   },
 ];
 

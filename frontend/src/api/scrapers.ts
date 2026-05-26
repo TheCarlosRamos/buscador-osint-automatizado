@@ -26,6 +26,7 @@ interface BackendItem {
   avg_latency_ms: number | null;
   last_check_at: string | null;
   last_failure_reason: string | null;
+  total_attempts: number;
 }
 
 interface BackendEnvelope {
@@ -40,6 +41,7 @@ function mapItem(item: BackendItem): ScraperHealthItem {
     avgLatencyMs: item.avg_latency_ms,
     lastCheckAt: item.last_check_at,
     lastFailureReason: item.last_failure_reason,
+    totalAttempts: item.total_attempts ?? 0,
   };
 }
 
