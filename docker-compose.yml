@@ -17,8 +17,8 @@ services:
     environment:
       NGINX_BACKEND_UPSTREAM: ${FRONTEND_BACKEND_UPSTREAM:-host.docker.internal:8000}
     ports:
-      - "8080:80"
-      - "8443:443"
+      - "${FRONTEND_HTTP_PUBLISH_PORT:-8080}:80"
+      - "${FRONTEND_HTTPS_PUBLISH_PORT:-8443}:443"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -88,7 +88,7 @@ services:
       RESIDENTIAL_PROXY_ENABLED: ${RESIDENTIAL_PROXY_ENABLED:-false}
       ORCH_FANOUT_INCLUDE_DEGRADED: ${ORCH_FANOUT_INCLUDE_DEGRADED:-false}
     ports:
-      - "8000:8000"
+      - "${BACKEND_PUBLISH_PORT:-8000}:8000"
     networks: [default, scraper-net]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
@@ -228,7 +228,7 @@ services:
     image: redis:7-alpine
     command: redis-server /usr/local/etc/redis/redis.conf
     ports:
-      - "6379:6379"
+      - "${REDIS_PUBLISH_PORT:-6379}:6379"
     networks: [default, scraper-net]
     volumes:
       - redis-data:/data
@@ -242,7 +242,7 @@ services:
   qdrant:
     image: qdrant/qdrant:latest
     ports:
-      - "6333:6333"
+      - "${QDRANT_PUBLISH_PORT:-6333}:6333"
     volumes:
       - qdrant-data:/qdrant/storage
 
@@ -306,8 +306,8 @@ services:
     restart: always
     command: server -dir=/data -s3
     ports:
-      - "9333:9333" # Porta da interface web
-      - "8333:8333" # Porta da API S3
+      - "${SEAWEEDFS_WEB_PUBLISH_PORT:-9333}:9333"
+      - "${SEAWEEDFS_S3_PUBLISH_PORT:-8333}:8333"
     volumes:
       - seaweed-data:/data
 
@@ -320,7 +320,7 @@ services:
       VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_TOKEN:-dev-only-token}
       VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
     ports:
-      - "8200:8200"
+      - "${VAULT_PUBLISH_PORT:-8200}:8200"
     networks: [default, scraper-net]
     healthcheck:
       test: ["CMD", "vault", "status"]
@@ -402,7 +402,7 @@ services:
   kafka:
     image: apache/kafka:3.8.0
     ports:
-      - "9092:9092"
+      - "${KAFKA_PUBLISH_PORT:-9092}:9092"
     environment:
       KAFKA_NODE_ID: ${KAFKA_NODE_ID:-1}
       KAFKA_PROCESS_ROLES: ${KAFKA_PROCESS_ROLES:-broker,controller}

@@ -1,59 +1,18 @@
-# Kiriland port-override and resource-limit overlay.
+# Kiriland resource-limit overlay.
 #
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.kiriland.yml up -d
 #
-# Why this file exists:
-#   kiriland.unb.br is a shared Ubuntu lab box used by multiple EPS students
-#   simultaneously.  All default compose ports (5432, 6379, 8000, 8080, 8443,
-#   9092, 9333, 8333, 6333, 11434) are potential collisions.  This overlay
-#   remaps every host-facing port to the 16xxx range (student a200041959).
+# Port overrides are no longer needed here — all host-facing ports are now
+# driven by env vars in docker-compose.yml (FRONTEND_HTTP_PUBLISH_PORT,
+# FRONTEND_HTTPS_PUBLISH_PORT, BACKEND_PUBLISH_PORT, REDIS_PUBLISH_PORT,
+# QDRANT_PUBLISH_PORT, SEAWEEDFS_WEB_PUBLISH_PORT, SEAWEEDFS_S3_PUBLISH_PORT,
+# KAFKA_PUBLISH_PORT).  Set them to the 16xxx range in .env before running.
 #
-#   PostgreSQL and Ollama ports are already driven by POSTGRES_PUBLISH_PORT /
-#   OLLAMA_HOST_PORT in .env so they do not need entries here.
-#
-#   Ollama memory is reduced from 6 g to 3 g because kiriland has only 7.8 GB
-#   total RAM and must share it with all other services in the stack.
-#
-# Port map (host → container):
-#   Frontend HTTP  16080 → 80
-#   Frontend HTTPS 16443 → 443
-#   Backend API    16000 → 8000
-#   Redis          16379 → 6379
-#   Kafka          16092 → 9092
-#   SeaweedFS web  16333 → 9333
-#   SeaweedFS S3   16334 → 8333
-#   Qdrant         16335 → 6333
-#   PostgreSQL     16432 → 5432  (via POSTGRES_PUBLISH_PORT in .env)
-#   Ollama         16434 → 11434 (via OLLAMA_HOST_PORT in .env)
+# This file only adjusts the Ollama memory cap for kiriland's 7.8 GB RAM budget
+# (down from the default 6 g to 3 g).
 
 services:
-  frontend:
-    ports:
-      - "16080:80"
-      - "16443:443"
-
-  backend:
-    ports:
-      - "16000:8000"
-
-  redis:
-    ports:
-      - "16379:6379"
-
-  qdrant:
-    ports:
-      - "16335:6333"
-
-  seaweedfs:
-    ports:
-      - "16333:9333"
-      - "16334:8333"
-
-  kafka:
-    ports:
-      - "16092:9092"
-
   ollama:
     deploy:
       resources:
