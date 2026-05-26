@@ -287,3 +287,122 @@ def test_dossie_compiler_keeps_scraped_posts_when_post_llm_fails():
     assert dossie["postagens"][0]["explicacao_llm"]["status"] == "unavailable"
     assert dossie["postagens"][0]["explicacao_llm"]["source_chunk_ids"] == ["chunk-1"]
     assert dossie["postagens"][0]["explicacao_llm"]["source_attribution"]["usuario"] == "@beltrano"
+
+
+# ---------------------------------------------------------------------------
+# Issue #299 — evidence_ids filtering in load_chunks / compile
+# ---------------------------------------------------------------------------
+
+
+def _make_payload(chunk_id: str, evidence_ids: list[int] | None = None) -> dict:
+    payload: dict = {
+        "chunk_id": chunk_id,
+        "source_id": "scrap-1",
+        "text": f"Texto do chunk {chunk_id}",
+        "entities": [],
+        "metadata": {"fonte": "dodf"},
+        "alvo_id": "alvo_1",
+    }
+    if evidence_ids is not None:
+        payload["metadata"]["evidence_ids"] = evidence_ids
+    return payload
+
+
+def test_load_chunks_exposes_evidence_ids_in_chunk_dict():
+    repository = QdrantDossieRepository(
+        client=FakeQdrantClient([_make_payload("chunk-1", evidence_ids=[10, 20])])
+    )
+
+    chunks = repository.load_chunks(alvo_id="alvo_1", collection_name="inquiry_1_alvo_1")
+
+    assert chunks[0]["evidence_ids"] == [10, 20]
+
+
+def test_load_chunks_evidence_ids_defaults_to_empty_for_old_chunks():
+    repository = QdrantDossieRepository(
+        client=FakeQdrantClient([_make_payload("chunk-old")])  # no evidence_ids in metadata
+    )
+
+    chunks = repository.load_chunks(alvo_id="alvo_1", collection_name="inquiry_1_alvo_1")
+
+    assert chunks[0]["evidence_ids"] == []
+
+
+def test_load_chunks_drops_chunks_with_excluded_evidence_ids():
+    payloads = [
+        _make_payload("chunk-keep", evidence_ids=[10]),
+        _make_payload("chunk-drop", evidence_ids=[20, 30]),
+        _make_payload("chunk-also-keep", evidence_ids=[99]),
+    ]
+    repository = QdrantDossieRepository(client=FakeQdrantClient(payloads))
+
+    chunks = repository.load_chunks(
+        alvo_id="alvo_1",
+        collection_name="inquiry_1_alvo_1",
+        excluded_evidence_ids=[20],
+    )
+
+    chunk_ids = [c["chunk_id"] for c in chunks]
+    assert "chunk-keep" in chunk_ids
+    assert "chunk-also-keep" in chunk_ids
+    assert "chunk-drop" not in chunk_ids
+
+
+def test_load_chunks_keeps_old_chunks_without_evidence_ids_when_filtering():
+    """Chunks without evidence_ids in metadata (pre-#299 data) must be kept conservatively."""
+    payloads = [
+        _make_payload("chunk-old"),           # no evidence_ids → keep
+        _make_payload("chunk-drop", [42]),    # overlaps exclusion → drop
+    ]
+    repository = QdrantDossieRepository(client=FakeQdrantClient(payloads))
+
+    chunks = repository.load_chunks(
+        alvo_id="alvo_1",
+        collection_name="inquiry_1_alvo_1",
+        excluded_evidence_ids=[42],
+    )
+
+    chunk_ids = [c["chunk_id"] for c in chunks]
+    assert "chunk-old" in chunk_ids
+    assert "chunk-drop" not in chunk_ids
+
+
+def test_load_chunks_no_filtering_when_excluded_list_empty():
+    payloads = [
+        _make_payload("chunk-a", evidence_ids=[1]),
+        _make_payload("chunk-b", evidence_ids=[2]),
+    ]
+    repository = QdrantDossieRepository(client=FakeQdrantClient(payloads))
+
+    chunks = repository.load_chunks(
+        alvo_id="alvo_1",
+        collection_name="inquiry_1_alvo_1",
+        excluded_evidence_ids=[],
+    )
+
+    assert len(chunks) == 2
+
+
+def test_compiler_compile_forwards_excluded_evidence_ids():
+    """compile() must pass excluded_evidence_ids through to load_chunks()."""
+    dropped_payload = _make_payload("chunk-excluded", evidence_ids=[55])
+    kept_payload = _make_payload("chunk-kept", evidence_ids=[99])
+
+    compiler = DossieCompiler(
+        repository=QdrantDossieRepository(client=FakeQdrantClient([dropped_payload, kept_payload])),
+        engine=EmptyEngine(),
+        explainer=FakeExplainer(),
+    )
+
+    dossie = asyncio.run(
+        compiler.compile(
+            alvo_id="alvo_1",
+            inquiry_id=7,
+            include_explanations=False,
+            excluded_evidence_ids=[55],
+        )
+    )
+
+    postagem_chunk_ids = [p["chunk_id"] for p in dossie.get("postagens", [])]
+    assert "chunk-excluded" not in postagem_chunk_ids
+    assert "chunk-kept" in postagem_chunk_ids

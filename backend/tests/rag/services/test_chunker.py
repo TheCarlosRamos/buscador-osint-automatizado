@@ -63,3 +63,27 @@ def test_chunk_scrap_alternate_fields():
     scrap_raw = {"raw_text": "Texto no campo raw_text", "fonte": "test"}
     chunks = chunker.chunk_scrap(scrap_raw, "t", "s")
     assert len(chunks) > 0
+
+
+def test_chunk_scrap_propagates_evidence_ids_to_metadata():
+    """Issue #299 — evidence_ids must reach Qdrant metadata so post-scroll filtering works."""
+    chunker = SemanticChunker(chunk_size=100, chunk_overlap=0)
+    scrap = {
+        "text": "Texto coletado com evidencias vinculadas ao alvo da investigacao.",
+        "fonte": "dodf",
+        "evidence_ids": [10, 23, 99],
+    }
+
+    chunks = chunker.chunk_scrap(scrap, "alvo_1", "scrap_abc")
+
+    assert len(chunks) > 0
+    assert chunks[0]["metadata"]["evidence_ids"] == [10, 23, 99]
+
+
+def test_chunk_scrap_evidence_ids_defaults_to_empty_when_absent():
+    chunker = SemanticChunker(chunk_size=100, chunk_overlap=0)
+    scrap = {"text": "Texto sem campo evidence_ids.", "fonte": "dodf"}
+
+    chunks = chunker.chunk_scrap(scrap, "alvo_1", "scrap_xyz")
+
+    assert chunks[0]["metadata"]["evidence_ids"] == []
