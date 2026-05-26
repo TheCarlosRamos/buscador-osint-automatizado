@@ -61,6 +61,7 @@ class SemanticChunker:
             "author": scrap_data.get("author") or scrap_data.get("autor"),
             "author_username": scrap_data.get("author_username") or scrap_data.get("autor_username"),
             "screen_name": scrap_data.get("screen_name"),
+            "evidence_ids": scrap_data.get("evidence_ids") or [],
         }
 
         chunks = self.text_splitter.split_text(text)
