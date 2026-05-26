@@ -13,7 +13,7 @@ which keeps ETL tasks in a 300 s retry loop, meaning the search never
 reaches COMPLETED status and dossier generation is never triggered.
 
 Revision ID: 0033_grant_evidences_person_id_update
-Revises: 0032_merge_dossier_audit_heads
+Revises: 0032_audit_log_hash_chain
 Create Date: 2026-05-25 00:00:00.000000
 """
 
@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0033_grant_evidences_person_id_update"
-down_revision: str | Sequence[str] | None = "0032_merge_dossier_audit_heads"
+down_revision: str | Sequence[str] | None = "0032_audit_log_hash_chain"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

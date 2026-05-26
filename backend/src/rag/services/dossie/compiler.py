@@ -24,7 +24,14 @@ class QdrantDossieRepository:
     def __init__(self, client: Any | None = None) -> None:
         self.client = client or get_qdrant_client()
 
-    def load_chunks(self, *, alvo_id: str, collection_name: str, limit: int = MAX_CHUNKS_PER_INFERENCE) -> list[dict]:
+    def load_chunks(
+        self,
+        *,
+        alvo_id: str,
+        collection_name: str,
+        limit: int = MAX_CHUNKS_PER_INFERENCE,
+        excluded_evidence_ids: list[int] | None = None,
+    ) -> list[dict]:
         capped_limit = max(1, min(limit, MAX_CHUNKS_PER_INFERENCE))
         points, _ = self.client.scroll(
             collection_name=collection_name,
@@ -61,8 +68,17 @@ class QdrantDossieRepository:
                     "relations": payload.get("relations", []),
                     "metadata": metadata,
                     "chunk_index": payload.get("chunk_index") or metadata.get("chunk_index"),
+                    "evidence_ids": metadata.get("evidence_ids") or [],
                 }
             )
+
+        if excluded_evidence_ids:
+            excluded_set = set(excluded_evidence_ids)
+            chunks = [
+                c for c in chunks
+                if not (set(c.get("evidence_ids") or []) & excluded_set)
+            ]
+
         return chunks
 
 
@@ -157,10 +173,16 @@ class DossieCompiler:
         include_summary: bool = True,
         post_explanation_limit: int | None = None,
         objective: str = DEFAULT_PROJECT_OBJECTIVE,
+        excluded_evidence_ids: list[int] | None = None,
     ) -> dict[str, Any]:
         collection_name = f"inquiry_{inquiry_id}_{alvo_id}"
         capped_limit = max(1, min(limit, MAX_CHUNKS_PER_INFERENCE))
-        chunks = self.repository.load_chunks(alvo_id=alvo_id, collection_name=collection_name, limit=capped_limit)
+        chunks = self.repository.load_chunks(
+            alvo_id=alvo_id,
+            collection_name=collection_name,
+            limit=capped_limit,
+            excluded_evidence_ids=excluded_evidence_ids or [],
+        )
         links = self.engine.infer_links(
             alvo_id=alvo_id,
             collection_name=collection_name,

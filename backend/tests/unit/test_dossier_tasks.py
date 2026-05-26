@@ -41,7 +41,7 @@ def stub_rag_enrichment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         dossier_tasks,
         "_compile_rag_dossie_for_pdf",
-        lambda _data: {"status": "stubbed", "vinculos": [], "resumo_llm": None},
+        lambda _data, *, excluded_evidence_ids=None: {"status": "stubbed", "vinculos": [], "resumo_llm": None},
     )
 
 
@@ -268,6 +268,7 @@ class TestGenerateDossierHappyPath:
                 "include_post_explanations": False,
                 "include_summary": True,
                 "post_explanation_limit": 0,
+                "excluded_evidence_ids": [],
             }
         ]
 
@@ -510,3 +511,151 @@ class TestRendererIntegration:
         # The placeholder produced ~400 bytes; the real renderer's cover +
         # 6 empty-data sections still pushes well past 2KB.
         assert stub_upload[0]["size"] > 2000
+
+
+# ---------------------------------------------------------------------------
+# Issue #299 — revision passes excluded IDs to RAG; dossier_version set
+# ---------------------------------------------------------------------------
+
+
+def _seed_revision(db: Session, *, evidence_ids: list[int] | None = None) -> tuple:
+    """Seed a parent dossier + draft revision and return (search, user, parent, revised)."""
+    from datetime import UTC, datetime
+
+    user = User(
+        name="Rev Agent",
+        email=f"rev-{id(db)}@example.com",
+        password_hash="x",
+        role="INVESTIGATOR",
+        status="active",
+    )
+    db.add(user)
+    db.flush()
+    inquiry = Inquiry(code=f"INQ-REV-{id(db)}")
+    db.add(inquiry)
+    db.flush()
+    search = Search(inquiry_id=inquiry.id, query="Joao Silva", status="completed", created_by=user.id)
+    db.add(search)
+    db.flush()
+
+    parent = Dossier(
+        search_id=search.id,
+        generated_by=user.id,
+        status="SUPERSEDED",
+        classification="PUBLIC",
+        is_latest_version=False,
+        size_bytes=10,
+        storage_path="s3://parent.pdf",
+        sha256="p" * 64,
+    )
+    db.add(parent)
+    db.flush()
+
+    revised = Dossier(
+        search_id=search.id,
+        parent_dossier_id=parent.id,
+        generated_by=user.id,
+        status="DRAFT",
+        classification="PUBLIC",
+        revision_metadata={
+            "requested_by_user_id": user.id,
+            "parent_dossier_id": parent.id,
+            "excluded_evidence_ids": evidence_ids or [],
+            "excluded_result_ids": [],
+        },
+        size_bytes=0,
+        storage_path="",
+        sha256="",
+    )
+    db.add(revised)
+    db.commit()
+    return search, user, parent, revised
+
+
+@pytest.mark.unit
+class TestRevisionRagFiltering:
+    """Issue #299 — generate_dossier_revision must pass excluded IDs to RAG."""
+
+    def test_revision_passes_excluded_evidence_ids_to_rag(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        search, user, parent, revised = _seed_revision(stub_session, evidence_ids=[10, 23])
+
+        rag_calls: list[dict] = []
+
+        def _capture(data, *, excluded_evidence_ids=None):
+            rag_calls.append({"data": data, "excluded_evidence_ids": excluded_evidence_ids})
+            return {"status": "ok", "vinculos": [], "resumo_llm": None}
+
+        monkeypatch.setattr(dossier_tasks, "_compile_rag_dossie_for_pdf", _capture)
+
+        dossier_tasks.generate_dossier_revision(revised.id)
+
+        assert len(rag_calls) == 1
+        assert rag_calls[0]["excluded_evidence_ids"] == [10, 23]
+
+    def test_revision_sets_dossier_version_2_when_has_parent(
+        self,
+        stub_session: Session,
+        captured_events: list[dict],
+        stub_upload: list[dict],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        search, user, parent, revised = _seed_revision(stub_session)
+
+        received_data: list[dict] = []
+
+        def _capture(data, *, excluded_evidence_ids=None):
+            received_data.append(data)
+            return {"status": "ok", "vinculos": [], "resumo_llm": None}
+
+        monkeypatch.setattr(dossier_tasks, "_compile_rag_dossie_for_pdf", _capture)
+
+        dossier_tasks.generate_dossier_revision(revised.id)
+
+        assert received_data[0]["dossier_version"] == 2
+
+    def test_compile_rag_dossie_for_pdf_forwards_excluded_ids_to_compiler(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        compile_calls: list[dict] = []
+
+        class _FakeCompiler:
+            async def compile(self, **kwargs):
+                compile_calls.append(kwargs)
+                return {"resumo_llm": {"status": "ok"}, "vinculos": []}
+
+        monkeypatch.setattr(dossier_tasks, "_compile_rag_dossie_for_pdf", _REAL_COMPILE_RAG_DOSSIE_FOR_PDF)
+        monkeypatch.setattr(dossier_tasks, "_new_rag_dossie_compiler", _FakeCompiler)
+
+        dossier_tasks._compile_rag_dossie_for_pdf(
+            {"search": {"id": 42, "inquiry_id": 7, "query": "Joao Silva"}},
+            excluded_evidence_ids=[5, 99],
+        )
+
+        assert compile_calls[0]["excluded_evidence_ids"] == [5, 99]
+
+    def test_compile_rag_dossie_for_pdf_defaults_to_empty_exclusions(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        compile_calls: list[dict] = []
+
+        class _FakeCompiler:
+            async def compile(self, **kwargs):
+                compile_calls.append(kwargs)
+                return {"resumo_llm": {"status": "ok"}, "vinculos": []}
+
+        monkeypatch.setattr(dossier_tasks, "_compile_rag_dossie_for_pdf", _REAL_COMPILE_RAG_DOSSIE_FOR_PDF)
+        monkeypatch.setattr(dossier_tasks, "_new_rag_dossie_compiler", _FakeCompiler)
+
+        dossier_tasks._compile_rag_dossie_for_pdf(
+            {"search": {"id": 42, "inquiry_id": 7, "query": "Joao Silva"}},
+        )
+
+        assert compile_calls[0]["excluded_evidence_ids"] == []

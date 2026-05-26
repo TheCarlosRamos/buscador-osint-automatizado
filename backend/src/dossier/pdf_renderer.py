@@ -240,7 +240,7 @@ def _revision_notice(data: dict[str, Any], styles: dict[str, ParagraphStyle]) ->
         return []
     omitted_evidence_ids = revision.get("omitted_evidence_ids") or []
     omitted_collection_result_ids = revision.get("omitted_collection_result_ids") or []
-    return [
+    flow: list[Any] = [
         Spacer(1, 1 * cm),
         Paragraph("Aviso de revisão do dossiê", styles["h2"]),
         Paragraph(
@@ -249,14 +249,37 @@ def _revision_notice(data: dict[str, Any], styles: dict[str, ParagraphStyle]) ->
             styles["body"],
         ),
         Spacer(1, 0.2 * cm),
-        _kv_table(
-            [
-                ("Justificativa", revision.get("justification") or "—"),
-                ("Evidências omitidas", ", ".join(map(str, omitted_evidence_ids)) or "—"),
-                ("Resultados de coleta omitidos", ", ".join(map(str, omitted_collection_result_ids)) or "—"),
-            ]
-        ),
+        _kv_table([("Justificativa", revision.get("justification") or "—")]),
     ]
+    omitted_rows: list[tuple[str, str]] = [
+        *[(str(eid), "Evidência") for eid in omitted_evidence_ids],
+        *[(str(rid), "Resultado de coleta") for rid in omitted_collection_result_ids],
+    ]
+    if omitted_rows:
+        flow.append(Spacer(1, 0.3 * cm))
+        flow.append(Paragraph("O que mudou — itens excluídos desta versão", styles["h2"]))
+        table_data = [["ID", "Tipo"]] + [[row[0], row[1]] for row in omitted_rows]
+        diff_table = Table(table_data, colWidths=[3 * cm, 9 * cm])
+        diff_table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#455A64")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 9),
+                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f5f5f5")]),
+                    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cccccc")),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
+            )
+        )
+        flow.append(diff_table)
+    else:
+        flow.append(Spacer(1, 0.1 * cm))
+        flow.append(Paragraph("Nenhum item explicitamente excluído nesta revisão.", styles["body"]))
+    return flow
 
 
 def _section_toc(styles: dict[str, ParagraphStyle]) -> list[Any]:
@@ -348,6 +371,15 @@ def _section_timeline(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -
 def _section_llm_summary(data: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Any]:
     """RAG/LLM executive summary for the generated dossier."""
     flow: list[Any] = [Paragraph("Resumo Gerado por LLM", styles["h1"])]
+    dossier_version = data.get("dossier_version")
+    if dossier_version and dossier_version > 1:
+        flow.append(
+            Paragraph(
+                _safe(f"Gerado a partir do dossiê revisado — versão {dossier_version}"),
+                styles["small"],
+            )
+        )
+        flow.append(Spacer(1, 0.15 * cm))
     rag_dossie = data.get("rag_dossie") or {}
     resumo_llm = rag_dossie.get("resumo_llm") or {}
     summary_text = resumo_llm.get("text")

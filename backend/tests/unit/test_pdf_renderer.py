@@ -361,3 +361,86 @@ class TestRendererEdgeCases:
         text = _extract_text(out)
         assert "Agente desconhecido" in text
         assert "NAO CLASSIFICADO" in text
+
+
+# ---------------------------------------------------------------------------
+# Issue #299 — version badge and diff table in revised dossiers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestRevisionPdfEnhancements:
+    def test_llm_summary_version_badge_shown_for_revised_dossier(self) -> None:
+        data = _baseline_data()
+        data["dossier_version"] = 2
+        data["rag_dossie"] = {
+            "resumo_llm": {
+                "status": "ok",
+                "generated_by": "ollama",
+                "model": "llama3.2:1b",
+                "is_ai_generated": True,
+                "text": "Resumo do dossiê revisado.",
+                "source_chunk_ids": [],
+            },
+            "vinculos": [],
+        }
+
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: b"")
+        text = _extract_text(out)
+
+        assert "versão 2" in text or "versao 2" in text.lower()
+        assert "revisado" in text.lower()
+
+    def test_llm_summary_no_version_badge_for_original_dossier(self) -> None:
+        data = _baseline_data()
+        data["dossier_version"] = 1
+        data["rag_dossie"] = {
+            "resumo_llm": {
+                "status": "ok",
+                "generated_by": "ollama",
+                "model": "llama3.2:1b",
+                "is_ai_generated": True,
+                "text": "Resumo original sem badge.",
+                "source_chunk_ids": [],
+            },
+            "vinculos": [],
+        }
+
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: b"")
+        text = _extract_text(out)
+
+        assert "versão 1" not in text
+        assert "Gerado a partir do dossiê revisado" not in text
+
+    def test_revision_notice_renders_diff_table_with_omitted_ids(self) -> None:
+        data = _baseline_data()
+        data["revision"] = {
+            "justification": "Evidência irrelevante excluída.",
+            "omitted_evidence_ids": [10, 23],
+            "omitted_collection_result_ids": [7],
+        }
+
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: b"")
+        text = " ".join(_extract_text(out).split())
+
+        assert "O que mudou" in text
+        assert "10" in text
+        assert "23" in text
+        assert "7" in text
+        assert "Evidência" in text
+        assert "Resultado de coleta" in text
+        assert "Evidência irrelevante excluída" in text
+
+    def test_revision_notice_renders_no_exclusions_message_when_lists_empty(self) -> None:
+        data = _baseline_data()
+        data["revision"] = {
+            "justification": "Apenas ajuste de justificativa.",
+            "omitted_evidence_ids": [],
+            "omitted_collection_result_ids": [],
+        }
+
+        out = render_dossier_pdf(data, fetch_bytes=lambda _path: b"")
+        text = " ".join(_extract_text(out).split())
+
+        assert "Nenhum item explicitamente" in text
+        assert "O que mudou" not in text

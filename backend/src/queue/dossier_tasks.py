@@ -185,7 +185,11 @@ def generate_dossier_revision(self, dossier_id: int) -> dict[str, Any]:
             excluded_result_ids=excluded_result_ids,
             revision_justification=revision_metadata.get("justification"),
         )
-        data["rag_dossie"] = _compile_rag_dossie_for_pdf(data)
+        data["dossier_version"] = 2 if revision_metadata.get("parent_dossier_id") else 1
+        data["rag_dossie"] = _compile_rag_dossie_for_pdf(
+            data,
+            excluded_evidence_ids=excluded_evidence_ids,
+        )
         pdf_bytes = render_dossier_pdf(data)
 
         attach_generated_pdf_to_dossier(session, dossier=dossier, arquivo_bytes=pdf_bytes)
@@ -309,7 +313,11 @@ def regenerate_approved_dossier_pdf(self, dossier_id: int) -> dict[str, Any]:
         session.close()
 
 
-def _compile_rag_dossie_for_pdf(data: dict[str, Any]) -> dict[str, Any]:
+def _compile_rag_dossie_for_pdf(
+    data: dict[str, Any],
+    *,
+    excluded_evidence_ids: list[int] | None = None,
+) -> dict[str, Any]:
     """Request the RAG dossier payload used by the PDF summary/RF06 sections."""
     search = data.get("search") or {}
     search_id = search.get("id")
@@ -338,6 +346,7 @@ def _compile_rag_dossie_for_pdf(data: dict[str, Any]) -> dict[str, Any]:
                 include_post_explanations=False,
                 include_summary=True,
                 post_explanation_limit=0,
+                excluded_evidence_ids=excluded_evidence_ids or [],
             )
         )
     except Exception as exc:  # noqa: BLE001
