@@ -1,20 +1,37 @@
-# Kiriland resource-limit overlay.
+# Kiriland overlay — public HTTPS proxy + resource limits.
 #
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.kiriland.yml up -d
 #
-# Port overrides are no longer needed here — all host-facing ports are now
-# driven by env vars in docker-compose.yml (FRONTEND_HTTP_PUBLISH_PORT,
-# FRONTEND_HTTPS_PUBLISH_PORT, BACKEND_PUBLISH_PORT, REDIS_PUBLISH_PORT,
-# QDRANT_PUBLISH_PORT, SEAWEEDFS_WEB_PUBLISH_PORT, SEAWEEDFS_S3_PUBLISH_PORT,
-# KAFKA_PUBLISH_PORT).  Set them to the 16xxx range in .env before running.
+# What this adds / changes vs the base compose:
+#   nginx-proxy  New service on host port 443 (only publicly reachable port
+#                besides 22/80). Terminates HTTPS, routes to frontend + S3.
+#   ollama       Memory cap reduced from 6 g → 3 g (kiriland has 7.8 GB RAM).
 #
-# This file only adjusts the Ollama memory cap for kiriland's 7.8 GB RAM budget
-# (down from the default 6 g to 3 g).
+# All host port overrides live in .env.kiriland.local (env vars introduced in
+# commit f3a132a). This file intentionally contains no secrets.
 
 services:
+  nginx-proxy:
+    image: nginx:alpine
+    ports:
+      - "443:443"
+    volumes:
+      - ./infra/kiriland/nginx-proxy.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./infra/kiriland/docker-entrypoint.sh:/docker-entrypoint.sh:ro
+      - kiriland-certs:/etc/nginx/certs
+    entrypoint: ["/bin/sh", "/docker-entrypoint.sh"]
+    depends_on:
+      - frontend
+    restart: unless-stopped
+    networks:
+      - default
+
   ollama:
     deploy:
       resources:
         limits:
           memory: 3g
+
+volumes:
+  kiriland-certs:
