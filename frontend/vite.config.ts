@@ -9,6 +9,7 @@ export default defineConfig(({ mode }) => {
     env.VITE_BACKEND_PROXY_TARGET?.trim() || 'http://localhost:8000';
 
   return {
+    base: env.VITE_BASE || '/',
     plugins: [react()],
     server: {
       proxy: {

@@ -172,6 +172,8 @@ services:
       - etl,evidence,rag,default
       - --concurrency
       - "2"
+      - --max-memory-per-child
+      - "700000"
       - --loglevel
       - info
 
