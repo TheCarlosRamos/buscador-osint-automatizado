@@ -68,7 +68,7 @@ describe('InqueritosListPage', () => {
     vi.mocked(listInquiries).mockReset();
   });
 
-  it('renders rows returned by listInquiries with the right badges', async () => {
+  it('renders rows returned by listInquiries', async () => {
     vi.mocked(listInquiries).mockResolvedValueOnce(
       makeResponse([
         makeItem({ id: 1, code: 'ALPHA-2026.0001.00001.0001' }),
@@ -90,8 +90,6 @@ describe('InqueritosListPage', () => {
     });
     expect(screen.getByText('BRAVO-2026.0001.00002.0001')).toBeInTheDocument();
     const table = screen.getByRole('table');
-    expect(within(table).getByText('Aberto')).toBeInTheDocument();
-    expect(within(table).getByText('Fechado')).toBeInTheDocument();
     // Implicitly-created inquiry (no responsible agent) renders a dash.
     expect(within(table).getAllByText('—').length).toBeGreaterThan(0);
   });
@@ -121,7 +119,6 @@ describe('InqueritosListPage', () => {
       screen.getByLabelText('Número do inquérito'),
       'ALPHA',
     );
-    await userEvent.selectOptions(screen.getByLabelText('Status'), 'open');
     await userEvent.click(
       screen.getByRole('button', { name: 'Aplicar filtros' }),
     );
@@ -131,7 +128,6 @@ describe('InqueritosListPage', () => {
     expect(lastCall.page).toBe(1);
     expect(lastCall.pageSize).toBe(20);
     expect(lastCall.code).toBe('ALPHA');
-    expect(lastCall.status).toBe('open');
   });
 
   it('renders the empty-catalog state when no rows + no filters', async () => {

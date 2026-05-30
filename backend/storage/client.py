@@ -26,11 +26,7 @@ def get_s3_endpoint_url() -> str:
 
 def get_s3_public_endpoint_url() -> str:
     """Return the endpoint that browser-facing presigned URLs should use."""
-    return (
-        os.getenv("S3_PUBLIC_ENDPOINT_URL")
-        or os.getenv("SEAWEEDFS_PUBLIC_ENDPOINT_URL")
-        or get_s3_endpoint_url()
-    )
+    return os.getenv("S3_PUBLIC_ENDPOINT_URL") or os.getenv("SEAWEEDFS_PUBLIC_ENDPOINT_URL") or get_s3_endpoint_url()
 
 
 def get_s3_client(*, endpoint_url: str | None = None):

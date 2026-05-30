@@ -14,7 +14,7 @@ async def health_check():
         "seaweedfs": "unknown",
         "qdrant": "unknown",
         "redis": "unknown",
-        "ollama": "unknown",
+        "llm": "unknown",
     }
 
     # Check SeaweedFS (S3 API)
@@ -51,24 +51,21 @@ async def health_check():
         status["redis"] = f"error: {str(e)}"
         status["status"] = "error"
 
-    # Check Ollama
-    try:
-        async with httpx.AsyncClient() as client:
-            resp = await client.get(f"{settings.OLLAMA_BASE_URL}/api/tags")
-            if resp.status_code == 200:
-                models = {m.get("name") for m in resp.json().get("models", [])}
-                configured = settings.LLM_MODEL_NAME
-                resolved = configured if configured in models else f"{configured}:latest"
-                if configured in models or resolved in models:
-                    status["ollama"] = "ok"
-                else:
-                    status["ollama"] = f"model {configured} not loaded"
-                    status["status"] = "warning"
-            else:
-                status["ollama"] = f"error: status code {resp.status_code}"
-                status["status"] = "error"
-    except Exception as e:
-        status["ollama"] = f"error: {str(e)}"
-        status["status"] = "error"
+    # Check LLM provider configuration without sending data to the external API.
+    if settings.OPENROUTER_API_KEY:
+        status["llm"] = {
+            "provider": settings.LLM_PROVIDER,
+            "model": settings.OPENROUTER_MODEL,
+            "base_url": settings.OPENROUTER_BASE_URL,
+            "status": "configured",
+        }
+    else:
+        status["llm"] = {
+            "provider": settings.LLM_PROVIDER,
+            "model": settings.OPENROUTER_MODEL,
+            "base_url": settings.OPENROUTER_BASE_URL,
+            "status": "missing OPENROUTER_API_KEY",
+        }
+        status["status"] = "warning"
 
     return status

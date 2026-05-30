@@ -35,7 +35,7 @@ Este é o módulo RAG (Retrieval-Augmented Generation) do Buscador OSINT Automat
 
 1.  **Executar o Docker Compose:**
 
-    Inicie os serviços dependentes (Qdrant, Redis, Ollama, SeaweedFS):
+    Inicie os serviços dependentes (Qdrant, Redis, SeaweedFS):
     ```bash
     docker compose -f rag_services/docker-compose.yml up -d
     ```
@@ -52,7 +52,7 @@ Este é o módulo RAG (Retrieval-Augmented Generation) do Buscador OSINT Automat
 
     qdrant disponível em http://localhost:6333/dashboard
     redis disponível em http://localhost:6379
-    ollama disponível em http://localhost:11434
+    LLM disponível via OpenRouter (`OPENROUTER_API_KEY`)
     seaweedfs S3 API disponível em http://localhost:8333
 
 ## Testes
@@ -126,7 +126,7 @@ Este é o módulo RAG (Retrieval-Augmented Generation) do Buscador OSINT Automat
 | **Object Storage** | SeaweedFS (S3 API) | Armazenamento de scraps, leve e S3-compatível |
 | **Embeddings** | `paraphrase-multilingual-MiniLM-L12-v2` via sentence-transformers | Leve, PT-BR, CPU-friendly |
 | **NER** | spaCy `pt_core_news_lg` | Entidades padrão + custom rules |
-| **LLM** | Ollama (local) | **Apenas** para explicar vínculos |
+| **LLM** | OpenRouter (`mistralai/mistral-small-2603`) | **Apenas** para explicar vínculos |
 | **Framework** | LangChain | Mais simples que LlamaIndex |
 
 ---
@@ -156,7 +156,7 @@ flowchart LR
         subgraph Processing["Processamento"]
             direction TB
             INF["Inferência<br/>Regras + Vetores"]
-            LLM["LLM<br/>Ollama<br/>(só explicação)"]
+            LLM["LLM<br/>OpenRouter<br/>(só explicação)"]
         end
         
         subgraph Output["Saída"]
@@ -200,7 +200,7 @@ sequenceDiagram
     participant Ingestion as Ingestão
     participant NER as spaCy NER
     participant Qdrant as Qdrant
-    participant Ollama as Ollama (llama3.1:8b)
+    participant OpenRouter as OpenRouter (mistral-small-2603)
     
     %% Ingestão prévia (assíncrona)
     Cliente->>API: POST /process {alvo_id, scrape_ids}
@@ -230,8 +230,8 @@ sequenceDiagram
         API->>Qdrant: buscar evidências (top-k)
         Qdrant-->>API: chunks relevantes
         
-        API->>Ollama: explicar_vinculo()<br/>(único uso do LLM)
-        Ollama-->>API: resumo em linguagem natural
+        API->>OpenRouter: chat/completions<br/>(único uso do LLM)
+        OpenRouter-->>API: resumo em linguagem natural
     end
     
     API->>API: compilar DossieData<br/>(entidades + timeline + alertas)
@@ -291,7 +291,7 @@ sequenceDiagram
 |-------|-----------|-----------|
 | Recuperação de contexto | Qdrant (segunda consulta) | Busca semântica por evidências do vínculo específico |
 | Montagem de prompt | Python (f-string) | Template com dados estruturados (não deixa LLM inferir) |
-| Geração de texto | Ollama (local) | Modelo `llama3.1:8b`, max_tokens=200, temperature=0.3 |
+| Geração de texto | OpenRouter | Modelo `mistralai/mistral-small-2603`, max_tokens configurável, temperature=0.1 |
 | Parsing | Python (strip) | Limpeza da resposta |
 
 **Prompt template:**
@@ -337,7 +337,7 @@ Escreva 2-3 frases objetivas em português.
       "score_vinculo": 0.0-1.0,
       "tipo_vinculo": "familiar|social|profissional|criminoso",
       "fontes_distintas": ["instagram", "jusbrasil"],
-      "explicacao": "string (gerada por Ollama)",
+      "explicacao": "string (gerada via OpenRouter)",
       "evidencias": [...]
     }
   ],
@@ -360,7 +360,7 @@ Escreva 2-3 frases objetivas em português.
 | Banco vetorial | Qdrant | - |
 | Embeddings | sentence-transformers (MiniLM) | intfloat/e5-large |
 | NLP/NER | spaCy `pt_core_news_lg` + Matcher | GLiNER, Splink |
-| LLM | Ollama (`llama3.1:8b`) | APIs pagas, modelos grandes |
+| LLM | OpenRouter (`mistralai/mistral-small-2603`) | Ollama local |
 | Framework RAG | LangChain (básico) | LlamaIndex, agentes complexos |
 | OCR | **Nenhum** | Tesseract, PaddleOCR |
 | Entity Resolution | **Nenhum** (deduplicação simples) | Splink, Record Linkage |
@@ -402,5 +402,5 @@ backend/
 | **S2** | spaCy NER + Qdrant busca semântica | Média |
 | **S3 (Inferência)** | **Regras de inferência** (co-ocorrência, contexto) | Média |
 | **S4** | API `/vinculos` + `/dossie` | Baixa |
-| **S5** | LLM explicação (Ollama) + timeline | Baixa |
+| **S5** | LLM explicação (OpenRouter) + timeline | Baixa |
 | **S6** | Integração + testes | Baixa |

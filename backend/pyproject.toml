@@ -37,7 +37,6 @@ dependencies = [
     "qdrant-client>=1.17.1,<2.0.0",
     "sentence-transformers>=5.4.1,<6.0.0",
     "spacy>=3.8.14,<4",
-    "ollama>=0.6.1,<0.7.0",
     "langchain-text-splitters>=1.1.2,<2.0.0",
     "python-dotenv>=1.2.2,<2.0.0",
     "httpx>=0.28.1,<0.29.0",

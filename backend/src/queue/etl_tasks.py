@@ -661,7 +661,7 @@ def _rag_trigger_output(
 def trigger_rag_ingestion(self, load_result: dict[str, Any]) -> dict[str, Any]:
     """Dispatch automatic RAG ingestion after the ETL chain has loaded data.
 
-    This task is intentionally best-effort: Qdrant/Ollama/embedding outages
+    This task is intentionally best-effort: Qdrant/LLM/embedding outages
     must not undo the ETL load or the chain-of-custody records that already
     committed. Operators get an audit row either way.
 

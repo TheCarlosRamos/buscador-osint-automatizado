@@ -598,7 +598,9 @@ def get_dossier_pdf_endpoint(
         },
     )
 
-    inquiry_number = payload.get("inquiry_number") if isinstance(payload, dict) else getattr(payload, "inquiry_number", None)
+    inquiry_number = (
+        payload.get("inquiry_number") if isinstance(payload, dict) else getattr(payload, "inquiry_number", None)
+    )
     safe_inquiry = (inquiry_number or "").replace("/", "-").replace("\\", "-").strip("-") or f"dossier-{dossier_id}"
     pdf_filename = f"dossie_{safe_inquiry}.pdf"
 

@@ -4,7 +4,6 @@ import os
 import uuid
 from collections.abc import Iterator
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
@@ -94,36 +93,21 @@ def real_qdrant_client() -> Iterator[QdrantClient]:
 
 
 @pytest.fixture
-def ollama_ready() -> str:
-    base_url = settings.OLLAMA_BASE_URL.rstrip("/")
-    model_name = os.getenv("RAG_INTEGRATION_LLM_MODEL", settings.LLM_MODEL_NAME)
-    try:
-        response = httpx.get(f"{base_url}/api/tags", timeout=5)
-        response.raise_for_status()
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(
-            "Ollama real indisponivel; suba com: "
-            "cd backend && docker compose -f rag_services/docker-compose.yml up -d ollama "
-            f"({exc.__class__.__name__})"
-        )
-
-    models_available = {model.get("name") for model in response.json().get("models", [])}
-    resolved_model = model_name if ":" in model_name else f"{model_name}:latest"
-    if model_name in models_available:
-        return model_name
-    if resolved_model in models_available:
-        return resolved_model
-    pytest.skip(f"Modelo Ollama {model_name!r} nao carregado. Modelos disponiveis: {sorted(models_available)}")
+def openrouter_ready() -> str:
+    api_key = os.getenv("OPENROUTER_API_KEY", settings.OPENROUTER_API_KEY)
+    if not api_key:
+        pytest.skip("OpenRouter real indisponivel: defina OPENROUTER_API_KEY para rodar este teste")
+    return os.getenv("RAG_INTEGRATION_LLM_MODEL", settings.OPENROUTER_MODEL)
 
 
-def test_dossie_endpoint_runs_full_rag_flow_with_real_qdrant_ollama_and_auth(
+def test_dossie_endpoint_runs_full_rag_flow_with_real_qdrant_openrouter_and_auth(
     app_with_real_auth: tuple[TestClient, sessionmaker],
     real_qdrant_client: QdrantClient,
-    ollama_ready: str,
+    openrouter_ready: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, session_factory = app_with_real_auth
-    monkeypatch.setattr(settings, "LLM_MODEL_NAME", ollama_ready)
+    monkeypatch.setattr(settings, "OPENROUTER_MODEL", openrouter_ready)
     monkeypatch.setattr(settings, "LLM_TIMEOUT_SECONDS", 120.0)
     monkeypatch.setattr(settings, "LLM_NUM_PREDICT", 96)
     monkeypatch.setattr(settings, "LLM_POST_EXPLANATION_LIMIT", 1)
@@ -168,8 +152,8 @@ def test_dossie_endpoint_runs_full_rag_flow_with_real_qdrant_ollama_and_auth(
         first_link = payload["vinculos"][0]
         assert first_link["pessoa_id"] == "person_maria"
         assert first_link["explicacao_llm"]["status"] == "ok"
-        assert first_link["explicacao_llm"]["generated_by"] == "ollama"
-        assert first_link["explicacao_llm"]["model"] == ollama_ready
+        assert first_link["explicacao_llm"]["generated_by"] == "openrouter"
+        assert first_link["explicacao_llm"]["model"] == openrouter_ready
         assert first_link["explicacao_llm"]["is_ai_generated"] is True
         assert first_link["explicacao_llm"]["text"]
         explanation_chunk_ids = set(first_link["explicacao_llm"]["source_chunk_ids"])
@@ -182,7 +166,7 @@ def test_dossie_endpoint_runs_full_rag_flow_with_real_qdrant_ollama_and_auth(
         explained_posts = [post for post in payload["postagens"] if post.get("explicacao_llm")]
         assert len(explained_posts) == 1
         assert explained_posts[0]["explicacao_llm"]["status"] == "ok"
-        assert explained_posts[0]["explicacao_llm"]["generated_by"] == "ollama"
+        assert explained_posts[0]["explicacao_llm"]["generated_by"] == "openrouter"
         assert explained_posts[0]["explicacao_llm"]["is_ai_generated"] is True
         assert explained_posts[0]["explicacao_llm"]["source_chunk_ids"] == [explained_posts[0]["chunk_id"]]
         assert explained_posts[0]["usuario_rede_social"] == "@fulano"
@@ -192,10 +176,10 @@ def test_dossie_endpoint_runs_full_rag_flow_with_real_qdrant_ollama_and_auth(
 
         resumo_llm = payload.get("resumo_llm") or {}
         assert resumo_llm.get("status") == "ok", resumo_llm
-        assert resumo_llm.get("generated_by") == "ollama"
+        assert resumo_llm.get("generated_by") == "openrouter"
         assert resumo_llm.get("is_ai_generated") is True
         assert resumo_llm.get("text")
-        assert resumo_llm.get("model") == ollama_ready
+        assert resumo_llm.get("model") == openrouter_ready
     finally:
         real_qdrant_client.delete_collection(collection_name=collection_name)
 

@@ -166,8 +166,7 @@ def list_active_plugins() -> dict[str, type[BaseScraper]]:
     return {
         name: cls
         for name, cls in _REGISTRY.items()
-        if (residential_ok or not cls.requires_residential_proxy)
-        and (stub_ok or name != "stub")
+        if (residential_ok or not cls.requires_residential_proxy) and (stub_ok or name != "stub")
     }
 
 

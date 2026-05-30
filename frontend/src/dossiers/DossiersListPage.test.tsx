@@ -248,10 +248,10 @@ describe('DossiersListPage', () => {
     renderListPage();
 
     await waitFor(() => {
-      expect(screen.getByText('Erro ao carregar')).toBeInTheDocument();
+    expect(screen.getByText('Erro ao carregar')).toBeInTheDocument();
     });
     expect(
-      screen.getByText(/Nao foi possivel carregar os dossiês/),
+      screen.getByText(/Não foi possível carregar os dossiês/),
     ).toBeInTheDocument();
   });
 

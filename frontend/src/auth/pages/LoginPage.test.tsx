@@ -16,6 +16,7 @@ vi.mock('../../api/auth', () => ({
 }));
 
 import { ApiError } from '../../api/errors';
+import { clearTokens } from '../../api/token-store';
 import { SessionProvider } from '../session-context';
 import { LoginPage } from './LoginPage';
 
@@ -37,6 +38,7 @@ describe('LoginPage', () => {
     loginMock.mockReset();
     logoutMock.mockReset();
     getCurrentUserMock.mockReset();
+    clearTokens();
   });
 
   it('submits credentials and navigates to / on success', async () => {

@@ -269,10 +269,10 @@ describe('DossierDetailPage dossier revision workflow (#245)', () => {
     renderAt('/dossiers/42');
 
     await userEvent.click(
-      await screen.findByRole('button', { name: /Revisar Dossie/i }),
+      await screen.findByRole('button', { name: /Revisar Dossiê/i }),
     );
 
-    const dialog = screen.getByRole('dialog', { name: /Revisar dossie/i });
+    const dialog = screen.getByRole('dialog', { name: /Revisar Dossiê/i });
     expect(within(dialog).getAllByText(/DODF/).length).toBeGreaterThan(0);
     expect(within(dialog).getAllByText('Joao da Silva').length).toBeGreaterThan(
       0,
@@ -290,7 +290,7 @@ describe('DossierDetailPage dossier revision workflow (#245)', () => {
       within(dialog).getByText((_content, element) =>
         Boolean(
           element?.tagName.toLowerCase() === 'p' &&
-            element.textContent?.includes('2 itens selecionados para remocao'),
+            element.textContent?.includes('2 itens selecionados para remoção'),
         ),
       ),
     ).toBeInTheDocument();
@@ -299,18 +299,18 @@ describe('DossierDetailPage dossier revision workflow (#245)', () => {
     );
 
     const confirm = within(dialog).getByRole('button', {
-      name: /Confirmar Revisao/i,
+      name: /Confirmar Revisão/i,
     });
     expect(confirm).toBeDisabled();
 
     await userEvent.type(
-      within(dialog).getByLabelText(/Justificativa da Revisao/i),
+      within(dialog).getByLabelText(/Justificativa da Revisão/i),
       'Remocao de resultados fora de escopo',
     );
     expect(confirm).toBeEnabled();
 
     await userEvent.click(
-      within(dialog).getByRole('button', { name: /Ver dados tecnicos/i }),
+      within(dialog).getByRole('button', { name: /Ver dados técnicos/i }),
     );
     expect(within(dialog).getByText(/"cpf"/)).toBeInTheDocument();
 
@@ -359,9 +359,9 @@ describe('DossierDetailPage dossier revision workflow (#245)', () => {
     renderAt('/dossiers/42');
 
     expect(
-      await screen.findByText('Versao Substituida / Antiga'),
+      await screen.findByText('Versão Substituída / Antiga'),
     ).toBeInTheDocument();
-    expect(screen.getByText('Versao Atual')).toBeInTheDocument();
+    expect(screen.getByText('Versão Atual')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Baixar PDF' })).toHaveLength(
       3,
     );

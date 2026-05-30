@@ -10,7 +10,7 @@ from qdrant_client.http import models
 from src.rag.config import settings
 from src.rag.db.qdrant_client import get_qdrant_client
 from src.rag.services.inference.engine import MAX_CHUNKS_PER_INFERENCE, LinkInferenceEngine
-from src.rag.services.llm import DEFAULT_PROJECT_OBJECTIVE, OllamaExplainer
+from src.rag.services.llm import DEFAULT_PROJECT_OBJECTIVE, OpenRouterExplainer
 from src.rag.services.utils import first_present, source_attribution
 
 logger = structlog.get_logger(__name__)
@@ -74,10 +74,7 @@ class QdrantDossieRepository:
 
         if excluded_evidence_ids:
             excluded_set = set(excluded_evidence_ids)
-            chunks = [
-                c for c in chunks
-                if not (set(c.get("evidence_ids") or []) & excluded_set)
-            ]
+            chunks = [c for c in chunks if not (set(c.get("evidence_ids") or []) & excluded_set)]
 
         return chunks
 
@@ -152,12 +149,12 @@ class DossieCompiler:
         repository: QdrantDossieRepository | None = None,
         engine: LinkInferenceEngine | None = None,
         timeline_builder: TimelineBuilder | None = None,
-        explainer: OllamaExplainer | None = None,
+        explainer: OpenRouterExplainer | None = None,
     ) -> None:
         self.repository = repository or QdrantDossieRepository()
         self.engine = engine or LinkInferenceEngine(client=self.repository.client)
         self.timeline_builder = timeline_builder or TimelineBuilder()
-        self.explainer = explainer or OllamaExplainer()
+        self.explainer = explainer or OpenRouterExplainer()
 
     async def compile(
         self,
@@ -245,7 +242,7 @@ class DossieCompiler:
             "postagens": postagens,
             "timeline": timeline,
             "observacoes": [
-                "As explicacoes por LLM sao geradas localmente via Ollama e servem apenas para apoio a revisao humana.",
+                "As explicacoes por LLM sao geradas via OpenRouter e servem apenas para apoio a revisao humana.",
                 "A existencia dos vinculos e determinada por regras deterministicas de RAG/NER, nao pelo LLM.",
             ],
         }
@@ -262,7 +259,7 @@ class DossieCompiler:
             logger.warning("llm_explanation_failed", alvo_id=alvo_id, pessoa_id=link.get("pessoa_id"), error=str(exc))
             enriched["explicacao_llm"] = {
                 "status": "unavailable",
-                "generated_by": "ollama",
+                "generated_by": self._explainer_provider(),
                 "model": getattr(self.explainer, "model_name", None),
                 "is_ai_generated": True,
                 "text": "Explicacao LLM indisponivel no momento; consulte as evidencias e regras deterministicas.",
@@ -288,7 +285,7 @@ class DossieCompiler:
         if not chunks and not links:
             return {
                 "status": "skipped",
-                "generated_by": "ollama",
+                "generated_by": self._explainer_provider(),
                 "model": getattr(self.explainer, "model_name", None),
                 "is_ai_generated": False,
                 "text": (
@@ -314,7 +311,7 @@ class DossieCompiler:
             )
             return {
                 "status": "unavailable",
-                "generated_by": "ollama",
+                "generated_by": self._explainer_provider(),
                 "model": getattr(self.explainer, "model_name", None),
                 "is_ai_generated": False,
                 "text": "Resumo LLM indisponivel no momento; consulte vinculos, timeline e evidencias.",
@@ -382,7 +379,7 @@ class DossieCompiler:
             )
             return {
                 "status": "unavailable",
-                "generated_by": "ollama",
+                "generated_by": self._explainer_provider(),
                 "model": getattr(self.explainer, "model_name", None),
                 "is_ai_generated": True,
                 "text": (
@@ -392,6 +389,9 @@ class DossieCompiler:
                 "source_attribution": chunk.get("source_attribution") or source_attribution(chunk),
                 "error": exc.__class__.__name__,
             }
+
+    def _explainer_provider(self) -> str:
+        return str(getattr(self.explainer, "provider_name", "openrouter"))
 
     def _postagem_sort_key(self, post: dict[str, Any]) -> tuple[tuple[int, datetime | str], str, str]:
         return (_date_sort_key(post.get("data")), post.get("fonte") or "", str(post.get("chunk_id") or ""))

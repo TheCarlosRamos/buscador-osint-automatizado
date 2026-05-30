@@ -1373,10 +1373,10 @@ class TestGetDossierPdf:
 
         # Stub the storage helper at the router's import site so the
         # test doesn't hit boto3 / MinIO. Capture the call args.
-        captured: list[tuple[str, int]] = []
+        captured: list[tuple[str, int, str | None]] = []
 
-        def fake_url(storage_path: str, *, ttl_seconds: int = 300) -> str:
-            captured.append((storage_path, ttl_seconds))
+        def fake_url(storage_path: str, *, ttl_seconds: int = 300, filename: str | None = None) -> str:
+            captured.append((storage_path, ttl_seconds, filename))
             return f"https://example-minio/{storage_path}?X-Amz-Signature=abc123"
 
         from src.dossier import router as dossier_router_mod
@@ -1392,6 +1392,7 @@ class TestGetDossierPdf:
         assert len(captured) == 1
         assert captured[0][1] == 300
         assert captured[0][0].startswith("buscas/")
+        assert captured[0][2] == "dossie_INQ-PDF.pdf"
 
         with SessionLocal() as s:
             from database.models import AuditLog
@@ -1486,7 +1487,7 @@ class TestGetDossierPdf:
         monkeypatch.setattr(
             dossier_router_mod,
             "gerar_url_download_dossier",
-            lambda _path, *, ttl_seconds=300: None,
+            lambda _path, *, ttl_seconds=300, filename=None: None,
         )
 
         resp = client.get(f"/api/dossiers/{dossier_id}/pdf")

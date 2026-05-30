@@ -10,7 +10,7 @@ RAG_COMPOSE ?= $(COMPOSE) --project-directory $(RAG_SERVICES_DIR) -p buscador-ra
 .DEFAULT_GOAL := help
 
 .PHONY: help check-tools setup-env setup install-frontend build up up-headed up-vault down restart reset \
-	logs logs-backend logs-frontend ps status health smoke sync-db-roles seed-admin ollama-warmup test-user \
+	logs logs-backend logs-frontend ps status health smoke sync-db-roles seed-admin test-user \
 	test test-backend test-workers test-frontend test-e2e test-rag-llm lint lint-python lint-frontend format format-check
 
 help: ## Mostra os comandos disponiveis
@@ -149,24 +149,16 @@ test-user: setup-env ## Sobe tudo sem mocks, incluindo servicos RAG, e imprime U
 	@printf "  Backend:  http://localhost:8000\n"
 	@printf "  Docs API: http://localhost:8000/docs\n"
 	@printf "  RAG Qdrant: http://localhost:16333\n"
-	@printf "  RAG Ollama: http://localhost:11434\n"
 	@printf "  RAG SeaweedFS: http://localhost:18333\n"
+	@printf "  RAG LLM: OpenRouter (%s)\n" "$${OPENROUTER_MODEL:-mistralai/mistral-small-2603}"
 	@printf "  Admin dev: admin@example.com / ChangeMeDev123!\n\n"
 	@printf "Para acompanhar erros durante o teste: make logs\n"
 
 test: test-backend test-workers test-frontend ## Roda testes automatizados principais
 
-ollama-warmup: ## Aquece llama no container ollama (rede Docker; 1a chamada e lenta no Mac)
-	@printf "Aquecendo http://ollama:11434 (1-3 min no Mac Docker)...\n"
-	@$(COMPOSE) exec -T backend-worker curl -fsS --max-time 600 \
-		-X POST http://ollama:11434/api/generate \
-		-H 'Content-Type: application/json' \
-		-d '{"model":"llama3.2:1b","prompt":"Diga ok.","stream":false,"options":{"num_predict":16}}' \
-		| python3 -c "import json,sys; r=json.load(sys.stdin); print('Resposta:', (r.get('response') or '')[:80])"
-
-test-rag-llm: ## Testes unitarios RAG/LLM + integracao Ollama (se disponivel)
+test-rag-llm: ## Testes unitarios RAG/LLM + integracao OpenRouter (se configurada)
 	cd $(BACKEND_DIR) && uv run pytest \
-		tests/rag/services/test_ollama_explainer.py \
+		tests/rag/services/test_openrouter_explainer.py \
 		tests/rag/services/test_dossie_compiler.py \
 		tests/unit/test_target_resolution.py \
 		tests/rag/integration/test_dossie_llm_e2e.py -v --tb=short

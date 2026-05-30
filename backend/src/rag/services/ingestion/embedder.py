@@ -1,4 +1,5 @@
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ def _resolve_cache_folder() -> str | None:
     cache_root = (
         os.getenv("SENTENCE_TRANSFORMERS_HOME")
         or os.getenv("HF_HOME")
-        or "/tmp/hf-cache/sentence-transformers"
+        or str(Path(tempfile.gettempdir()) / "hf-cache" / "sentence-transformers")
     )
     cache_path = Path(cache_root)
     try:

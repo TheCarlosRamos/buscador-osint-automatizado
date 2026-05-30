@@ -25,7 +25,6 @@ from database.connection import SessionLocal
 from database.models import Dossier
 from src.core.celery_app import app
 from src.dossier.pdf_renderer import render_dossier_pdf
-from src.dossier.target_resolution import resolve_investigation_display_name
 from src.dossier.service import (
     DossierAlreadyExistsError,
     DossierError,
@@ -35,6 +34,7 @@ from src.dossier.service import (
     get_revision_filters,
     preparar_dados_para_relatorio,
 )
+from src.dossier.target_resolution import resolve_investigation_display_name
 from src.events import EventType, publish_event
 from src.events.kafka import KafkaEventPublisher
 
