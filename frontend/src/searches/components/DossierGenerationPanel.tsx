@@ -86,9 +86,7 @@ export function DossierGenerationPanel({
   }
 
   async function handleDownload() {
-    if (!dossier?.dossierId) {
-      return;
-    }
+    if (!dossier?.dossierId || downloading) return;
     setDownloading(true);
     setError(null);
     try {
