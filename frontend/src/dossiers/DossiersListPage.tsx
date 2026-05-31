@@ -105,9 +105,7 @@ export function DossiersListPage() {
           setData(null);
         }
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        setLoading(false);
       }
     })();
 
