@@ -124,6 +124,12 @@ def _issue_token_pair(
         ip=ctx.ip,
         user_agent=ctx.user_agent,
     )
+    # Commit before minting the token: the access token carries the session id
+    # (sid claim), and /auth/me validates that session against the DB. Without
+    # an explicit commit here, FastAPI's get_db generator commits only after the
+    # response is sent, creating a race where the client calls /auth/me with a
+    # valid token before the session row is visible to other DB connections.
+    db.commit()
 
     access_token, expires_in = security.create_access_token(user.id, user.role, session.id, settings, secret)
 
