@@ -56,6 +56,7 @@ describe('ProtectedRoute', () => {
         expiresIn: 900,
       },
       isAuthenticated: true,
+      isRestoring: false,
       signIn: vi.fn(),
       signOut: vi.fn(),
     };

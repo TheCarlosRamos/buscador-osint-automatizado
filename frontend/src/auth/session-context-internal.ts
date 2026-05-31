@@ -9,6 +9,7 @@ export interface SessionState {
 
 export interface SessionContextValue extends SessionState {
   isAuthenticated: boolean;
+  isRestoring: boolean;
   signIn(tokens: TokenPair): Promise<void>;
   signOut(): Promise<void>;
 }

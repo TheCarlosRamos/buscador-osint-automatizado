@@ -8,8 +8,9 @@ export interface ProtectedRouteProps {
 }
 
 export function ProtectedRoute({ children }: ProtectedRouteProps) {
-  const { isAuthenticated } = useSession();
+  const { isAuthenticated, isRestoring } = useSession();
   const location = useLocation();
+  if (isRestoring) return null;
   if (!isAuthenticated) {
     // Preserve the attempted URL (pathname + search) so the login page can
     // return the user there after a successful sign-in. Without this, deep

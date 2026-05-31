@@ -36,6 +36,7 @@ function makeAuthedContext(
       expiresIn: 900,
     },
     isAuthenticated: true,
+    isRestoring: false,
     signIn: vi.fn(),
     signOut: vi.fn().mockResolvedValue(undefined),
     ...overrides,
