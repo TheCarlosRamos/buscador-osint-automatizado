@@ -15,6 +15,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     user: null,
     tokens: null,
   });
+  const [isRestoring, setIsRestoring] = useState(() => !!tokenStore.accessToken);
 
   useEffect(() => {
     const { accessToken, refreshToken, tokenType, expiresIn } = tokenStore;
@@ -24,7 +25,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         tokens: { accessToken, refreshToken, tokenType: tokenType ?? 'bearer', expiresIn: expiresIn ?? 0 },
         user,
       }))
-      .catch(() => clearTokens());
+      .catch(() => clearTokens())
+      .finally(() => setIsRestoring(false));
   }, []); // runs once on mount to restore session from sessionStorage
 
   const signIn = useCallback(async (tokens: TokenPair) => {
@@ -52,10 +54,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     () => ({
       ...state,
       isAuthenticated: state.tokens !== null && state.user !== null,
+      isRestoring,
       signIn,
       signOut,
     }),
-    [state, signIn, signOut],
+    [state, isRestoring, signIn, signOut],
   );
 
   return (
