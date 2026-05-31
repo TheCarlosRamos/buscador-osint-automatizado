@@ -256,10 +256,12 @@ export function SearchProgressPage() {
     if (validSearchId === null) return;
     if (streamStatus !== 'error') return;
     if (TERMINAL_STATUSES.has(stateRef.current.searchStatus)) return;
+    let cancelled = false;
     const timer = window.setInterval(() => {
       void (async () => {
         try {
           const status = await getSearchStatus(validSearchId);
+          if (cancelled) return;
           setState((prev) => ({
             ...prev,
             searchStatus: status.status,
@@ -274,6 +276,7 @@ export function SearchProgressPage() {
       })();
     }, POLLING_INTERVAL_MS);
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
     };
   }, [streamStatus, validSearchId]);

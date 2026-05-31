@@ -64,6 +64,7 @@ export function DossierGenerationPanel({
   const [downloading, setDownloading] = useState(false);
 
   async function handleGenerate() {
+    if (submitting) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -85,9 +86,7 @@ export function DossierGenerationPanel({
   }
 
   async function handleDownload() {
-    if (!dossier?.dossierId) {
-      return;
-    }
+    if (!dossier?.dossierId || downloading) return;
     setDownloading(true);
     setError(null);
     try {
