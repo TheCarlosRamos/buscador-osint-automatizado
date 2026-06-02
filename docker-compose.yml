@@ -41,8 +41,6 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
-      ollama:
-        condition: service_healthy
       seaweedfs:
         condition: service_started
     environment:
@@ -64,14 +62,17 @@ services:
       QDRANT_PORT: ${QDRANT_PORT:-6333}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       SEAWEEDFS_ENDPOINT_URL: ${SEAWEEDFS_ENDPOINT_URL:-http://seaweedfs:8333}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
-      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-llama3.2:1b}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-mistralai/mistral-small-2603}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      OPENROUTER_HTTP_REFERER: ${OPENROUTER_HTTP_REFERER:-}
+      OPENROUTER_APP_TITLE: "${OPENROUTER_APP_TITLE:-Buscador OSINT Automatizado}"
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
       LLM_SUMMARY_TIMEOUT_SECONDS: ${LLM_SUMMARY_TIMEOUT_SECONDS:-600}
       LLM_SUMMARY_NUM_PREDICT: ${LLM_SUMMARY_NUM_PREDICT:-192}
       LLM_NUM_PREDICT: ${LLM_NUM_PREDICT:-384}
       LLM_POST_EXPLANATION_LIMIT: ${LLM_POST_EXPLANATION_LIMIT:-5}
-      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_INTERNAL_BOOTSTRAP_SERVERS:-kafka:29092}
       VAULT_ENABLED: ${VAULT_ENABLED:-false}
       VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
@@ -119,8 +120,6 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
-      ollama:
-        condition: service_healthy
       backend:
         condition: service_healthy
       seaweedfs:
@@ -142,14 +141,17 @@ services:
       QDRANT_PORT: ${QDRANT_PORT:-6333}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       SEAWEEDFS_ENDPOINT_URL: ${SEAWEEDFS_ENDPOINT_URL:-http://seaweedfs:8333}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
-      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-llama3.2:1b}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-mistralai/mistral-small-2603}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      OPENROUTER_HTTP_REFERER: ${OPENROUTER_HTTP_REFERER:-}
+      OPENROUTER_APP_TITLE: "${OPENROUTER_APP_TITLE:-Buscador OSINT Automatizado}"
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
       LLM_SUMMARY_TIMEOUT_SECONDS: ${LLM_SUMMARY_TIMEOUT_SECONDS:-600}
       LLM_SUMMARY_NUM_PREDICT: ${LLM_SUMMARY_NUM_PREDICT:-192}
       LLM_NUM_PREDICT: ${LLM_NUM_PREDICT:-384}
       LLM_POST_EXPLANATION_LIMIT: ${LLM_POST_EXPLANATION_LIMIT:-5}
-      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_INTERNAL_BOOTSTRAP_SERVERS:-kafka:29092}
       VAULT_ENABLED: ${VAULT_ENABLED:-false}
       VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
@@ -251,34 +253,6 @@ services:
       - "${QDRANT_PUBLISH_PORT:-6333}:6333"
     volumes:
       - qdrant-data:/qdrant/storage
-
-  # Local LLM for dossier summaries (RF05). Always use http://ollama:11434 from app containers.
-  # On Mac: quit the native Ollama app so port 11434 is free for this container.
-  ollama:
-    image: ollama/ollama:latest
-    ports:
-      - "${OLLAMA_HOST_PORT:-11434}:11434"
-    volumes:
-      - ollama-data:/root/.ollama
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        ollama serve &
-        sleep 5
-        ollama pull "$$OLLAMA_DEV_MODEL"
-        wait
-    environment:
-      OLLAMA_DEV_MODEL: ${LLM_MODEL_NAME:-llama3.2:1b}
-    healthcheck:
-      test: ["CMD-SHELL", "ollama list | grep -Fq \"$$OLLAMA_DEV_MODEL\""]
-      interval: 30s
-      timeout: 15s
-      retries: 40
-      start_period: 120s
-    deploy:
-      resources:
-        limits:
-          memory: 6g
 
   postgres:
     image: postgres:16-alpine
@@ -697,7 +671,6 @@ volumes:
   postgres-data:
   seaweed-data:
   qdrant-data:
-  ollama-data:
   kafka-data:
   wazuh_api_configuration:
   wazuh_etc:

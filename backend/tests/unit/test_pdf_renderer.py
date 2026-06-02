@@ -164,10 +164,10 @@ class TestRendererContent:
         data["rag_dossie"] = {
             "resumo_llm": {
                 "status": "ok",
-                "generated_by": "ollama",
-                "model": "llama3.1:8b",
+                "generated_by": "openrouter",
+                "model": "mistralai/mistral-small-2603",
                 "is_ai_generated": True,
-                "text": "Resumo executivo gerado pelo LLM local com base nos chunks recuperados.",
+                "text": "Resumo executivo gerado pelo LLM com base nos chunks recuperados.",
                 "source_chunk_ids": ["chunk-1", "chunk-2"],
             },
             "vinculos": [
@@ -190,8 +190,8 @@ class TestRendererContent:
                     ],
                     "explicacao_llm": {
                         "status": "ok",
-                        "generated_by": "ollama",
-                        "model": "llama3.1:8b",
+                        "generated_by": "openrouter",
+                        "model": "mistralai/mistral-small-2603",
                         "is_ai_generated": True,
                         "text": "A correlacao e preliminar e depende de revisao humana.",
                         "source_chunk_ids": ["chunk-1"],
@@ -204,7 +204,7 @@ class TestRendererContent:
         text = _extract_text(out)
 
         assert "Resumo Gerado por LLM" in text
-        assert "Resumo executivo gerado pelo LLM local" in text
+        assert "Resumo executivo gerado pelo LLM" in text
         assert "Tipo do vínculo" in text
         assert "Profissional / organização" in text
         assert "Explicação gerada por LLM" in text
@@ -215,8 +215,8 @@ class TestRendererContent:
         data["rag_dossie"] = {
             "resumo_llm": {
                 "status": "ok",
-                "generated_by": "ollama",
-                "model": "llama3.2:1b",
+                "generated_by": "openrouter",
+                "model": "mistralai/mistral-small-2603",
                 "is_ai_generated": True,
                 "text": "**Resumo Executivo** O alvo é Joao Silva. **Coleta** Fontes dodf e wikipedia.",
                 "source_chunk_ids": ["chunk-1"],
@@ -236,8 +236,8 @@ class TestRendererContent:
         data["rag_dossie"] = {
             "resumo_llm": {
                 "status": "unavailable",
-                "generated_by": "ollama",
-                "model": "llama3.1:8b",
+                "generated_by": "openrouter",
+                "model": "mistralai/mistral-small-2603",
                 "is_ai_generated": False,
                 "text": "Resumo LLM indisponivel no momento; consulte vinculos, timeline e evidencias.",
                 "source_chunk_ids": ["chunk-1", "chunk-2"],
@@ -376,8 +376,8 @@ class TestRevisionPdfEnhancements:
         data["rag_dossie"] = {
             "resumo_llm": {
                 "status": "ok",
-                "generated_by": "ollama",
-                "model": "llama3.2:1b",
+                "generated_by": "openrouter",
+                "model": "mistralai/mistral-small-2603",
                 "is_ai_generated": True,
                 "text": "Resumo do dossiê revisado.",
                 "source_chunk_ids": [],
@@ -397,8 +397,8 @@ class TestRevisionPdfEnhancements:
         data["rag_dossie"] = {
             "resumo_llm": {
                 "status": "ok",
-                "generated_by": "ollama",
-                "model": "llama3.2:1b",
+                "generated_by": "openrouter",
+                "model": "mistralai/mistral-small-2603",
                 "is_ai_generated": True,
                 "text": "Resumo original sem badge.",
                 "source_chunk_ids": [],

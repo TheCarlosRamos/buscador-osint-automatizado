@@ -40,7 +40,9 @@ class ScraperHealthItemResponse(BaseModel):
     )
     total_attempts: int = Field(
         default=0,
-        description="Total scrape attempts recorded. Used by the frontend to show progress toward the UNKNOWN→ACTIVE threshold.",
+        description=(
+            "Total scrape attempts recorded. Used by the frontend to show progress toward the UNKNOWN→ACTIVE threshold."
+        ),
     )
 
 

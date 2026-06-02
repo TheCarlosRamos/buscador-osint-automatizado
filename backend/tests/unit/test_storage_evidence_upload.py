@@ -23,9 +23,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from botocore.exceptions import ClientError
-
 import storage.services as storage_services
+from botocore.exceptions import ClientError
 from storage.services import fazer_upload_evidencia
 
 

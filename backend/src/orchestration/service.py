@@ -435,9 +435,9 @@ def _fan_out_to_scrapers(
     spot known-down plugins without running the search.
 
     Empty fan-out (no plugins matched ANY criterion's intent + role
-    after the health gate): mark the search as ``failed``, audit
-    ``search.no_plugins_matched``, and publish ``SEARCH_FAILED`` so SSE
-    subscribers don't hang waiting for events that will never come.
+    after the health gate): mark the search as ``completed``, audit
+    ``search.no_plugins_matched``, and publish ``SEARCH_COMPLETED`` so
+    SSE subscribers don't hang waiting for events that will never come.
     """
     from src.core.celery_app import app as celery_app  # noqa: PLC0415 - avoid circular at module load
     from src.scrapers.service import (  # noqa: PLC0415
@@ -501,11 +501,11 @@ def _fan_out_to_scrapers(
     if not dispatched:
         # No plugins matched any criterion's intent + role after the
         # health gate. Don't leave the search hanging in ``dispatched``
-        # — flip to ``failed`` and audit the empty fan-out so an
+        # — flip to ``completed`` and audit the empty fan-out so an
         # operator can spot a misconfigured registry or worker boot
-        # registration failure. A no-scraper run is not a completed
-        # investigation.
-        search.status = "failed"
+        # registration failure while clients still get a clean terminal
+        # state.
+        search.status = "completed"
         db.flush()
         record_audit(
             db,
@@ -520,7 +520,7 @@ def _fan_out_to_scrapers(
         )
         publish_event(
             publisher,
-            event_type=EventType.SEARCH_FAILED,
+            event_type=EventType.SEARCH_COMPLETED,
             search_id=search.id,
             user_id=search.created_by,
             details={
@@ -728,13 +728,10 @@ def _source_summaries_from_payload(payload: dict[str, Any]) -> list[dict[str, An
 
 def _count_audit_actions(db: Session, search_id: int, action: str) -> int:
     search_id_str = str(search_id)
-    stmt = (
-        select(func.count(AuditLog.id))
-        .where(
-            AuditLog.action == action,
-            (AuditLog.search_id == search_id)
-            | ((AuditLog.entity_type == "searches") & (AuditLog.entity_id == search_id_str)),
-        )
+    stmt = select(func.count(AuditLog.id)).where(
+        AuditLog.action == action,
+        (AuditLog.search_id == search_id)
+        | ((AuditLog.entity_type == "searches") & (AuditLog.entity_id == search_id_str)),
     )
     return int(db.execute(stmt).scalar_one())
 
@@ -793,9 +790,7 @@ def maybe_mark_search_completed(
         return False
 
     expected_etl_loads = sum(
-        int(run.get("result_count") or 0)
-        for run in terminal_runs
-        if str(run.get("status")) == "SUCCESS"
+        int(run.get("result_count") or 0) for run in terminal_runs if str(run.get("status")) == "SUCCESS"
     )
     completed_etl_loads = _count_audit_actions(db, search_id, "etl.load")
     if completed_etl_loads < expected_etl_loads:
@@ -849,10 +844,14 @@ def _auto_generate_dossier(
 
     from database.models import Dossier  # noqa: PLC0415
 
-    existing = db.query(Dossier).filter(
-        Dossier.search_id == search_id,
-        Dossier.is_latest_version.is_(True),
-    ).first()
+    existing = (
+        db.query(Dossier)
+        .filter(
+            Dossier.search_id == search_id,
+            Dossier.is_latest_version.is_(True),
+        )
+        .first()
+    )
     if existing is not None:
         return
 
@@ -873,6 +872,7 @@ def _auto_generate_dossier(
         generate_dossier.delay(search_id, requested_by_user_id or 0, "RESTRICTED")
 
     from sqlalchemy import event  # noqa: PLC0415
+
     event.listen(db, "after_commit", _dispatch, once=True)
 
 

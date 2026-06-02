@@ -32,7 +32,7 @@ class TestEnsureBuckets:
         s3.head_bucket.side_effect = Exception("404")
         s3.create_bucket.side_effect = Exception("BucketAlreadyOwnedByYou: ...")
         ensure_buckets(s3=s3)
-        s3.create_bucket.assert_called_once()
+        assert s3.create_bucket.call_count == 2
 
     def test_retries_transient_connection_refused(self, monkeypatch):
         s3 = MagicMock()

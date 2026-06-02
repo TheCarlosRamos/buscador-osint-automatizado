@@ -29,11 +29,11 @@ from typing import Any
 
 import structlog
 from botocore.exceptions import ClientError
+from storage.client import get_s3_client, get_s3_public_client
 
 from src.core.vault import VaultClient
 from src.icp import timestamp_signature
 from src.icp.tsa_cert import TsaCertParseError, extract_tsa_cert_metadata
-from storage.client import get_s3_client, get_s3_public_client
 
 # Bucket layout chosen by the database group; not configurable here yet.
 NOME_DO_BUCKET = "bucket-evidencias-pcdf"

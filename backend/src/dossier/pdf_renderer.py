@@ -130,7 +130,9 @@ class _DossierDoc(BaseDocTemplate):
     """Document template that paints header/footer on every page and
     routes ``TOCH1``-styled paragraphs into the TableOfContents flowable."""
 
-    def __init__(self, *args: Any, inquiry_code: str, classification: str, approved: bool = False, **kwargs: Any) -> None:
+    def __init__(
+        self, *args: Any, inquiry_code: str, classification: str, approved: bool = False, **kwargs: Any
+    ) -> None:
         super().__init__(*args, **kwargs)
         self._inquiry_code = inquiry_code
         self._classification = "APROVADO" if approved else classification
@@ -175,7 +177,9 @@ def _build_styles() -> dict[str, ParagraphStyle]:
         "h1": ParagraphStyle("TOCH1", parent=base["Heading1"], fontSize=16, leading=20, spaceBefore=12, spaceAfter=10),
         "h2": ParagraphStyle("H2", parent=base["Heading2"], fontSize=13, leading=16, spaceBefore=8, spaceAfter=6),
         "body": ParagraphStyle("Body", parent=base["BodyText"], fontSize=10, leading=13),
-        "mono": ParagraphStyle("Mono", parent=base["BodyText"], fontName="Courier", fontSize=8, leading=10, wordWrap="CJK"),
+        "mono": ParagraphStyle(
+            "Mono", parent=base["BodyText"], fontName="Courier", fontSize=8, leading=10, wordWrap="CJK"
+        ),
         "small": ParagraphStyle("Small", parent=base["BodyText"], fontSize=8, leading=10, textColor=colors.grey),
         "banner": ParagraphStyle(
             "Banner",

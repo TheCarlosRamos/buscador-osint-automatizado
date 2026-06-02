@@ -17,6 +17,19 @@ logger = structlog.get_logger(__name__)
 IS_CI = os.getenv("CI", "false").lower() == "true"
 
 
+def _service_unavailable(exc: Exception) -> bool:
+    message = str(exc).lower()
+    unavailable_markers = (
+        "could not connect",
+        "connection refused",
+        "endpointconnectionerror",
+        "operation not permitted",
+        "max retries exceeded",
+        "failed to establish",
+    )
+    return any(marker in message for marker in unavailable_markers)
+
+
 @pytest.fixture
 def mock_scraps_batch():
     """Múltiplos scraps para teste de batch."""
@@ -83,11 +96,16 @@ def seaweedfs_loader(mock_scraps_batch):
 
     # Upload de scraps de teste
     for scrap in mock_scraps_batch:
-        loader.s3_client.put_object(
-            Bucket=settings.SEAWEEDFS_BUCKET_NAME,
-            Key=f"{scrap['id']}.json",
-            Body=json.dumps(scrap).encode("utf-8"),
-        )
+        try:
+            loader.s3_client.put_object(
+                Bucket=settings.SEAWEEDFS_BUCKET_NAME,
+                Key=f"{scrap['id']}.json",
+                Body=json.dumps(scrap).encode("utf-8"),
+            )
+        except Exception as exc:
+            if _service_unavailable(exc):
+                pytest.skip(f"SeaweedFS indisponível para testes de integração RAG: {exc}")
+            raise
 
     return loader
 

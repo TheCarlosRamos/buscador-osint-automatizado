@@ -32,14 +32,17 @@ class Settings(BaseSettings):
 
     # Models
     EMBEDDING_MODEL_NAME: str = Field(default="paraphrase-multilingual-MiniLM-L12-v2")
-    LLM_MODEL_NAME: str = Field(default="llama3.1:8b")
-    OLLAMA_BASE_URL: str = Field(default="http://localhost:11434")
+    LLM_PROVIDER: str = Field(default="openrouter")
+    OPENROUTER_API_KEY: str = Field(default="", repr=False)
+    OPENROUTER_MODEL: str = Field(default="mistralai/mistral-small-2603")
+    OPENROUTER_BASE_URL: str = Field(default="https://openrouter.ai/api/v1")
+    OPENROUTER_HTTP_REFERER: str = Field(default="")
+    OPENROUTER_APP_TITLE: str = Field(default="Buscador OSINT Automatizado")
     LLM_TIMEOUT_SECONDS: float = Field(default=30.0)
     LLM_SUMMARY_TIMEOUT_SECONDS: float = Field(default=600.0)
     LLM_SUMMARY_NUM_PREDICT: int = Field(default=192, ge=32, le=384)
     LLM_NUM_PREDICT: int = Field(default=384)
     LLM_POST_EXPLANATION_LIMIT: int = Field(default=5)
-    OLLAMA_KEEP_ALIVE: str = Field(default="10m")
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

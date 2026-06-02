@@ -40,12 +40,13 @@ class FakeEngine:
 
 
 class FakeExplainer:
-    model_name = "llama3.1:8b"
+    provider_name = "openrouter"
+    model_name = "mistralai/mistral-small-2603"
 
     async def explain_link(self, **_kwargs):
         return {
             "status": "ok",
-            "generated_by": "ollama",
+            "generated_by": self.provider_name,
             "model": self.model_name,
             "prompt_version": "test",
             "is_ai_generated": True,
@@ -57,7 +58,7 @@ class FakeExplainer:
         source_attribution = kwargs["chunk"]["source_attribution"]
         return {
             "status": "ok",
-            "generated_by": "ollama",
+            "generated_by": self.provider_name,
             "model": self.model_name,
             "prompt_version": "test-post",
             "is_ai_generated": True,
@@ -69,7 +70,7 @@ class FakeExplainer:
     async def summarize_dossier(self, **_kwargs):
         return {
             "status": "ok",
-            "generated_by": "ollama",
+            "generated_by": self.provider_name,
             "model": self.model_name,
             "prompt_version": "test-summary",
             "is_ai_generated": True,
@@ -80,13 +81,13 @@ class FakeExplainer:
 
 class FailingExplainer(FakeExplainer):
     async def explain_link(self, **_kwargs):
-        raise RuntimeError("ollama offline")
+        raise RuntimeError("openrouter offline")
 
     async def explain_post(self, **_kwargs):
-        raise RuntimeError("ollama offline")
+        raise RuntimeError("openrouter offline")
 
     async def summarize_dossier(self, **_kwargs):
-        raise RuntimeError("ollama offline")
+        raise RuntimeError("openrouter offline")
 
 
 def test_repository_normalizes_qdrant_payloads():
@@ -172,7 +173,7 @@ def test_timeline_builder_sorts_events_and_keeps_chain_of_custody_fields():
     assert timeline[0]["entidades"][0]["entity_id"] == "person_1"
 
 
-def test_dossie_compiler_adds_local_llm_explanations():
+def test_dossie_compiler_adds_openrouter_llm_explanations():
     payloads = [
         {
             "chunk_id": "chunk-1",
@@ -240,7 +241,7 @@ def test_dossie_compiler_skips_llm_summary_when_no_rag_content():
     assert dossie["resumo_llm"]["is_ai_generated"] is False
 
 
-def test_dossie_compiler_keeps_dossier_available_when_ollama_fails():
+def test_dossie_compiler_keeps_dossier_available_when_openrouter_fails():
     compiler = DossieCompiler(
         repository=QdrantDossieRepository(client=FakeQdrantClient([])),
         engine=FakeEngine(),
@@ -309,9 +310,7 @@ def _make_payload(chunk_id: str, evidence_ids: list[int] | None = None) -> dict:
 
 
 def test_load_chunks_exposes_evidence_ids_in_chunk_dict():
-    repository = QdrantDossieRepository(
-        client=FakeQdrantClient([_make_payload("chunk-1", evidence_ids=[10, 20])])
-    )
+    repository = QdrantDossieRepository(client=FakeQdrantClient([_make_payload("chunk-1", evidence_ids=[10, 20])]))
 
     chunks = repository.load_chunks(alvo_id="alvo_1", collection_name="inquiry_1_alvo_1")
 
@@ -351,8 +350,8 @@ def test_load_chunks_drops_chunks_with_excluded_evidence_ids():
 def test_load_chunks_keeps_old_chunks_without_evidence_ids_when_filtering():
     """Chunks without evidence_ids in metadata (pre-#299 data) must be kept conservatively."""
     payloads = [
-        _make_payload("chunk-old"),           # no evidence_ids → keep
-        _make_payload("chunk-drop", [42]),    # overlaps exclusion → drop
+        _make_payload("chunk-old"),  # no evidence_ids → keep
+        _make_payload("chunk-drop", [42]),  # overlaps exclusion → drop
     ]
     repository = QdrantDossieRepository(client=FakeQdrantClient(payloads))
 

@@ -520,7 +520,6 @@ class TestRendererIntegration:
 
 def _seed_revision(db: Session, *, evidence_ids: list[int] | None = None) -> tuple:
     """Seed a parent dossier + draft revision and return (search, user, parent, revised)."""
-    from datetime import UTC, datetime
 
     user = User(
         name="Rev Agent",

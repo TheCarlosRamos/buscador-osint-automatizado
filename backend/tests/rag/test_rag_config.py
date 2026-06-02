@@ -3,6 +3,14 @@ from unittest.mock import MagicMock, patch
 from src.rag.config import Settings
 
 
+def test_openrouter_defaults_are_configured():
+    test_settings = Settings()
+
+    assert test_settings.LLM_PROVIDER == "openrouter"
+    assert test_settings.OPENROUTER_MODEL == "mistralai/mistral-small-2603"
+    assert test_settings.OPENROUTER_BASE_URL == "https://openrouter.ai/api/v1"
+
+
 def test_load_vault_secrets():
     with patch("src.rag.config.VaultClient") as mock_vault_class:
         mock_vault_instance = MagicMock()

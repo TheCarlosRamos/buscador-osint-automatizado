@@ -1,5 +1,5 @@
 """LLM integration services."""
 
-from src.rag.services.llm.ollama import DEFAULT_PROJECT_OBJECTIVE, OllamaExplainer
+from src.rag.services.llm.openrouter import DEFAULT_PROJECT_OBJECTIVE, OpenRouterExplainer
 
-__all__ = ["DEFAULT_PROJECT_OBJECTIVE", "OllamaExplainer"]
+__all__ = ["DEFAULT_PROJECT_OBJECTIVE", "OpenRouterExplainer"]

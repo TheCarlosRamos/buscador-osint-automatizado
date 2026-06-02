@@ -26,7 +26,7 @@ The RAG (Retrieval-Augmented Generation) module is responsible for correlating e
       └─────────────────────┬─────────────────────┘
                             │
       ┌─────────────────────▼─────────────────────┐
-      │  Ollama (LLM Explainer - Local)           │
+      │  OpenRouter (LLM Explainer API)           │
       └─────────────────────┬─────────────────────┘
                             │
                      ┌──────▼──────┐
@@ -47,7 +47,7 @@ backend/
 │   ├── main.py              # Unified FastAPI application
 │   └── rag/
 │       ├── router.py        # Mounts RAG endpoints under /api/v1
-│       ├── config.py        # Pydantic Settings (Qdrant, Redis, SeaweedFS, Ollama)
+│       ├── config.py        # Pydantic Settings (Qdrant, Redis, SeaweedFS, OpenRouter)
 │       ├── api/v1/          # Versioned API endpoints (ingestion, vinculos, health)
 │       ├── db/              # Qdrant client initialization
 │       ├── services/        # Ingestion, extraction, retrieval, inference
@@ -68,7 +68,7 @@ Uses `Pydantic Settings` to load environment variables. Key sections include:
 |---|---|---|
 | **Qdrant** | `QDRANT_HOST`, `QDRANT_PORT` | Connection to the Vector database |
 | **SeaweedFS** | `SEAWEEDFS_ENDPOINT_URL`, `SEAWEEDFS_BUCKET_NAME` | S3-compatible scrap storage |
-| **Ollama** | `OLLAMA_BASE_URL`, `LLM_MODEL_NAME`, `LLM_TIMEOUT_SECONDS`, `LLM_NUM_PREDICT`, `LLM_POST_EXPLANATION_LIMIT` | Connection to the local LLM instance |
+| **OpenRouter** | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_BASE_URL`, `LLM_TIMEOUT_SECONDS`, `LLM_NUM_PREDICT`, `LLM_POST_EXPLANATION_LIMIT` | Connection to the Chat Completions compatible LLM API |
 | **Models** | `EMBEDDING_MODEL_NAME` | MiniLM model for semantic search |
 
 ### Ingestion & Extraction (`services/ingestion/`, `services/extraction/`)
@@ -85,14 +85,14 @@ Uses `Pydantic Settings` to load environment variables. Key sections include:
 
 ### LLM Explainer (`services/llm/`)
 
-- **Ollama:** Wraps the local `llama3.1:8b` model.
+- **OpenRouter:** Wraps the `mistralai/mistral-small-2603` model through the OpenAI-compatible Chat Completions endpoint.
 - **Responsibility:** **Only** generates natural language explanations for discovered links. It does NOT decide on the existence of the link.
 - **Data Safety:** Context is limited to the top-K relevant chunks from Qdrant.
 
 ### API & Dossier (`api/v1/`, `services/dossie/`)
 
 - **`/dossie/{alvo_id}`:** Compiles all findings into a structured Pydantic object containing the target info, related entities, timeline, link explanations, and LLM explanations for scraped post contents.
-- **`/health`:** Active probe of dependent services (SeaweedFS, Qdrant, Redis, Ollama).
+- **`/health`:** Active probe of dependent services (SeaweedFS, Qdrant, Redis) and OpenRouter configuration.
 
 ---
 
@@ -111,7 +111,7 @@ cd backend
 docker compose -f rag_services/docker-compose.yml up -d
 ```
 
-Starts Qdrant (6333), Redis, SeaweedFS, and Ollama (11434).
+Starts Qdrant (6333), Redis, and SeaweedFS. LLM generation uses OpenRouter via `OPENROUTER_API_KEY`.
 
 ### 2. Install Dependencies
 

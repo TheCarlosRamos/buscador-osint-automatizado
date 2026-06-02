@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-
 import storage.client as storage_client
 import storage.services as storage_services
 
@@ -86,9 +85,7 @@ def test_dossier_download_uses_public_client_for_presigned_url(monkeypatch: pyte
     url = storage_services.gerar_url_download_dossier("buscas/1/dossier/file.pdf", ttl_seconds=60)
 
     assert url.startswith("http://localhost:8333/")
-    assert internal_client.head_calls == [
-        {"Bucket": "bucket-evidencias-pcdf", "Key": "buscas/1/dossier/file.pdf"}
-    ]
+    assert internal_client.head_calls == [{"Bucket": "bucket-evidencias-pcdf", "Key": "buscas/1/dossier/file.pdf"}]
     assert public_client.presign_calls == [
         {
             "operation": "get_object",
