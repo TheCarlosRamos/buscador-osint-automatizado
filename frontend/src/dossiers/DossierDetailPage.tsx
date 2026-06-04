@@ -4,9 +4,9 @@ import { Link, useParams } from 'react-router-dom';
 import {
   approveDossier,
   getDossierById,
-  getDossierDownloadUrl,
   getDossierVersionHistory,
   reviseDossier,
+  streamDossierPdf,
 } from '../api/dossiers';
 import {
   ApiError,
@@ -154,11 +154,10 @@ export function DossierDetailPage() {
     setDownloadError(null);
     setDownloadingDossierId(dossierIdToDownload);
     try {
-      const { downloadUrl } = await getDossierDownloadUrl(dossierIdToDownload);
-      // Open in a new tab so the user stays on the dossier page.
-      // MinIO's Content-Disposition: attachment triggers the browser download
-      // automatically; the new tab closes immediately after the response.
-      window.open(downloadUrl, '_blank', 'noopener,noreferrer');
+      const blob = await streamDossierPdf(dossierIdToDownload);
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
     } catch (caught) {
       if (caught instanceof DossierDownloadGoneError) {
         setDownloadError(

@@ -669,6 +669,32 @@ export async function getDossierDownloadUrl(
   }
 }
 
+/**
+ * Stream dossier PDF bytes through the backend API.
+ *
+ * Avoids exposing a direct S3 pre-signed URL to the browser, which breaks
+ * in environments where the S3 public endpoint is not reachable (e.g. behind
+ * a university reverse proxy that only exposes the /api/ path).
+ */
+export async function streamDossierPdf(id: string | number): Promise<Blob> {
+  if (apiRuntime.useMockApi) {
+    await new Promise((resolve) => window.setTimeout(resolve, apiRuntime.mockDelayMs));
+    return new Blob(['%PDF-1.4 mock'], { type: 'application/pdf' });
+  }
+  try {
+    const response = await apiClient.get<Blob>(`/dossiers/${id}/pdf/stream`, {
+      responseType: 'blob',
+    });
+    return response.data;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.status === 410) throw new DossierDownloadGoneError({ endpoint: error.endpoint, method: error.method, details: error.details });
+      if (error.status === 403) throw new DossierForbiddenError({ endpoint: error.endpoint, method: error.method, details: error.details });
+    }
+    throw error;
+  }
+}
+
 /* -------------------------------------------------------------------------
  * Issues #14 / #63 / #64 — investigator workflow
  * -----------------------------------------------------------------------*/

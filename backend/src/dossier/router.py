@@ -29,10 +29,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import structlog
+from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import event
 from sqlalchemy.orm import Session
-from storage.services import gerar_url_download_dossier
+from storage.client import get_s3_client
+from storage.services import NOME_DO_BUCKET, gerar_url_download_dossier
 
 from database.models import Dossier, Search, User
 from src.audit import record_audit
@@ -618,6 +621,80 @@ def get_dossier_pdf_endpoint(
 
     expires_at = datetime.now(UTC) + timedelta(seconds=_DOWNLOAD_URL_TTL_SECONDS)
     return DossierDownloadResponse(download_url=download_url, expires_at=expires_at)
+
+
+@router.get("/api/dossiers/{dossier_id}/pdf/stream")
+def stream_dossier_pdf_endpoint(
+    dossier_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(_require_investigator),
+) -> StreamingResponse:
+    """Stream dossier PDF bytes through the API (no client-facing S3 URL).
+
+    Bypasses the S3 pre-signed URL flow so downloads work regardless of
+    whether the S3 public endpoint is reachable from the browser (e.g. behind
+    a university reverse proxy that only exposes the API path).
+    """
+    detail = get_dossier_detail(db, dossier_id)
+    if detail is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="dossier_not_found")
+
+    payload, owner_id, owner_team_id = detail
+    user_role = user.role.value if hasattr(user.role, "value") else user.role
+    if not can_view_dossier(
+        requester_role=user_role,
+        requester_id=user.id,
+        requester_team_id=user.team_id,
+        owner_id=owner_id,
+        owner_team_id=owner_team_id,
+    ):
+        record_audit(
+            db,
+            action="dossier.access_denied",
+            target_table="dossiers",
+            target_id=dossier_id,
+            user_id=user.id,
+            ip=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            details={"requester_role": user_role, "owner_id": owner_id},
+        )
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
+
+    dossier = db.get(Dossier, dossier_id)
+    storage_path = dossier.storage_path if dossier is not None else None
+    if not storage_path:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="storage_object_missing")
+
+    record_audit(
+        db,
+        action="dossier.download",
+        target_table="dossiers",
+        target_id=dossier_id,
+        user_id=user.id,
+        ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+        details={"storage_path": storage_path, "sha256": dossier.sha256 if dossier else None},
+    )
+    db.commit()
+
+    inquiry_number = (
+        payload.get("inquiry_number") if isinstance(payload, dict) else getattr(payload, "inquiry_number", None)
+    )
+    safe_inquiry = (inquiry_number or "").replace("/", "-").replace("\\", "-").strip("-") or f"dossier-{dossier_id}"
+    filename = f"dossie_{safe_inquiry}.pdf"
+
+    try:
+        s3_response = get_s3_client().get_object(Bucket=NOME_DO_BUCKET, Key=storage_path)
+    except ClientError:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="storage_object_missing")
+
+    return StreamingResponse(
+        s3_response["Body"],
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
 
 
 @router.get("/api/dossiers/{search_id}/status", response_model=DossierStatusResponse)

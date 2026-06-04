@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Alert, Button, Card } from '../../design-system/components';
 import {
   createDossier,
-  getDossierDownloadUrl,
+  streamDossierPdf,
 } from '../../api/dossiers';
 import {
   ApiError,
@@ -90,15 +90,11 @@ export function DossierGenerationPanel({
     setDownloading(true);
     setError(null);
     try {
-      const url = await getDossierDownloadUrl(String(dossier.dossierId));
-      // Mock-mode returns a sentinel URL; the existing dossier-detail
-      // page short-circuits to a Blob download. Here we keep behaviour
-      // consistent with the production path: redirect the browser.
-      if (apiRuntime.useMockApi) {
-        // No-op — the sentinel URL isn't real. Real backend flow uses
-        // ``window.location.assign`` like ``DossierDetailPage``.
-      } else {
-        window.open(url.downloadUrl, '_blank', 'noopener,noreferrer');
+      const blob = await streamDossierPdf(String(dossier.dossierId));
+      if (!apiRuntime.useMockApi) {
+        const blobUrl = URL.createObjectURL(blob);
+        window.open(blobUrl, '_blank', 'noopener,noreferrer');
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
       }
     } catch (caught) {
       const message =
