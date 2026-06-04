@@ -44,8 +44,3 @@ services:
     networks:
       - default
 
-  ollama:
-    deploy:
-      resources:
-        limits:
-          memory: 3g
