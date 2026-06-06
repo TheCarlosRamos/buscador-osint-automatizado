@@ -206,6 +206,7 @@ ruff format . --config documentation/secops/pyproject.toml
 | [Backup e Restore](documentation/database/BACKUP_RESTORE.md) | Procedimentos de DR do banco |
 | [Arquitetura RAG](documentation/rag/RAG_ARCHITECTURE.md) | Pipeline de busca vetorial e LLM |
 | [SecOps — Relatório](documentation/secops/REPORT.md) | Resultados do hardening de segurança |
+| [Dependabot](documentation/secops/dependabot.md) | Atualizações de versão/segurança de dependências e triagem |
 | [SIEM Wazuh](documentation/siem/README.md) | Monitoramento e resposta a incidentes |
 | [TAP — Termo de Abertura do Projeto](documentation/TAP_Termo_de_Abertura_do_Projeto.md) | Escopo, entregas e stakeholders |
 | [Análise PRINCE2 / PMBOK](documentation/analysis/PRINCE2_e_PMBOK_Sintese.md) | Síntese dos processos de gestão adotados |

@@ -1,0 +1,149 @@
+# Dependabot — version updates + security updates (issue #327)
+#
+# Detects out-of-date and vulnerable dependencies and opens PRs to bump
+# them. Complements the *detective* tooling already in the pipeline
+# (Safety, Trivy, npm audit, Bandit): those detect, Dependabot fixes.
+#
+# Noise control: each ecosystem groups minor/patch bumps into a single
+# weekly PR; major bumps still open individually so breaking changes get
+# their own review. open-pull-requests-limit caps concurrent PRs.
+#
+# Security updates and Dependabot alerts must also be enabled in
+# Settings → Code security and analysis (one-time, admin only).
+#
+# Note on Actions cota: PRs opened by Dependabot trigger the same
+# workflows. While the GitHub Actions cap is in effect
+# (documentation/secops/ci-actions-cap.md), keep the PR limits modest.
+
+version: 2
+
+updates:
+  # ----------------------------------------------------------------
+  # Python (pip / pyproject.toml) — one entry per project
+  # ----------------------------------------------------------------
+  - package-ecosystem: "pip"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "type:security"
+      - "epic:cicd"
+    commit-message:
+      prefix: "build(deps)"
+      prefix-development: "chore(deps-dev)"
+    groups:
+      backend-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "pip"
+    directory: "/workers"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "type:security"
+      - "epic:cicd"
+    commit-message:
+      prefix: "build(deps)"
+      prefix-development: "chore(deps-dev)"
+    groups:
+      workers-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "pip"
+    directory: "/shared"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "type:security"
+      - "epic:cicd"
+    commit-message:
+      prefix: "build(deps)"
+      prefix-development: "chore(deps-dev)"
+    groups:
+      shared-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "pip"
+    directory: "/documentation/secops"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "type:security"
+      - "epic:cicd"
+    commit-message:
+      prefix: "build(deps)"
+      prefix-development: "chore(deps-dev)"
+    groups:
+      secops-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # ----------------------------------------------------------------
+  # JavaScript / TypeScript (npm) — frontend
+  # ----------------------------------------------------------------
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "type:security"
+      - "epic:cicd"
+    commit-message:
+      prefix: "build(deps)"
+      prefix-development: "chore(deps-dev)"
+    groups:
+      frontend-prod-minor-patch:
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
+      frontend-dev-minor-patch:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # ----------------------------------------------------------------
+  # GitHub Actions — versions pinned across .github/workflows
+  # ----------------------------------------------------------------
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "type:security"
+      - "epic:cicd"
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      github-actions-all:
+        patterns:
+          - "*"
+
+  # Docker base images are intentionally omitted for the first rollout
+  # (issue #327 marked docker optional). Add `package-ecosystem: "docker"`
+  # entries for /backend, /workers, /frontend later if image-tag bump PRs
+  # are wanted. Note: Dependabot's docker ecosystem only scans the default
+  # `Dockerfile` per directory, so workers/Dockerfile.headed would not be
+  # auto-covered (no filename option).
