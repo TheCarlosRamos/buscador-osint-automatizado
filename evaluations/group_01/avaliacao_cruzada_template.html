@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Formulário de Avaliação Cruzada — EPS 2026.1</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    font-size: 11pt;
+    color: #1a1a1a;
+    background: white;
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 28px 32px;
+    line-height: 1.45;
+  }
+
+  /* ── Header ── */
+  .header {
+    text-align: center;
+    padding-bottom: 18px;
+    border-bottom: 3px solid #1a3a6b;
+    margin-bottom: 22px;
+  }
+  .header h1 {
+    font-size: 14.5pt;
+    font-weight: bold;
+    color: #1a3a6b;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+  .header h2 {
+    font-size: 11pt;
+    color: #2a6099;
+    font-weight: bold;
+    margin-top: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+  }
+  .header p {
+    font-size: 10pt;
+    color: #444;
+    margin-top: 5px;
+  }
+
+  /* ── Identification table ── */
+  .id-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 26px;
+    border: 1px solid #c8d4e4;
+  }
+  .id-table td {
+    padding: 8px 13px;
+    border: 1px solid #c8d4e4;
+    vertical-align: top;
+    font-size: 10.5pt;
+  }
+  .id-table td:first-child {
+    font-weight: bold;
+    color: #2a6099;
+    width: 36%;
+    background: #f0f5fb;
+  }
+
+  /* ── Section headers ── */
+  h2.section {
+    font-size: 13pt;
+    font-weight: bold;
+    color: #1a3a6b;
+    margin-top: 28px;
+    margin-bottom: 13px;
+    padding-bottom: 5px;
+    border-bottom: 2px solid #2a6099;
+  }
+  h3.subsection {
+    font-size: 10.5pt;
+    font-weight: bold;
+    color: #2a6099;
+    margin-top: 16px;
+    margin-bottom: 8px;
+  }
+
+  /* ── Instructions box ── */
+  .instructions {
+    background: #f0f5fb;
+    border-left: 4px solid #2a6099;
+    padding: 11px 15px;
+    margin-bottom: 18px;
+    font-size: 10pt;
+    line-height: 1.55;
+  }
+  .instructions ul {
+    margin-top: 8px;
+    margin-left: 20px;
+  }
+  .instructions ul li { margin-bottom: 4px; }
+
+  /* ── Score guide ── */
+  .score-guide {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 18px;
+    font-size: 9.5pt;
+  }
+  .score-guide th {
+    background: #2a6099;
+    color: white;
+    padding: 6px 9px;
+    text-align: left;
+  }
+  .score-guide td {
+    padding: 6px 9px;
+    border: 1px solid #cdd8e8;
+  }
+  .score-guide tr:nth-child(even) td { background: #f5f8fc; }
+
+  /* ── Criterion block ── */
+  .criterion {
+    border: 1px solid #c8d4e4;
+    border-radius: 4px;
+    margin-bottom: 22px;
+    overflow: hidden;
+    page-break-inside: avoid;
+  }
+  .criterion-header {
+    background: #1a3a6b;
+    color: white;
+    padding: 9px 15px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .criterion-header .title { font-weight: bold; font-size: 11pt; }
+  .criterion-header .weight { font-size: 10pt; opacity: 0.85; white-space: nowrap; margin-left: 12px; }
+  .criterion-body { padding: 13px 15px; }
+  .criterion-desc {
+    font-size: 10pt;
+    color: #333;
+    margin-bottom: 11px;
+    line-height: 1.5;
+  }
+
+  /* ── Sub-criteria ── */
+  .subcriteria {
+    background: #f5f8fc;
+    border-left: 3px solid #2a6099;
+    padding: 9px 13px;
+    margin-bottom: 13px;
+    font-size: 9.5pt;
+    line-height: 1.5;
+  }
+  .subcriteria ul { margin-left: 16px; }
+  .subcriteria ul li { margin-bottom: 3px; }
+
+  /* ── Score row ── */
+  .score-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 12px 0 10px;
+  }
+  .score-label { font-weight: bold; font-size: 10pt; min-width: 120px; }
+  .score-box {
+    border: 2px solid #1a3a6b;
+    width: 64px;
+    height: 32px;
+    text-align: center;
+    font-size: 15pt;
+    font-weight: bold;
+    color: #1a3a6b;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: white;
+    letter-spacing: 2px;
+  }
+  .score-range { font-size: 9pt; color: #666; }
+
+  /* ── Text fields ── */
+  .field-label {
+    font-weight: bold;
+    font-size: 10pt;
+    color: #222;
+    margin-bottom: 4px;
+    margin-top: 10px;
+  }
+  .text-field {
+    width: 100%;
+    border: 1px solid #b8c8da;
+    padding: 7px 10px;
+    font-size: 9.5pt;
+    min-height: 64px;
+    background: #fafcfe;
+    color: #555;
+    font-style: italic;
+    line-height: 1.5;
+  }
+  .text-field.short { min-height: 36px; }
+
+  /* ── Summary table ── */
+  .summary-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 13px;
+    margin-bottom: 22px;
+    font-size: 10.5pt;
+  }
+  .summary-table th {
+    background: #1a3a6b;
+    color: white;
+    padding: 8px 11px;
+    text-align: left;
+  }
+  .summary-table th:last-child { text-align: center; }
+  .summary-table td {
+    padding: 7px 11px;
+    border: 1px solid #c8d4e4;
+  }
+  .summary-table td:last-child { text-align: center; font-weight: bold; }
+  .summary-table tr:nth-child(even) td { background: #f5f8fc; }
+  .summary-table .total-row td {
+    background: #1a3a6b;
+    color: white;
+    font-weight: bold;
+    font-size: 11pt;
+  }
+  .summary-table .final-row td {
+    background: #2a6099;
+    color: white;
+    font-weight: bold;
+    font-size: 12pt;
+  }
+
+  /* ── Open questions ── */
+  .open-question { margin-bottom: 16px; }
+  .open-question .q-text {
+    font-weight: bold;
+    font-size: 10.5pt;
+    color: #1a3a6b;
+    margin-bottom: 5px;
+  }
+
+  /* ── Improvement block ── */
+  .improvement {
+    border: 1px solid #c5c5c5;
+    border-left: 4px solid #1a3a6b;
+    margin-bottom: 18px;
+    padding: 13px 15px;
+    background: #fafcfe;
+    page-break-inside: avoid;
+  }
+  .improvement .imp-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 4px;
+  }
+  .imp-id {
+    background: #1a3a6b;
+    color: white;
+    padding: 3px 10px;
+    font-size: 9.5pt;
+    font-weight: bold;
+    border-radius: 3px;
+    letter-spacing: 0.5px;
+  }
+  .imp-meta {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .imp-criterio {
+    font-size: 9.5pt;
+    color: #444;
+  }
+  .imp-priority {
+    font-size: 9pt;
+    padding: 2px 9px;
+    border-radius: 3px;
+    font-weight: bold;
+  }
+  .alta  { background: #fde8e8; color: #c0392b; border: 1px solid #c0392b; }
+  .media { background: #fef9e7; color: #b7770d; border: 1px solid #b7770d; }
+  .baixa { background: #eafaf1; color: #1e8449; border: 1px solid #1e8449; }
+
+  /* ── Signature ── */
+  .signature-section {
+    margin-top: 32px;
+    display: flex;
+    justify-content: space-around;
+    gap: 40px;
+  }
+  .sig-block {
+    flex: 1;
+    text-align: center;
+    border-top: 1px solid #333;
+    padding-top: 8px;
+    font-size: 10pt;
+  }
+
+  /* ── Print ── */
+  @media print {
+    body { padding: 10px 14px; }
+    .criterion, .improvement { page-break-inside: avoid; }
+    h2.section { page-break-after: avoid; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ══════════════════════ HEADER ══════════════════════ -->
+<div class="header">
+  <h1>Polícia Civil do Distrito Federal</h1>
+  <h2>Programa de Cooperação Acadêmica UnB / Cylab</h2>
+  <p>Formulário de Avaliação Cruzada entre Equipes — Fase de Produção (Fim da Fase 1)</p>
+  <p>Semestre Letivo: 2026.1</p>
+</div>
+
+<!-- ══════════════════════ IDENTIFICATION ══════════════════════ -->
+<table class="id-table">
+  <tr>
+    <td>Equipe Avaliadora</td>
+    <td>Grupo ___ — <em>[ nome da equipe avaliadora ]</em></td>
+  </tr>
+  <tr>
+    <td>Integrantes Avaliadores</td>
+    <td>
+      1. <em>[ Nome Integrante 1 ]</em> (<em>@github1</em>)<br>
+      2. <em>[ Nome Integrante 2 ]</em> (<em>@github2</em>)
+    </td>
+  </tr>
+  <tr>
+    <td>Equipe Avaliada</td>
+    <td>Grupo ___ — <em>[ nome da equipe avaliada ]</em></td>
+  </tr>
+  <tr>
+    <td>Projeto Avaliado</td>
+    <td><em>[ nome do projeto da equipe avaliada ]</em></td>
+  </tr>
+  <tr>
+    <td>Repositório Avaliado</td>
+    <td><em>[ URL do repositório GitHub ]</em></td>
+  </tr>
+  <tr>
+    <td>Período de Cobertura Avaliado</td>
+    <td><em>[ período declarado no relatório da equipe avaliada — ex: 15/03 a 22/05/2026 ]</em></td>
+  </tr>
+  <tr>
+    <td>Data da Avaliação</td>
+    <td><em>[ dd/mm/aaaa ]</em></td>
+  </tr>
+</table>
+
+<!-- ══════════════════════ INSTRUCTIONS ══════════════════════ -->
+<h2 class="section">Instruções Gerais</h2>
+<div class="instructions">
+  <strong>Objetivo:</strong> Esta avaliação cruzada proporciona uma perspectiva externa e fundamentada sobre o trabalho entregue pela equipe avaliada ao final da Fase 1 do Programa de Cooperação UnB/Cylab. O formulário cobre 10 critérios técnicos e de processo, totalizando 100 pontos.<br><br>
+  <strong>Como avaliar:</strong> Para cada critério, atribua uma nota <strong>inteira de 0 a 10</strong> com base exclusivamente em evidências verificáveis (código no repositório, PRs, commits, CI/CD, documentação publicada). A justificativa é <strong>obrigatória</strong> — notas sem justificativa serão desconsideradas.<br><br>
+  <strong>Fontes de evidência a consultar:</strong> relatório técnico da equipe avaliada · repositório GitHub (commits, PRs, issues, branches, Actions) · documentação publicada · vídeo de demonstração.<br><br>
+  <strong>Imparcialidade:</strong> A avaliação deve ser baseada exclusivamente em evidências técnicas. Relações pessoais entre equipes não devem influenciar as notas.
+</div>
+
+<h3 class="subsection">Guia de Pontuação</h3>
+<table class="score-guide">
+  <tr>
+    <th style="width:12%;">Nota</th>
+    <th style="width:18%;">Conceito</th>
+    <th>Critério de aplicação</th>
+  </tr>
+  <tr>
+    <td><strong>9 – 10</strong></td>
+    <td>Excelente</td>
+    <td>Supera os requisitos. Evidências robustas e verificáveis, implementação completa, qualidade acima da média esperada para a fase.</td>
+  </tr>
+  <tr>
+    <td><strong>7 – 8</strong></td>
+    <td>Bom</td>
+    <td>Atende os requisitos com pequenas lacunas. Evidências presentes e verificáveis; desvios pontuais sem impacto crítico.</td>
+  </tr>
+  <tr>
+    <td><strong>5 – 6</strong></td>
+    <td>Satisfatório</td>
+    <td>Atende parcialmente. Existem lacunas relevantes, mas o trabalho demonstra esforço e direção correta.</td>
+  </tr>
+  <tr>
+    <td><strong>3 – 4</strong></td>
+    <td>Insatisfatório</td>
+    <td>Abaixo do esperado. Evidências escassas ou superficiais. Lacunas significativas que comprometem a entrega.</td>
+  </tr>
+  <tr>
+    <td><strong>1 – 2</strong></td>
+    <td>Deficiente</td>
+    <td>Pouca ou nenhuma entrega verificável. Não atende aos requisitos mínimos do critério.</td>
+  </tr>
+  <tr>
+    <td><strong>0</strong></td>
+    <td>Ausente</td>
+    <td>Critério completamente ausente ou impossível de verificar com as evidências disponíveis.</td>
+  </tr>
+</table>
+
+<!-- ══════════════════════ CRITERIA ══════════════════════ -->
+<h2 class="section">1. Critérios de Avaliação</h2>
+
+<!-- ── C1 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C1 — Contextualização e Relevância do Problema</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia a qualidade da contextualização do problema resolvido: clareza, especificidade, aderência às necessidades reais da PCDF e demonstração de impacto operacional concreto e diferenciado.
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>O problema é descrito de forma clara, específica e conectada à operação real da PCDF (não genérica)?</li>
+        <li>Há alinhamento legal/normativo explicitamente referenciado (LGPD, CPP, regulamentos PCDF)?</li>
+        <li>O impacto operacional é quantificado ou demonstrado de forma concreta (ex: tempo economizado, volume de dados)?</li>
+        <li>A proposta de valor diferencia o projeto de soluções genéricas disponíveis no mercado?</li>
+        <li>O relatório demonstra que a equipe compreende o domínio investigativo, não apenas o técnico?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">___</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa (obrigatório — mín. 2 frases):</div>
+    <div class="text-field">[ Descreva os pontos fortes e as lacunas observadas, com base em evidências concretas do relatório e/ou repositório. ]</div>
+    <div class="field-label">Observações adicionais (opcional):</div>
+    <div class="text-field short">[ Pontos de destaque ou dúvidas que merecem atenção. ]</div>
+  </div>
+</div>
+
+<!-- ── C2 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C2 — Completude e Rastreabilidade dos Requisitos Funcionais</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia se os Requisitos Funcionais (RFs) declarados como implementados possuem evidência verificável no repositório e se a implementação cobre o escopo prometido.
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>Cada RF declarado como "Implementado" possui pelo menos um PR/commit correspondente verificável no repositório?</li>
+        <li>Os RFs cobrem o escopo prometido no documento de especificação do projeto?</li>
+        <li>Há consistência entre o que o relatório declara e o que o código evidencia (sem "ghost features")?</li>
+        <li>Funcionalidades estão acessíveis e funcionais (demo, screenshots, testes passando)?</li>
+        <li>A responsabilidade de cada RF por integrante está clara e verificável?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">___</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa (obrigatório — mín. 2 frases):</div>
+    <div class="text-field">[ Indique quais RFs foram verificados com sucesso e quais apresentam lacunas de rastreabilidade ou inconsistências. ]</div>
+    <div class="field-label">RFs com lacuna de rastreabilidade (liste se houver):</div>
+    <div class="text-field short">[ Ex: "RF03 — nenhum PR claramente vinculado encontrado no repositório." ]</div>
+  </div>
+</div>
+
+<!-- ── C4 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C4 — Boas Práticas de Engenharia de Software</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia a adoção de práticas profissionais de desenvolvimento: uso estruturado de issues e Epics, convenção de branches e commits, pull requests com revisão e gestão de backlog.
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>Issues e Epics criados, descritos e rastreados (GitHub Projects, Milestones ou equivalente)?</li>
+        <li>Branches seguem convenção de nomenclatura (<code>feat/</code>, <code>fix/</code>, <code>chore/</code>, etc.)?</li>
+        <li>Commits seguem Conventional Commits (tipo, escopo, descrição imperativa)?</li>
+        <li>PRs possuem descrição e são revisados antes do merge (evidência de code review — comentários, aprovações)?</li>
+        <li>Branch protection ou políticas de merge configuradas no repositório?</li>
+        <li>CONTRIBUTING.md ou guia de contribuição presente?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">___</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa (obrigatório — mín. 2 frases):</div>
+    <div class="text-field">[ Descreva as práticas observadas e o que está faltando. Use exemplos concretos do repositório (nomes de branches, mensagens de commit). ]</div>
+    <div class="field-label">Observações adicionais (opcional):</div>
+    <div class="text-field short">[ Ex: "Commits não seguem Conventional Commits; branch protection ausente em main." ]</div>
+  </div>
+</div>
+
+<!-- ── C5 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C5 — Pipeline CI/CD e Automação de Qualidade</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia se existe um pipeline de integração contínua funcional, com lint, testes automatizados com threshold de cobertura definido e ferramentas de qualidade de código passando em PRs.
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>GitHub Actions (ou equivalente) configurado e passando verde em PRs recentes?</li>
+        <li>Lint/formatação (Ruff, ESLint, Black, etc.) executado e bloqueante no pipeline?</li>
+        <li>Testes automatizados (pytest, Vitest, Jest, etc.) com threshold de cobertura definido e aplicado?</li>
+        <li>Relatório de cobertura publicado (badge, Codecov, GitHub Summary)?</li>
+        <li>Ferramentas de qualidade estática (SonarQube, Bandit, pylint) configuradas e integradas?</li>
+        <li>Gate de CI bloqueante antes do merge (PRs não mergeáveis com pipeline vermelho)?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">___</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa (obrigatório — mín. 2 frases):</div>
+    <div class="text-field">[ Descreva o estado do pipeline, ferramentas ativas, threshold de cobertura e eventuais lacunas de automação. ]</div>
+    <div class="field-label">Observações adicionais (opcional):</div>
+    <div class="text-field short">[ Ex: "Pipeline funcional mas sem threshold de cobertura definido; SonarQube ausente." ]</div>
+  </div>
+</div>
+
+<!-- ── C6 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C6 — Segurança e Conformidade (DevSecOps + LGPD)</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia a incorporação de práticas de segurança no ciclo de desenvolvimento: gestão de segredos, análise estática de segurança (SAST/SCA), conformidade com LGPD e integridade de evidências (Art. 158-B do CPP quando aplicável).
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>Nenhum segredo, chave, senha ou token hardcoded no repositório (verificar via gitleaks, trufflehog ou busca manual)?</li>
+        <li>Ferramentas SAST/SCA no pipeline (Bandit, pip-audit, Trivy, npm audit, Safety)?</li>
+        <li>Dados pessoais tratados conforme LGPD (minimização de coleta, retenção, audit trail, rotinas de expurgo)?</li>
+        <li>Criptografia de dados sensíveis em repouso e/ou trânsito implementada onde necessário?</li>
+        <li>Variáveis de ambiente via <code>.env.example</code> sem valores reais commitados?</li>
+        <li>Chain-of-custody ou hash de evidências implementado onde aplicável ao domínio do projeto?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">___</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa (obrigatório — mín. 2 frases):</div>
+    <div class="text-field">[ Descreva as práticas de segurança verificadas, riscos identificados e conformidade com LGPD. ]</div>
+    <div class="field-label">Riscos de segurança identificados (liste se houver):</div>
+    <div class="text-field short">[ Ex: "Arquivo .env com credenciais reais encontrado no commit abc1234." ]</div>
+  </div>
+</div>
+
+<!-- ── C7 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C7 — Documentação Técnica e Operacional</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia a qualidade e completude da documentação: README, API (Swagger/OpenAPI), configuração de ambiente, arquitetura documentada e guia de usuário — garantindo que um novo desenvolvedor consiga configurar e contribuir com o projeto.
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>README completo: descrição, pré-requisitos, como executar localmente e como rodar os testes?</li>
+        <li>API documentada (Swagger/OpenAPI acessível) ou documentação equivalente disponível?</li>
+        <li><code>.env.example</code> (ou equivalente) com todas as variáveis necessárias listadas e comentadas?</li>
+        <li>Arquitetura do sistema documentada (diagrama de componentes, fluxo de dados)?</li>
+        <li>Guia de usuário simplificado ou documentação funcional do produto?</li>
+        <li>CONTRIBUTING.md ou guia de contribuição com padrões de branch/commit/PR?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">___</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa (obrigatório — mín. 2 frases):</div>
+    <div class="text-field">[ Avalie a documentação encontrada e o que dificulta o onboarding de novos desenvolvedores ou a operação do sistema. ]</div>
+    <div class="field-label">Documentação ausente ou incompleta (especifique):</div>
+    <div class="text-field short">[ Ex: "CONTRIBUTING.md ausente; .env.example sem comentários para 3 variáveis críticas." ]</div>
+  </div>
+</div>
+
+<!-- ── C9 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C9 — Qualidade e Verificabilidade das Evidências Obrigatórias</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia se as evidências obrigatórias declaradas no checklist foram efetivamente entregues, estão acessíveis e são verificáveis: repositório, vídeo, screenshots, docker-compose, qualidade de código, testes e API docs.
+    </div>
+    <div class="subcriteria">
+      <strong>Checklist de verificação (marque o que foi verificado com sucesso):</strong>
+      <ul>
+        <li>[ ] Repositório GitHub ativo, com histórico de commits visível e acessível ao avaliador?</li>
+        <li>[ ] Vídeo de demonstração técnica acessível e dentro do limite (até 10 min)?</li>
+        <li>[ ] Screenshots do aplicativo em execução (frontend funcional visível)?</li>
+        <li>[ ] docker-compose.yml presente e containers documentados como ativos em produção?</li>
+        <li>[ ] Relatório SonarQube / ferramenta de qualidade sem vulnerabilidades críticas ativas?</li>
+        <li>[ ] Logs de execução da suíte de testes automatizados com sucesso (CI verde ou local)?</li>
+        <li>[ ] Swagger/OpenAPI, API docs ou manual de usuário acessível?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">___</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa (obrigatório — mín. 2 frases):</div>
+    <div class="text-field">[ Indique quais evidências foram verificadas com sucesso e quais estavam ausentes, inacessíveis ou não correspondiam ao declarado. ]</div>
+    <div class="field-label">Itens do checklist não verificados ou com problema (especifique):</div>
+    <div class="text-field short">[ Ex: "Vídeo de demonstração com link quebrado; SonarQube report não encontrado no repositório." ]</div>
+  </div>
+</div>
+
+<!-- ══════════════════════ SUMMARY ══════════════════════ -->
+<h2 class="section">2. Quadro Resumo de Pontuação</h2>
+<table class="summary-table">
+  <tr>
+    <th style="width:10%;">Crit.</th>
+    <th>Descrição</th>
+    <th style="width:18%; text-align:center;">Nota (0–10)</th>
+  </tr>
+  <tr><td>C1</td><td>Contextualização e Relevância do Problema</td><td>___</td></tr>
+  <tr><td>C2</td><td>Completude e Rastreabilidade dos Requisitos Funcionais</td><td>___</td></tr>
+  <tr><td>C4</td><td>Boas Práticas de Engenharia de Software</td><td>___</td></tr>
+  <tr><td>C5</td><td>Pipeline CI/CD e Automação de Qualidade</td><td>___</td></tr>
+  <tr><td>C6</td><td>Segurança e Conformidade (DevSecOps + LGPD)</td><td>___</td></tr>
+  <tr><td>C7</td><td>Documentação Técnica e Operacional</td><td>___</td></tr>
+  <tr><td>C9</td><td>Qualidade e Verificabilidade das Evidências Obrigatórias</td><td>___</td></tr>
+  <tr class="total-row">
+    <td colspan="2">PONTUAÇÃO TOTAL</td>
+    <td>___ / 70</td>
+  </tr>
+  <tr class="final-row">
+    <td colspan="2">NOTA FINAL (÷ 7)</td>
+    <td>___ / 10</td>
+  </tr>
+</table>
+
+<!-- ══════════════════════ OPEN QUESTIONS ══════════════════════ -->
+<h2 class="section">3. Avaliação Qualitativa — Perguntas Abertas</h2>
+<div class="instructions">
+  Responda às perguntas abaixo com base na análise completa do relatório e repositório. As respostas devem ser objetivas, fundamentadas em evidências concretas e escritas em linguagem técnica.
+</div>
+
+<div class="open-question">
+  <div class="q-text">Q1 — Qual é o ponto técnico mais forte do projeto avaliado? Por quê?</div>
+  <div class="text-field">[ Cite uma entrega técnica específica (feature, módulo, prática de engenharia) que se destaca pela qualidade, inovação ou robustez. Fundamente com evidência verificável do repositório (PR, commit, arquivo). ]</div>
+</div>
+
+<div class="open-question">
+  <div class="q-text">Q2 — Qual é a lacuna mais crítica identificada? Qual é o risco associado para a Fase 2?</div>
+  <div class="text-field">[ Identifique a principal deficiência técnica ou de processo e explique o impacto potencial em produção ou na continuidade do projeto. Seja específico — não apenas "falta documentação". ]</div>
+</div>
+
+<div class="open-question">
+  <div class="q-text">Q3 — A divisão de trabalho declarada é justa e verificável? O que o histórico do repositório revela?</div>
+  <div class="text-field">[ Compare as contribuições declaradas com as evidências do GitHub (commits por autor, PRs, reviews). Se houver desequilíbrio significativo, descreva-o com dados (contagens, percentuais). ]</div>
+</div>
+
+<div class="open-question">
+  <div class="q-text">Q4 — Em sua opinião, o projeto está apto a avançar para a Fase 2? Quais pré-condições ainda precisam ser atendidas?</div>
+  <div class="text-field">[ Emita um parecer fundamentado sobre a maturidade técnica e de processo do projeto para a próxima fase. Liste condições pendentes, se houver, em forma de critérios verificáveis. ]</div>
+</div>
+
+<!-- ══════════════════════ IMPROVEMENTS ══════════════════════ -->
+<h2 class="section">4. Lista de Melhorias Recomendadas</h2>
+
+<div class="instructions">
+  <strong>Como escrever uma melhoria:</strong> Cada item deve conter todos os campos abaixo preenchidos com objetividade e especificidade. Melhorias vagas (ex: <em>"melhorar a documentação"</em>, <em>"escrever mais testes"</em>) <strong>não são aceitas</strong> — devem ser concretas, acionáveis e verificáveis por um terceiro.<br><br>
+  <strong>Campos obrigatórios em cada melhoria:</strong>
+  <ul>
+    <li><strong>ID:</strong> Código sequencial — MEL-01, MEL-02, MEL-03 …</li>
+    <li><strong>Critério:</strong> Código do critério relacionado (C1 a C10)</li>
+    <li><strong>Prioridade:</strong> <em>Alta</em> = bloqueia ou compromete a Fase 2 · <em>Média</em> = impacta qualidade/manutenibilidade · <em>Baixa</em> = bom ter</li>
+    <li><strong>Título:</strong> Frase curta, orientada a ação, máx. 10 palavras. <em>Certo:</em> "Adicionar threshold de cobertura de 60% no CI". <em>Errado:</em> "Melhorar testes".</li>
+    <li><strong>Situação Atual:</strong> O que existe hoje — factual, observado diretamente no repositório ou relatório (2–3 frases). Cite arquivo, PR ou commit quando possível.</li>
+    <li><strong>Situação Esperada:</strong> O que deve existir após a melhoria — específico e mensurável (2–3 frases). Deve ser verificável por um avaliador externo.</li>
+    <li><strong>Ação Recomendada:</strong> Passos concretos para implementar, cada um verificável individualmente. Use lista numerada.</li>
+    <li><strong>Impacto Esperado:</strong> O que melhora com essa mudança e para quem (1–2 frases).</li>
+  </ul>
+</div>
+
+<!-- MEL-01 (example filled) -->
+<div class="improvement">
+  <div class="imp-header">
+    <span class="imp-id">MEL-01 (exemplo preenchido)</span>
+    <div class="imp-meta">
+      <span class="imp-criterio">Critério: <strong>C5</strong></span>
+      <span class="imp-priority alta">Alta</span>
+    </div>
+  </div>
+  <div class="field-label">Título:</div>
+  <div class="text-field short" style="font-style:normal;">Definir e aplicar threshold mínimo de cobertura de testes no CI</div>
+  <div class="field-label">Situação Atual:</div>
+  <div class="text-field" style="font-style:normal;">O pipeline ci.yml executa pytest mas não possui o flag <code>--cov-fail-under</code> configurado. Não há badge de cobertura no README nem relatório publicado no histórico de PRs. A cobertura atual é desconhecida para avaliadores externos.</div>
+  <div class="field-label">Situação Esperada:</div>
+  <div class="text-field" style="font-style:normal;">O pipeline deve executar <code>pytest --cov=src --cov-fail-under=60</code>, bloqueando o merge quando a cobertura cair abaixo de 60%. Um badge de cobertura deve estar visível no README, atualizando automaticamente a cada push para main.</div>
+  <div class="field-label">Ação Recomendada:</div>
+  <div class="text-field" style="font-style:normal;">1. Adicionar <code>--cov=src --cov-fail-under=60 --cov-report=xml</code> no step de pytest do ci.yml.<br>2. Integrar Codecov (codecov.io) ou GitHub Coverage Summary action para publicar o relatório no PR.<br>3. Adicionar badge <code>[![Coverage](…)](…)</code> no README.md.<br>4. Verificar que o CI bloqueia merge quando cobertura &lt; 60% em um PR de teste.</div>
+  <div class="field-label">Impacto Esperado:</div>
+  <div class="text-field short" style="font-style:normal;">Regressões de cobertura passam a ser detectadas automaticamente antes do merge, aumentando a confiabilidade do código entregue na Fase 2.</div>
+</div>
+
+<!-- MEL-02 (blank) -->
+<div class="improvement">
+  <div class="imp-header">
+    <span class="imp-id">MEL-02</span>
+    <div class="imp-meta">
+      <span class="imp-criterio">Critério: <strong>[ CX ]</strong></span>
+      <span class="imp-priority alta">Alta</span>
+    </div>
+  </div>
+  <div class="field-label">Título:</div>
+  <div class="text-field short">[ Título orientado a ação — máx. 10 palavras ]</div>
+  <div class="field-label">Situação Atual:</div>
+  <div class="text-field">[ O que existe hoje — factual e observado diretamente. Cite arquivo, PR ou commit se possível. ]</div>
+  <div class="field-label">Situação Esperada:</div>
+  <div class="text-field">[ O que deve existir após a melhoria — específico e verificável por um terceiro. ]</div>
+  <div class="field-label">Ação Recomendada:</div>
+  <div class="text-field">[ 1. Passo concreto 1<br>2. Passo concreto 2<br>3. Passo concreto 3 ]</div>
+  <div class="field-label">Impacto Esperado:</div>
+  <div class="text-field short">[ O que melhora e para quem. ]</div>
+</div>
+
+<!-- MEL-03 (blank) -->
+<div class="improvement">
+  <div class="imp-header">
+    <span class="imp-id">MEL-03</span>
+    <div class="imp-meta">
+      <span class="imp-criterio">Critério: <strong>[ CX ]</strong></span>
+      <span class="imp-priority media">Média</span>
+    </div>
+  </div>
+  <div class="field-label">Título:</div>
+  <div class="text-field short">[ Título orientado a ação — máx. 10 palavras ]</div>
+  <div class="field-label">Situação Atual:</div>
+  <div class="text-field">[ O que existe hoje. ]</div>
+  <div class="field-label">Situação Esperada:</div>
+  <div class="text-field">[ O que deve existir após a melhoria. ]</div>
+  <div class="field-label">Ação Recomendada:</div>
+  <div class="text-field">[ 1. Ação 1<br>2. Ação 2 ]</div>
+  <div class="field-label">Impacto Esperado:</div>
+  <div class="text-field short">[ Impacto. ]</div>
+</div>
+
+<!-- MEL-04 (blank) -->
+<div class="improvement">
+  <div class="imp-header">
+    <span class="imp-id">MEL-04</span>
+    <div class="imp-meta">
+      <span class="imp-criterio">Critério: <strong>[ CX ]</strong></span>
+      <span class="imp-priority baixa">Baixa</span>
+    </div>
+  </div>
+  <div class="field-label">Título:</div>
+  <div class="text-field short">[ Título orientado a ação — máx. 10 palavras ]</div>
+  <div class="field-label">Situação Atual:</div>
+  <div class="text-field">[ O que existe hoje. ]</div>
+  <div class="field-label">Situação Esperada:</div>
+  <div class="text-field">[ O que deve existir após a melhoria. ]</div>
+  <div class="field-label">Ação Recomendada:</div>
+  <div class="text-field">[ 1. Ação 1<br>2. Ação 2 ]</div>
+  <div class="field-label">Impacto Esperado:</div>
+  <div class="text-field short">[ Impacto. ]</div>
+</div>
+
+<p style="font-size:9.5pt; color:#555; margin-top:10px; font-style:italic;">
+  Adicione quantas melhorias forem necessárias seguindo o mesmo formato — MEL-05, MEL-06 … Use Prioridade Alta para itens que comprometem a Fase 2.
+</p>
+
+<!-- ══════════════════════ SIGNATURE ══════════════════════ -->
+<h2 class="section">5. Declaração dos Avaliadores</h2>
+<div class="instructions">
+  Declaramos que esta avaliação foi realizada com base exclusiva em evidências técnicas verificáveis — relatório técnico, repositório GitHub, pipeline de CI e artefatos publicados — sem influência de relações pessoais com a equipe avaliada. As notas e justificativas refletem nossa análise honesta e fundamentada.
+</div>
+
+<div class="signature-section">
+  <div class="sig-block">
+    <div style="font-weight:bold;">_________________________________</div>
+    <div style="margin-top:5px;"><em>[ Nome Avaliador 1 ]</em></div>
+    <div style="font-size:9.5pt; color:#555; margin-top:3px;">Data: _____ / _____ / 2026</div>
+  </div>
+  <div class="sig-block">
+    <div style="font-weight:bold;">_________________________________</div>
+    <div style="margin-top:5px;"><em>[ Nome Avaliador 2 ]</em></div>
+    <div style="font-size:9.5pt; color:#555; margin-top:3px;">Data: _____ / _____ / 2026</div>
+  </div>
+</div>
+
+</body>
+</html>

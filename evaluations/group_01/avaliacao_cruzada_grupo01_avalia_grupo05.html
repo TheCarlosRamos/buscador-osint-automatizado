@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Avaliação Cruzada — Grupo 01 avalia Grupo 05 — EPS 2026.1</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    font-size: 11pt;
+    color: #1a1a1a;
+    background: white;
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 28px 32px;
+    line-height: 1.45;
+  }
+
+  .header {
+    text-align: center;
+    padding-bottom: 18px;
+    border-bottom: 3px solid #1a3a6b;
+    margin-bottom: 22px;
+  }
+  .header h1 { font-size: 14.5pt; font-weight: bold; color: #1a3a6b; letter-spacing: 0.5px; text-transform: uppercase; }
+  .header h2 { font-size: 11pt; color: #2a6099; font-weight: bold; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.3px; }
+  .header p  { font-size: 10pt; color: #444; margin-top: 5px; }
+
+  .id-table { width: 100%; border-collapse: collapse; margin-bottom: 26px; border: 1px solid #c8d4e4; }
+  .id-table td { padding: 8px 13px; border: 1px solid #c8d4e4; vertical-align: top; font-size: 10.5pt; }
+  .id-table td:first-child { font-weight: bold; color: #2a6099; width: 36%; background: #f0f5fb; }
+
+  h2.section { font-size: 13pt; font-weight: bold; color: #1a3a6b; margin-top: 28px; margin-bottom: 13px; padding-bottom: 5px; border-bottom: 2px solid #2a6099; }
+  h3.subsection { font-size: 10.5pt; font-weight: bold; color: #2a6099; margin-top: 16px; margin-bottom: 8px; }
+
+  .instructions { background: #f0f5fb; border-left: 4px solid #2a6099; padding: 11px 15px; margin-bottom: 18px; font-size: 10pt; line-height: 1.55; }
+  .instructions ul { margin-top: 8px; margin-left: 20px; }
+  .instructions ul li { margin-bottom: 4px; }
+
+  .score-guide { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 9.5pt; }
+  .score-guide th { background: #2a6099; color: white; padding: 6px 9px; text-align: left; }
+  .score-guide td { padding: 6px 9px; border: 1px solid #cdd8e8; }
+  .score-guide tr:nth-child(even) td { background: #f5f8fc; }
+
+  .criterion { border: 1px solid #c8d4e4; border-radius: 4px; margin-bottom: 22px; overflow: hidden; page-break-inside: avoid; }
+  .criterion-header { background: #1a3a6b; color: white; padding: 9px 15px; display: flex; justify-content: space-between; align-items: center; }
+  .criterion-header .title { font-weight: bold; font-size: 11pt; }
+  .criterion-header .weight { font-size: 10pt; opacity: 0.85; white-space: nowrap; margin-left: 12px; }
+  .criterion-body { padding: 13px 15px; }
+  .criterion-desc { font-size: 10pt; color: #333; margin-bottom: 11px; line-height: 1.5; }
+
+  .subcriteria { background: #f5f8fc; border-left: 3px solid #2a6099; padding: 9px 13px; margin-bottom: 13px; font-size: 9.5pt; line-height: 1.5; }
+  .subcriteria ul { margin-left: 16px; }
+  .subcriteria ul li { margin-bottom: 3px; }
+
+  .score-row { display: flex; align-items: center; gap: 14px; margin: 12px 0 10px; }
+  .score-label { font-weight: bold; font-size: 10pt; min-width: 120px; }
+  .score-box { border: 2px solid #1a3a6b; width: 64px; height: 32px; text-align: center; font-size: 15pt; font-weight: bold; color: white; background: #1a3a6b; display: inline-flex; align-items: center; justify-content: center; letter-spacing: 2px; }
+  .score-range { font-size: 9pt; color: #666; }
+
+  .field-label { font-weight: bold; font-size: 10pt; color: #222; margin-bottom: 4px; margin-top: 10px; }
+  .text-field { width: 100%; border: 1px solid #b8c8da; padding: 7px 10px; font-size: 9.5pt; min-height: 64px; background: white; color: #222; line-height: 1.55; }
+  .text-field.short { min-height: 36px; }
+  .text-field.obs { background: #fafcfe; color: #444; font-style: italic; min-height: 36px; }
+
+  .summary-table { width: 100%; border-collapse: collapse; margin-top: 13px; margin-bottom: 22px; font-size: 10.5pt; }
+  .summary-table th { background: #1a3a6b; color: white; padding: 8px 11px; text-align: left; }
+  .summary-table th:last-child { text-align: center; }
+  .summary-table td { padding: 7px 11px; border: 1px solid #c8d4e4; }
+  .summary-table td:last-child { text-align: center; font-weight: bold; }
+  .summary-table tr:nth-child(even) td { background: #f5f8fc; }
+  .summary-table .total-row td { background: #1a3a6b; color: white; font-weight: bold; font-size: 11pt; }
+  .summary-table .final-row td { background: #2a6099; color: white; font-weight: bold; font-size: 12pt; }
+
+  .open-question { margin-bottom: 16px; }
+  .open-question .q-text { font-weight: bold; font-size: 10.5pt; color: #1a3a6b; margin-bottom: 5px; }
+
+  .improvement { border: 1px solid #c5c5c5; border-left: 4px solid #1a3a6b; margin-bottom: 18px; padding: 13px 15px; background: #fafcfe; page-break-inside: avoid; }
+  .improvement .imp-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .imp-id { background: #1a3a6b; color: white; padding: 3px 10px; font-size: 9.5pt; font-weight: bold; border-radius: 3px; letter-spacing: 0.5px; }
+  .imp-meta { display: flex; gap: 10px; align-items: center; }
+  .imp-criterio { font-size: 9.5pt; color: #444; }
+  .imp-priority { font-size: 9pt; padding: 2px 9px; border-radius: 3px; font-weight: bold; }
+  .alta  { background: #fde8e8; color: #c0392b; border: 1px solid #c0392b; }
+  .media { background: #fef9e7; color: #b7770d; border: 1px solid #b7770d; }
+  .baixa { background: #eafaf1; color: #1e8449; border: 1px solid #1e8449; }
+
+  .signature-section { margin-top: 32px; display: flex; justify-content: space-around; gap: 40px; }
+  .sig-block { flex: 1; text-align: center; border-top: 1px solid #333; padding-top: 8px; font-size: 10pt; }
+
+  @media print {
+    body { padding: 10px 14px; }
+    .criterion, .improvement { page-break-inside: avoid; }
+    h2.section { page-break-after: avoid; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ══════════════════════ HEADER ══════════════════════ -->
+<div class="header">
+  <h1>Polícia Civil do Distrito Federal</h1>
+  <h2>Programa de Cooperação Acadêmica UnB / Cylab</h2>
+  <p>Avaliação Cruzada entre Equipes — Fase de Produção (Fim da Fase 1)</p>
+  <p>Semestre Letivo: 2026.1</p>
+</div>
+
+<!-- ══════════════════════ IDENTIFICATION ══════════════════════ -->
+<table class="id-table">
+  <tr>
+    <td>Equipe Avaliadora</td>
+    <td>Grupo 01 — Buscador OSINT Automatizado</td>
+  </tr>
+  <tr>
+    <td>Integrantes Avaliadores</td>
+    <td>
+      1. Maurício Machado (<em>@MauricioMachadoFF</em>)<br>
+      2. Lucas Macedo Barboza (<em>@Luckx98</em>)
+    </td>
+  </tr>
+  <tr>
+    <td>Equipe Avaliada</td>
+    <td>Grupo 05 — Victor e Gabriel</td>
+  </tr>
+  <tr>
+    <td>Projeto Avaliado</td>
+    <td>Analisador Semântico de Documentos (PCDF)</td>
+  </tr>
+  <tr>
+    <td>Repositório Avaliado</td>
+    <td>https://github.com/FCTE-UNB-EPS5/eps5-analisador-semantico-documentos</td>
+  </tr>
+  <tr>
+    <td>Período de Cobertura Avaliado</td>
+    <td>15 de março de 2026 a 18 de maio de 2026</td>
+  </tr>
+  <tr>
+    <td>Data da Avaliação</td>
+    <td>28 de maio de 2026</td>
+  </tr>
+</table>
+
+<!-- ══════════════════════ CRITERIA ══════════════════════ -->
+<h2 class="section">1. Critérios de Avaliação</h2>
+
+<!-- ── C1 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C1 — Contextualização e Relevância do Problema</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia a qualidade da contextualização do problema resolvido: clareza, especificidade, aderência às necessidades reais da PCDF e demonstração de impacto operacional concreto e diferenciado.
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>O problema é descrito de forma clara, específica e conectada à operação real da PCDF?</li>
+        <li>Há alinhamento legal/normativo explicitamente referenciado (LGPD, CPP, regulamentos PCDF)?</li>
+        <li>O impacto operacional é quantificado ou demonstrado de forma concreta?</li>
+        <li>A proposta de valor diferencia o projeto de soluções genéricas?</li>
+        <li>O relatório demonstra que a equipe compreende o domínio investigativo?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">9</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa:</div>
+    <div class="text-field">O relatório apresenta contextualização sólida e específica ao domínio investigativo da PCDF. O conceito de "infoxicação" em inquéritos complexos é preciso e ressoa diretamente com a realidade operacional do delegado. O alinhamento normativo é explícito — Art. 158-B do CPP e LGPD Art. 4º são referenciados no planejamento da Semana 1–2. A proposta de valor (automação da detecção de contradições e cronologia de fatos via IA + banco vetorial) é diferenciada e coerente com o escopo do programa. O único ponto de melhoria é a ausência de quantificação do impacto operacional esperado (ex: redução estimada de horas de análise manual por inquérito), o que elevaria a nota ao 10.</div>
+    <div class="field-label">Observações adicionais:</div>
+    <div class="text-field obs">A menção a "transformar o tempo — o recurso mais escasso da investigação — em vantagem estratégica" demonstra compreensão genuína do domínio, não apenas do técnico.</div>
+  </div>
+</div>
+
+<!-- ── C2 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C2 — Completude e Rastreabilidade dos Requisitos Funcionais</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia se os RFs declarados como implementados possuem evidência verificável no repositório e se a implementação cobre o escopo prometido.
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>Cada RF declarado como "Implementado" possui PR/commit verificável no repositório?</li>
+        <li>Os RFs cobrem o escopo prometido no documento de especificação?</li>
+        <li>Há consistência entre o que o relatório declara e o que o código evidencia?</li>
+        <li>Funcionalidades estão acessíveis e funcionais?</li>
+        <li>A responsabilidade de cada RF por integrante está clara e verificável?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">8</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa:</div>
+    <div class="text-field">Os 6 RFs declarados como implementados têm PRs verificáveis no repositório: RF01 → PR #32, RF02 → PR #37 (Gabriel Scheidt), RF03 → PR #32, RF04 → PR #44, RF05 → PR #30, RF06 → PRs #35 e #48. A funcionalidade end-to-end (upload → análise → relatório PDF) está evidenciada pelo IMPLEMENTATION_SUMMARY.md do D8 e pelo vídeo de demonstração. A funcionalidade multi-documento com heatmap e matriz N×N (PR #48) eleva a rastreabilidade de entrega acima do esperado para a fase. A nota fica em 8 (e não 9–10) por dois pontos: (1) a granularidade de rastreamento RF→PR é baixa — o relatório usa numeração de RFs diferente da adotada no repositório (architecture.md), o que dificulta a validação cruzada pelo avaliador; (2) o relatório não apresenta critérios de aceite verificáveis para cada RF, nem cobre os RNFs documentados no repositório (RNF01–RNF05: RAG, LLM local, auditoria LGPD, performance, exportação PDF).</div>
+    <div class="field-label">RFs com lacuna de rastreabilidade:</div>
+    <div class="text-field obs">RF03 (Chunking Semântico e Pipeline Assíncrono) — o PR #32 cobre chunking mas a natureza assíncrona do pipeline não tem PR dedicado identificado no relatório.</div>
+  </div>
+</div>
+
+<!-- ── C4 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C4 — Boas Práticas de Engenharia de Software</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia a adoção de práticas profissionais: uso de issues e Epics, convenção de branches e commits, pull requests com revisão e gestão de backlog.
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>Issues e Epics criados, descritos e rastreados?</li>
+        <li>Branches seguem convenção de nomenclatura?</li>
+        <li>Commits seguem Conventional Commits?</li>
+        <li>PRs possuem descrição e são revisados antes do merge?</li>
+        <li>Branch protection configurada no repositório?</li>
+        <li>CONTRIBUTING.md presente?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">8</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa:</div>
+    <div class="text-field">O projeto demonstra boas práticas em várias dimensões: 24 issues mapeadas no GitHub Projects com Épicos D1–D8, branches com prefixo convencional (feat/, fix/, chore/ observados no histórico), Conventional Commits adotados nos commits verificados, e um sistema sofisticado de pre-commit hooks via Husky que executa lint + testes localmente antes de cada push. O pipeline de CI possui um job de gate (ci-pass) que bloqueia merge quando checks falham. A nota fica em 8 (e não 9–10) pelas lacunas documentadas: (1) ausência de CONTRIBUTING.md — não há guia formal de contribuição para novos membros e as convenções de branch/commit adotadas na prática não estão documentadas formalmente; (2) ausência de CODE_OF_CONDUCT.md; (3) branch main sem proteção configurada (permitindo push direto); (4) o relatório não apresenta lista de issues, labels ou screenshot do board do GitHub Projects, impossibilitando validação do planejamento pelo avaliador.</div>
+    <div class="field-label">Observações adicionais:</div>
+    <div class="text-field obs">O Husky com progresso colorido em paralelo (frontend + backend) é uma prática sofisticada que vai além do esperado para a fase. Ponto positivo relevante.</div>
+  </div>
+</div>
+
+<!-- ── C5 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C5 — Pipeline CI/CD e Automação de Qualidade</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia se existe um pipeline de CI funcional, com lint, testes automatizados com threshold de cobertura e ferramentas de qualidade passando em PRs.
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>GitHub Actions configurado e passando em PRs recentes?</li>
+        <li>Lint/formatação executado e bloqueante?</li>
+        <li>Testes automatizados com threshold de cobertura definido?</li>
+        <li>Relatório de cobertura publicado?</li>
+        <li>Ferramentas de qualidade estática configuradas?</li>
+        <li>Gate de CI bloqueante antes do merge?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">8</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa:</div>
+    <div class="text-field">O pipeline ci.yml é bem arquitetado: usa path-based filtering (dorny/paths-filter) para executar apenas os jobs afetados por mudanças em backend/ ou frontend/, tem jobs independentes para pytest, Bandit+pip-audit, ESLint+npm audit+Vitest, deploy de docs e um job de gate (ci-pass). Backend possui 26 arquivos de testes e frontend 14, com execução paralela via pytest -n auto. Os 14 CVEs ignorados no pip-audit têm comentários explicativos — boa prática. A nota fica em 8 (e não 9–10) pela lacuna mais relevante do pipeline: ausência de threshold de cobertura (--cov-fail-under não configurado) e ausência de relatório de cobertura publicado — não há badge no README nem Codecov integrado, tornando a cobertura opaca para avaliadores externos. Adicionalmente, o SonarQube é declarado no checklist do relatório mas o CI usa Bandit/Safety/ESLint/npm audit — não foi identificado job SonarQube no ci.yml verificado, e o checklist não apresenta URLs ou evidências reais (apenas caixas marcadas).</div>
+    <div class="field-label">Observações adicionais:</div>
+    <div class="text-field obs">14 CVEs ignorados no pip-audit com comentários explicativos — boa prática de documentar exceções, mas requer plano de resolução para Fase 2.</div>
+  </div>
+</div>
+
+<!-- ── C6 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C6 — Segurança e Conformidade (DevSecOps + LGPD)</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia práticas de segurança no ciclo de desenvolvimento: gestão de segredos, SAST/SCA, conformidade com LGPD e integridade de evidências.
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>Nenhum segredo hardcoded no repositório?</li>
+        <li>Ferramentas SAST/SCA no pipeline?</li>
+        <li>Dados pessoais tratados conforme LGPD?</li>
+        <li>Criptografia de dados sensíveis implementada?</li>
+        <li>Variáveis de ambiente via .env.example sem valores reais?</li>
+        <li>Chain-of-custody ou hash de evidências onde aplicável?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">8</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa:</div>
+    <div class="text-field">O projeto apresenta nível de segurança acima da média para a fase: criptografia AES-256-GCM implementada para relatórios sensíveis (crypto_service.py), autenticação JWT com bcrypt, audit trail com validação de ownership (usuários acessam somente seus documentos — LGPD), SAST via Bandit e SCA via pip-audit no CI, e arquivos .env.prod.example / example.env presentes sem valores reais. A nota não atinge 9+ por três pontos: (1) 14 CVEs ativos no pip-audit, incluindo Pillow (CVE-2026-25990), sem prazo de resolução definido; (2) ausência de rotina automatizada de expurgo de dados (LGPD Art. 16 — retenção); (3) o domínio do projeto lida com documentos de inquérito que potencialmente contêm dados pessoais sensíveis — não foi identificada uma política de minimização explícita além do controle de acesso por ownership.</div>
+    <div class="field-label">Riscos de segurança identificados:</div>
+    <div class="text-field obs">CVE ativo em Pillow (fastembed exige versão &lt;12 com vulnerabilidade CVE-2026-25990). Sem prazo de resolução ou workaround documentado no repositório.</div>
+  </div>
+</div>
+
+<!-- ── C7 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C7 — Documentação Técnica e Operacional</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia a qualidade e completude da documentação: README, API, configuração de ambiente, arquitetura e guia de usuário.
+    </div>
+    <div class="subcriteria">
+      <strong>O que verificar:</strong>
+      <ul>
+        <li>README completo com descrição, pré-requisitos, execução e testes?</li>
+        <li>API documentada (Swagger/OpenAPI)?</li>
+        <li>.env.example com variáveis listadas e comentadas?</li>
+        <li>Arquitetura do sistema documentada?</li>
+        <li>Guia de usuário disponível?</li>
+        <li>CONTRIBUTING.md presente?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">8</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa:</div>
+    <div class="text-field">A documentação é um dos pontos mais fortes do projeto. O site MkDocs Material (publicado via GitHub Pages) cobre arquitetura, casos de uso, protótipos de UI, guia de uso e informações da equipe — qualidade raramente encontrada em projetos acadêmicos desta fase. O IMPLEMENTATION_SUMMARY.md do feature D8 (PDF export) é exemplar: documenta arquitetura de componentes, contratos de API, matriz de cobertura de testes e critérios de aceite. O backend/README.md descreve o pipeline NLP e instrui execução local. Os arquivos .env.prod.example e example.env possuem variáveis comentadas. A API FastAPI gera Swagger automaticamente em /docs. A nota fica em 8 pelas seguintes lacunas: CONTRIBUTING.md ausente; frontend sem README dedicado; nenhum OpenAPI spec versionado no repositório (apenas auto-gerado em runtime).</div>
+    <div class="field-label">Documentação ausente ou incompleta:</div>
+    <div class="text-field obs">CONTRIBUTING.md ausente — onboarding de novos contribuidores depende de comunicação verbal. SECURITY.md ausente — caminho de reporte de vulnerabilidades indefinido.</div>
+  </div>
+</div>
+
+<!-- ── C9 ── -->
+<div class="criterion">
+  <div class="criterion-header">
+    <span class="title">C9 — Qualidade e Verificabilidade das Evidências Obrigatórias</span>
+    <span class="weight">Peso: 10 pontos</span>
+  </div>
+  <div class="criterion-body">
+    <div class="criterion-desc">
+      Avalia se as evidências obrigatórias declaradas no checklist foram efetivamente entregues, estão acessíveis e são verificáveis.
+    </div>
+    <div class="subcriteria">
+      <strong>Checklist de verificação:</strong>
+      <ul>
+        <li>[x] Repositório GitHub ativo, com histórico de commits visível e acessível?</li>
+        <li>[x] Vídeo de demonstração técnica acessível e dentro do limite?</li>
+        <li>[x] Screenshots do aplicativo em execução (frontend funcional visível)?</li>
+        <li>[x] docker-compose.yml presente e containers documentados?</li>
+        <li>[?] Relatório SonarQube sem vulnerabilidades críticas ativas?</li>
+        <li>[x] Logs de execução da suíte de testes com sucesso?</li>
+        <li>[x] Swagger/OpenAPI ou manual de usuário acessível?</li>
+      </ul>
+    </div>
+    <div class="score-row">
+      <span class="score-label">Nota (0–10):</span>
+      <div class="score-box">8</div>
+      <span class="score-range">0 = ausente · 10 = excelente</span>
+    </div>
+    <div class="field-label">Justificativa:</div>
+    <div class="text-field">A grande maioria das evidências obrigatórias foi verificada com sucesso: repositório ativo e público, docker-compose.yml (dev e prod) presentes, GitHub Pages com documentação acessível, CI Actions com histórico verde verificável, Swagger auto-gerado pelo FastAPI, screenshots de UI no site MkDocs e capturas de tela no relatório. O vídeo de demonstração consta no checklist como entregue. A nota não atinge 9+ por uma pendência: o relatório SonarQube marcado como [x] no checklist não foi localizado como job integrado no ci.yml verificado — pode estar configurado externamente (SonarCloud dashboard) mas a evidência não é diretamente verificável a partir do repositório sem acesso ao SonarCloud da equipe.</div>
+    <div class="field-label">Itens com pendência:</div>
+    <div class="text-field obs">Relatório SonarQube: declarado como entregue no checklist mas integração não identificada no ci.yml. Recomenda-se adicionar o badge do SonarCloud ao README para verificação direta.</div>
+  </div>
+</div>
+
+<!-- ══════════════════════ SUMMARY ══════════════════════ -->
+<h2 class="section">2. Quadro Resumo de Pontuação</h2>
+<table class="summary-table">
+  <tr>
+    <th style="width:10%;">Crit.</th>
+    <th>Descrição</th>
+    <th style="width:18%; text-align:center;">Nota (0–10)</th>
+  </tr>
+  <tr><td>C1</td><td>Contextualização e Relevância do Problema</td><td>9</td></tr>
+  <tr><td>C2</td><td>Completude e Rastreabilidade dos Requisitos Funcionais</td><td>8</td></tr>
+  <tr><td>C4</td><td>Boas Práticas de Engenharia de Software</td><td>8</td></tr>
+  <tr><td>C5</td><td>Pipeline CI/CD e Automação de Qualidade</td><td>8</td></tr>
+  <tr><td>C6</td><td>Segurança e Conformidade (DevSecOps + LGPD)</td><td>8</td></tr>
+  <tr><td>C7</td><td>Documentação Técnica e Operacional</td><td>8</td></tr>
+  <tr><td>C9</td><td>Qualidade e Verificabilidade das Evidências Obrigatórias</td><td>8</td></tr>
+  <tr class="total-row">
+    <td colspan="2">PONTUAÇÃO TOTAL</td>
+    <td>57 / 70</td>
+  </tr>
+  <tr class="final-row">
+    <td colspan="2">NOTA FINAL (÷ 7)</td>
+    <td>8,1 / 10</td>
+  </tr>
+</table>
+
+<!-- ══════════════════════ OPEN QUESTIONS ══════════════════════ -->
+<h2 class="section">3. Avaliação Qualitativa — Perguntas Abertas</h2>
+
+<div class="open-question">
+  <div class="q-text">Q1 — Qual é o ponto técnico mais forte do projeto avaliado? Por quê?</div>
+  <div class="text-field">O pipeline NLP end-to-end para detecção de contradições (pipeline_service.py orquestrando extração OCR → chunking semântico → NER → correferência → indexação vetorial → "Judge LLM") é o diferencial técnico mais forte. A sofisticação está em combinar múltiplas técnicas de NLP (fastembed, Qdrant, coreference resolution) com raciocínio LLM para distinguir contradições factuais de interpretativas — exatamente o que o domínio investigativo exige. A expansão para análise de até 5 documentos simultâneos com comparação N-a-N e heatmap de contradições (PR #48) eleva ainda mais o valor operacional. A documentação do IMPLEMENTATION_SUMMARY.md é exemplarmente detalhada e seria rara mesmo em projetos profissionais.</div>
+</div>
+
+<div class="open-question">
+  <div class="q-text">Q2 — Qual é a lacuna mais crítica identificada? Qual é o risco associado para a Fase 2?</div>
+  <div class="text-field">A concentração de 5/6 RFs e toda a liderança técnica (arquitetura, CI/CD, frontend, backend, deploy) em um único integrante (Víctor Schmidt) cria um bus factor de 1 para partes críticas do sistema. Se Víctor tiver qualquer impedimento na Fase 2, a equipe fica sem capacidade de manter ou evoluir a maior parte do produto. Esse risco é estrutural e não técnico — o código em si é de qualidade — mas a ausência de "ownership compartilhado" de módulos entre os dois integrantes torna a continuidade do projeto frágil. A segunda lacuna crítica é a ausência de threshold de cobertura no CI: com ~273 testes declarados mas sem enforcement de cobertura mínima, não há garantia de que novos features na Fase 2 mantenham a base testada.</div>
+</div>
+
+<div class="open-question">
+  <div class="q-text">Q3 — A divisão de trabalho declarada é justa e verificável? O que o histórico do repositório revela?</div>
+  <div class="text-field">A divisão é transparente mas não é equitativa. O relatório é honesto ao declarar explicitamente que Gabriel foi "responsável exclusivo" pelo Motor de Busca Vetorial (RF02) enquanto Víctor liderou "arquitetura fullstack, pipeline de ingestão, segurança, lógica do Judge LLM e desenvolvimento de todo o frontend". O histórico do repositório confirma esta divisão — os commits ligados a Qdrant, fastembed e testes vetoriais são atribuíveis a Gabriel (PR #37), enquanto os demais módulos são de Víctor. A distribuição é verificável e consistente entre o declarado e o evidenciado. O problema não é a falta de transparência, mas a assimetria de escopo: contribuição técnica de ~83% / ~17% estimada, o que levanta questões sobre equidade de carga de trabalho no semestre.</div>
+</div>
+
+<div class="open-question">
+  <div class="q-text">Q4 — Em sua opinião, o projeto está apto a avançar para a Fase 2? Quais pré-condições ainda precisam ser atendidas?</div>
+  <div class="text-field">Sim, o projeto está apto para a Fase 2 do ponto de vista técnico — o pipeline NLP core está funcional, a infraestrutura Docker é sólida, o CI está ativo e a documentação é de qualidade. As pré-condições que recomendamos sejam atendidas antes ou no início da Fase 2 são: (1) Rebalanceamento de responsabilidades — Gabriel deve assumir ownership de pelo menos 2 módulos adicionais na Fase 2, com commits e PRs verificáveis; (2) Definição de threshold de cobertura mínima (sugerimos 60%) com enforcement no CI; (3) Criação de CONTRIBUTING.md com padrões de branch/commit/PR; (4) Plano de resolução dos 14 CVEs ativos no pip-audit, com prazo e critério de prioridade; (5) Badge de SonarCloud no README para verificação direta da qualidade de código.</div>
+</div>
+
+<!-- ══════════════════════ IMPROVEMENTS ══════════════════════ -->
+<h2 class="section">4. Lista de Melhorias Recomendadas</h2>
+
+<!-- MEL-01 -->
+<div class="improvement">
+  <div class="imp-header">
+    <span class="imp-id">MEL-01</span>
+    <div class="imp-meta">
+      <span class="imp-criterio">Critério: <strong>C5</strong></span>
+      <span class="imp-priority alta">Alta</span>
+    </div>
+  </div>
+  <div class="field-label">Título:</div>
+  <div class="text-field short">Definir e aplicar threshold mínimo de cobertura de testes no CI</div>
+  <div class="field-label">Situação Atual:</div>
+  <div class="text-field">O job de pytest no ci.yml executa os testes mas não possui o flag <code>--cov-fail-under</code> configurado. Não há badge de cobertura no README nem relatório de cobertura publicado no histórico de PRs ou em ferramenta externa (Codecov, GitHub Coverage Summary). A cobertura atual do backend é desconhecida para avaliadores externos, mesmo com ~273 testes declarados.</div>
+  <div class="field-label">Situação Esperada:</div>
+  <div class="text-field">O step de pytest no ci.yml deve executar com <code>--cov=app --cov-fail-under=60 --cov-report=xml</code>, bloqueando o merge quando a cobertura cair abaixo de 60%. Um badge de cobertura atualizado automaticamente deve estar visível no README principal.</div>
+  <div class="field-label">Ação Recomendada:</div>
+  <div class="text-field">1. Adicionar <code>--cov=app --cov-fail-under=60 --cov-report=xml</code> ao comando pytest no job de CI.<br>2. Integrar Codecov (codecov.io) via action <code>codecov/codecov-action@v4</code> ou GitHub Coverage Summary.<br>3. Adicionar badge <code>[![Coverage](…)](…)</code> no README.md.<br>4. Criar um PR de teste com cobertura abaixo do threshold para confirmar que o CI bloqueia o merge.</div>
+  <div class="field-label">Impacto Esperado:</div>
+  <div class="text-field short">Regressões de cobertura detectadas automaticamente antes do merge; visibilidade externa do estado de saúde do código para avaliadores e novos contribuidores.</div>
+</div>
+
+<!-- MEL-02 -->
+<div class="improvement">
+  <div class="imp-header">
+    <span class="imp-id">MEL-02</span>
+    <div class="imp-meta">
+      <span class="imp-criterio">Critério: <strong>C4</strong></span>
+      <span class="imp-priority media">Média</span>
+    </div>
+  </div>
+  <div class="field-label">Título:</div>
+  <div class="text-field short">Criar CONTRIBUTING.md com padrões de branch, commit e PR</div>
+  <div class="field-label">Situação Atual:</div>
+  <div class="text-field">O repositório não possui CONTRIBUTING.md. As convenções de branch (feat/, fix/, chore/) e de commit (Conventional Commits) são adotadas na prática — verificado no histórico — mas não estão documentadas formalmente. Um novo contribuidor não tem como descobrir os padrões sem consultar a equipe diretamente. Branch protection em main também está ausente.</div>
+  <div class="field-label">Situação Esperada:</div>
+  <div class="text-field">Um arquivo CONTRIBUTING.md na raiz do repositório documenta: convenção de branches, formato de commit (Conventional Commits com exemplos), processo de abertura de PR (template, checklist, revisão obrigatória) e como executar os testes localmente. A branch main deve ter proteção configurada exigindo ao menos 1 review antes do merge.</div>
+  <div class="field-label">Ação Recomendada:</div>
+  <div class="text-field">1. Criar CONTRIBUTING.md na raiz com seções: "Branches", "Commits", "Pull Requests", "Como executar localmente" e "Como rodar os testes".<br>2. Criar .github/pull_request_template.md com checklist padrão (testes passando, lint limpo, docs atualizada).<br>3. Configurar branch protection em main: exigir 1 review aprovado e CI verde antes do merge.<br>4. Adicionar link para o CONTRIBUTING.md no README principal.</div>
+  <div class="field-label">Impacto Esperado:</div>
+  <div class="text-field short">Onboarding de novos contribuidores sem dependência de comunicação verbal; redução de PRs fora do padrão; proteção da branch principal contra commits diretos acidentais.</div>
+</div>
+
+<!-- MEL-03 -->
+<div class="improvement">
+  <div class="imp-header">
+    <span class="imp-id">MEL-03</span>
+    <div class="imp-meta">
+      <span class="imp-criterio">Critério: <strong>C6</strong></span>
+      <span class="imp-priority media">Média</span>
+    </div>
+  </div>
+  <div class="field-label">Título:</div>
+  <div class="text-field short">Criar plano de resolução para os 14 CVEs ignorados no pip-audit</div>
+  <div class="field-label">Situação Atual:</div>
+  <div class="text-field">O ci.yml possui 14 CVEs na lista de ignore do pip-audit, documentados com comentários explicativos. Entre eles, destaca-se uma vulnerabilidade ativa na biblioteca Pillow (requerida por fastembed com restrição de versão &lt;12), para a qual não há prazo de resolução ou plano de upgrade documentado no repositório. A ausência de plano torna o ignoring contínuo uma prática de aceitação tácita de risco, não de gestão consciente.</div>
+  <div class="field-label">Situação Esperada:</div>
+  <div class="text-field">Cada CVE ignorado deve ter uma issue aberta no GitHub com: CVE ID, biblioteca afetada, nível de risco, motivo do ignore e prazo ou condição de resolução (ex: "resolver quando fastembed&gt;=0.7 suportar Pillow&gt;=12"). O total de CVEs ignorados deve diminuir a cada sprint da Fase 2.</div>
+  <div class="field-label">Ação Recomendada:</div>
+  <div class="text-field">1. Criar uma issue no GitHub para cada CVE ignorado, com label "security" e milestone da Fase 2.<br>2. Monitorar releases do fastembed para quando a restrição de Pillow for removida e fazer upgrade imediatamente.<br>3. Para CVEs sem dependência de terceiros, criar PR de upgrade com prazo máximo de 30 dias.<br>4. Adicionar step no ci.yml que falha se o número de CVEs ignorados aumentar em relação ao baseline (contagem automática).</div>
+  <div class="field-label">Impacto Esperado:</div>
+  <div class="text-field short">Transformação da gestão de vulnerabilidades de passiva (lista de ignore estática) para ativa (issues rastreadas com prazo); redução do risco de segurança ao longo da Fase 2.</div>
+</div>
+
+<!-- MEL-04 -->
+<div class="improvement">
+  <div class="imp-header">
+    <span class="imp-id">MEL-04</span>
+    <div class="imp-meta">
+      <span class="imp-criterio">Critério: <strong>C2</strong></span>
+      <span class="imp-priority alta">Alta</span>
+    </div>
+  </div>
+  <div class="field-label">Título:</div>
+  <div class="text-field short">Corrigir mapeamento RF01–RF06 para a numeração oficial do repositório</div>
+  <div class="field-label">Situação Atual:</div>
+  <div class="text-field">O relatório usa uma numeração de requisitos funcionais diferente da adotada no repositório e em <code>docs/content/architecture.md</code>. Por exemplo: o PDF usa RF02 para "Busca vetorial/similaridade", enquanto o repositório define RF02 como "NER — Extração de entidades"; RF03 no PDF é "Chunking/pipeline assíncrono" mas no repositório é "Análise de contradições". Esta divergência dificulta a validação cruzada pelo avaliador e pode ser interpretada como desalinhamento com o edital. Adicionalmente, funcionalidades como Auth JWT, AES-256 e auditoria são mapeadas como "RF05" no PDF, quando na arquitetura oficial pertencem a RNF03 (Auditoria LGPD) e são componentes transversais.</div>
+  <div class="field-label">Situação Esperada:</div>
+  <div class="text-field">A tabela de RFs do relatório deve usar exatamente os IDs e descrições de <code>docs/content/architecture.md</code> (RF01 Ingestão, RF02 NER, RF03 Contradições, RF04 Cronologia, RF05 Resumo, RF06 Citação de fonte). Auth/chunking/Qdrant/dashboard devem ser referenciados como componentes ou RNFs que atendem esses requisitos.</div>
+  <div class="field-label">Ação Recomendada:</div>
+  <div class="text-field">1. Substituir a tabela da seção 1.2 do PDF pela matriz oficial do projeto (RF01–RF06 conforme <code>architecture.md</code>) com status de implementação.<br>2. Mover Auth JWT/AES-256/auditoria para a seção de RNFs (RNF03), citando <code>auth_service.py</code>, <code>crypto_service.py</code> e <code>audit_service.py</code>.<br>3. Tratar chunking, Qdrant e dashboard como componentes de suporte explicitando quais RFs/RNFs atendem.</div>
+  <div class="field-label">Impacto Esperado:</div>
+  <div class="text-field short">Rastreabilidade completa entre relatório e repositório; eliminação de ambiguidade na validação de "implementado" pelo avaliador externo.</div>
+</div>
+
+<!-- MEL-05 -->
+<div class="improvement">
+  <div class="imp-header">
+    <span class="imp-id">MEL-05</span>
+    <div class="imp-meta">
+      <span class="imp-criterio">Critério: <strong>C2</strong></span>
+      <span class="imp-priority media">Média</span>
+    </div>
+  </div>
+  <div class="field-label">Título:</div>
+  <div class="text-field short">Incluir seção de Requisitos Não Funcionais com evidências de atendimento</div>
+  <div class="field-label">Situação Atual:</div>
+  <div class="text-field">O repositório documenta cinco RNFs relevantes para a PCDF em <code>architecture.md</code> — RNF01 (baixa alucinação via RAG), RNF02 (modularidade para LLM local/Ollama), RNF03 (auditoria e LGPD), RNF04 (performance com embeddings pré-computados), RNF05 (exportação PDF e Markdown) — nenhum deles é citado no relatório. Recursos como <code>LLMProvider</code> em <code>llm_client.py</code>, <code>audit_router.py</code>, <code>report_service.py</code> e o suporte a Ollama em <code>backend/docker-compose.dev.yml</code> ficam invisíveis para o avaliador.</div>
+  <div class="field-label">Situação Esperada:</div>
+  <div class="text-field">Uma seção "RNFs atendidos" no relatório lista cada RNF com evidência direta: arquivo de código, PR ou comportamento observável. RNF02 deve incluir narrativa sobre paridade UnB (OpenRouter/API) vs. PCDF (Ollama local), explicando como a abstração <code>LLMProvider</code> garante privacidade no ambiente de produção.</div>
+  <div class="field-label">Ação Recomendada:</div>
+  <div class="text-field">1. Adicionar seção "3. Requisitos Não Funcionais" ao relatório com tabela: RNF ID → Descrição → Evidência (arquivo/PR) → Status.<br>2. Para RNF02, explicar ambiente UnB (API/OpenRouter) vs. paridade PCDF (Ollama local), citando <code>backend/docker-compose.dev.yml</code> e a abstração <code>LLMProvider</code>.<br>3. Para RNF03, referenciar <code>audit_service.py</code> e criptografia AES-256-GCM em <code>crypto_service.py</code> como implementações de LGPD Art. 4º e CPP Art. 158-B.</div>
+  <div class="field-label">Impacto Esperado:</div>
+  <div class="text-field short">Cobertura de requisitos percebida como completa; alinhamento explícito com obrigações legais LGPD/CPP que foram citadas apenas na semana 1 do planejamento.</div>
+</div>
+
+<!-- MEL-06 -->
+<div class="improvement">
+  <div class="imp-header">
+    <span class="imp-id">MEL-06</span>
+    <div class="imp-meta">
+      <span class="imp-criterio">Critério: <strong>C9</strong></span>
+      <span class="imp-priority alta">Alta</span>
+    </div>
+  </div>
+  <div class="field-label">Título:</div>
+  <div class="text-field short">Substituir checklist de caixas marcadas por evidências com URLs e conteúdo verificável</div>
+  <div class="field-label">Situação Atual:</div>
+  <div class="text-field">O checklist da seção 5 do relatório declara inclusão de links, capturas de tela, SonarQube, logs de testes etc. com caixas <code>[x]</code>, porém o PDF não contém URLs clicáveis nem anexos visíveis. Especificamente: o link do repositório não é uma URL clicável; o vídeo de demonstração não tem link ou duração; o item SonarQube está marcado mas o CI usa Bandit/Safety/ESLint/npm audit — não foi identificado job SonarQube no <code>ci.yml</code>; os PRs citados (#1, #2, #3, #30–#59) não têm URLs permanentes.</div>
+  <div class="field-label">Situação Esperada:</div>
+  <div class="text-field">Cada item do checklist deve ter URL clicável ou anexo verificável: repositório (<code>https://github.com/FCTE-UNB-EPS5/eps5-analisador-semantico-documentos</code>), link do vídeo com duração, link do CI Actions com histórico verde, trecho de relatório Bandit/Safety (não SonarQube, salvo se existir externamente). PRs devem ser listados em tabela "Evidência → URL do PR → data de merge → RF/RNF atendido".</div>
+  <div class="field-label">Ação Recomendada:</div>
+  <div class="text-field">1. Incorporar URLs permanentes para todos os itens do checklist.<br>2. Ajustar o checklist para refletir as ferramentas reais do CI (Bandit, Safety, ESLint, npm audit) — remover SonarQube ou anexar relatório externo se existir.<br>3. Criar tabela de PRs com colunas: PR#, URL, data, descrição, RF/RNF atendido.<br>4. Para o vídeo: incluir link (YouTube/Drive) e duração em minutos.</div>
+  <div class="field-label">Impacto Esperado:</div>
+  <div class="text-field short">Verificabilidade completa das evidências por avaliador externo sem necessidade de acesso ao SonarCloud da equipe ou comunicação verbal; elimina discrepância entre checklist declarado e ferramentas reais.</div>
+</div>
+
+<!-- MEL-07 -->
+<div class="improvement">
+  <div class="imp-header">
+    <span class="imp-id">MEL-07</span>
+    <div class="imp-meta">
+      <span class="imp-criterio">Critério: <strong>C7</strong></span>
+      <span class="imp-priority media">Média</span>
+    </div>
+  </div>
+  <div class="field-label">Título:</div>
+  <div class="text-field short">Detalhar paridade UnB–PCDF e corrigir versão do SDK de IA no stack tecnológico</div>
+  <div class="field-label">Situação Atual:</div>
+  <div class="text-field">O subtítulo do relatório promete "Ambiente Dockerizado com Paridade UnB-PCDF", mas o texto não detalha o que foi equalizado. O repositório possui arquivos dedicados a isso (<code>script/deploy/</code>, <code>docker-compose.yml</code> prod vs. <code>backend/docker-compose.dev.yml</code> com Ollama, portas prod <code>18080/13030</code>, <code>.env.prod.example</code>) que não são mencionados. Adicionalmente, a tabela de stack cita "OpenAI SDK 0.6.1" quando o repositório usa OpenAI 1.82.0 e FastEmbed 0.6.1 — os dois foram confundidos.</div>
+  <div class="field-label">Situação Esperada:</div>
+  <div class="text-field">Uma subseção de paridade lista explicitamente: ambiente de desenvolvimento (docker-compose.dev.yml + Ollama) vs. ambiente de produção PCDF (docker-compose.yml + deploy scripts + portas configuradas). A tabela de stack deve corrigir: FastEmbed 0.6.1 (embeddings locais) e OpenAI SDK 1.82.0 (API externa — apenas UnB/OpenRouter). A narrativa deve deixar claro que LLM local via Ollama é o modo previsto para a PCDF.</div>
+  <div class="field-label">Ação Recomendada:</div>
+  <div class="text-field">1. Adicionar subseção "Paridade UnB–PCDF" com diagrama ou tabela comparando dev vs. prod.<br>2. Corrigir tabela de stack: "OpenAI SDK 1.82.0 (API — ambiente UnB)" e "FastEmbed 0.6.1 (embeddings locais)".<br>3. Explicar a abstração <code>LLMProvider</code> em <code>llm_client.py</code> como mecanismo de troca entre OpenRouter e Ollama local.<br>4. Referenciar PRs #57–#59 do deploy como evidência do esforço de paridade.</div>
+  <div class="field-label">Impacto Esperado:</div>
+  <div class="text-field short">Proposta de valor de privacidade para a PCDF (LLM local) explicitada; informações de stack precisas e verificáveis; jornada de deploy documentada com evidências.</div>
+</div>
+
+<!-- ══════════════════════ SIGNATURE ══════════════════════ -->
+<h2 class="section">5. Declaração dos Avaliadores</h2>
+<div class="instructions">
+  Declaramos que esta avaliação foi realizada com base exclusiva em evidências técnicas verificáveis — relatório técnico (grupo05_avv.pdf), repositório GitHub (eps5-analisador-semantico-documentos), pipeline de CI e artefatos publicados — sem influência de relações pessoais com a equipe avaliada. As notas e justificativas refletem nossa análise honesta e fundamentada.
+</div>
+
+</body>
+</html>
