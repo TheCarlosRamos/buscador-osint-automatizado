@@ -44,10 +44,10 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -72,7 +72,7 @@ jobs:
 
       - name: Upload Semgrep SARIF to GitHub Code Scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: semgrep.sarif
           category: semgrep-sast
@@ -80,7 +80,7 @@ jobs:
 
       - name: Upload Semgrep report artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: semgrep-report
           path: semgrep.sarif
@@ -97,10 +97,10 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Trivy filesystem scan — backend
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: backend/
@@ -110,7 +110,7 @@ jobs:
           exit-code: "0"
 
       - name: Trivy filesystem scan — workers
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: workers/
@@ -120,7 +120,7 @@ jobs:
           exit-code: "0"
 
       - name: Trivy filesystem scan — frontend
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: frontend/
@@ -131,7 +131,7 @@ jobs:
 
       - name: Upload backend FS SARIF to GitHub Code Scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: trivy-backend-fs.sarif
           category: trivy-fs-backend
@@ -139,7 +139,7 @@ jobs:
 
       - name: Upload workers FS SARIF to GitHub Code Scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: trivy-workers-fs.sarif
           category: trivy-fs-workers
@@ -147,7 +147,7 @@ jobs:
 
       - name: Upload frontend FS SARIF to GitHub Code Scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: trivy-frontend-fs.sarif
           category: trivy-fs-frontend
@@ -155,7 +155,7 @@ jobs:
 
       - name: Upload Trivy FS reports as artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: trivy-fs-reports
           path: |
@@ -188,7 +188,7 @@ jobs:
             dockerfile: frontend/Dockerfile
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Build ${{ matrix.image }} image
         run: |
@@ -199,7 +199,7 @@ jobs:
         continue-on-error: true
 
       - name: Trivy image scan — ${{ matrix.image }}
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
           image-ref: ${{ matrix.image }}:scan
@@ -210,7 +210,7 @@ jobs:
 
       - name: Upload ${{ matrix.image }} image SARIF to GitHub Code Scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: trivy-${{ matrix.image }}-image.sarif
           category: trivy-image-${{ matrix.image }}
@@ -218,7 +218,7 @@ jobs:
 
       - name: Upload ${{ matrix.image }} image report artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: trivy-image-${{ matrix.image }}-report
           path: trivy-${{ matrix.image }}-image.sarif
