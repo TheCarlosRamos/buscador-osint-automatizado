@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Relatório Técnico de Atividades — Fase 1 — Grupo 01 (v2)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Arial, sans-serif; font-size: 10.5pt; color: #1a1a1a; background: #fff; }
+  .page { max-width: 780px; margin: 0 auto; padding: 40px 50px; }
+
+  .header-badge {
+    background: #003366;
+    color: white;
+    padding: 6px 14px;
+    font-size: 9pt;
+    font-weight: bold;
+    display: inline-block;
+    margin-bottom: 6px;
+    border-radius: 3px;
+  }
+
+  h1.report-title { font-size: 18pt; font-weight: bold; color: #003366; margin: 18px 0 10px; line-height: 1.3; }
+
+  .meta-table { width: 100%; border-collapse: collapse; margin: 16px 0 24px; font-size: 9.5pt; }
+  .meta-table td { border: 1px solid #c0c8d4; padding: 6px 10px; }
+  .meta-table td:first-child { background: #003366; color: white; font-weight: bold; width: 38%; }
+
+  h2 { font-size: 13pt; font-weight: bold; color: #003366; border-bottom: 2px solid #003366; padding-bottom: 4px; margin: 26px 0 12px; }
+  h3 { font-size: 11pt; font-weight: bold; color: #003366; margin: 16px 0 8px; }
+  h4 { font-size: 10pt; font-weight: bold; color: #1a3a5c; margin: 12px 0 6px; }
+
+  p { margin-bottom: 9px; line-height: 1.55; }
+
+  table { width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 9.5pt; }
+  table thead td, table th { background: #003366; color: white; font-weight: bold; padding: 7px 9px; border: 1px solid #003366; }
+  table tbody td { border: 1px solid #b0bac6; padding: 6px 9px; vertical-align: top; }
+  table tbody tr:nth-child(even) td { background: #f4f6fa; }
+
+  code { font-family: Consolas, monospace; font-size: 9pt; background: #eef1f5; padding: 1px 4px; border-radius: 2px; }
+
+  ul { margin: 6px 0 10px 20px; }
+  ul li { margin-bottom: 4px; line-height: 1.5; }
+
+  .change-note {
+    background: #fff8e1;
+    border-left: 4px solid #f59e0b;
+    padding: 8px 12px;
+    margin: 10px 0;
+    font-size: 9pt;
+    border-radius: 0 3px 3px 0;
+  }
+
+  .role-box {
+    background: #e8f0fe;
+    border: 1px solid #4a7fc1;
+    border-radius: 4px;
+    padding: 10px 14px;
+    margin: 10px 0;
+  }
+  .role-box strong { color: #003366; }
+
+  .contributor-tag {
+    display: inline-block;
+    background: #e8f5e9;
+    color: #1b5e20;
+    border: 1px solid #66bb6a;
+    border-radius: 3px;
+    font-size: 8.5pt;
+    padding: 1px 5px;
+    font-family: Consolas, monospace;
+  }
+
+  .page-footer {
+    text-align: center;
+    font-size: 8.5pt;
+    color: #666;
+    border-top: 1px solid #ccc;
+    padding-top: 10px;
+    margin-top: 40px;
+  }
+
+  .v2-banner {
+    background: #e8f5e9;
+    border: 2px solid #43a047;
+    border-radius: 4px;
+    padding: 10px 16px;
+    margin: 0 0 20px;
+    font-size: 9.5pt;
+  }
+  .v2-banner strong { color: #1b5e20; }
+
+  .checklist li { list-style: none; margin-left: -20px; }
+  .checklist li::before { content: "☑ "; color: #1b5e20; font-weight: bold; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="v2-banner">
+    <strong>Versão 2 — Revisão de Autoria (atende MEL-01 / Issue #321)</strong><br>
+    Esta versão corrige a atribuição de papéis nas seções 1.2, 2.8, 5 e 6.2: distingue explicitamente o papel
+    de <em>tech lead / integrador</em> (planejamento, revisão, merge) do papel de <em>autor do código</em>
+    (escrito por contribuidores do grupo). A contagem de PRs de autoria de Maurício foi corrigida de 93 para
+    84. O PR #288 de Lucas foi incluído. Uma seção de reconhecimento de contribuidores foi adicionada (seção 8).
+  </div>
+
+  <div class="header-badge">POLÍCIA CIVIL DO DISTRITO FEDERAL</div><br>
+  <div class="header-badge">PROGRAMA DE COOPERAÇÃO ACADÊMICA UnB / Cylab</div>
+  <p style="margin-top:6px"><strong>Semestre Letivo:</strong> 2026.1</p>
+
+  <h1 class="report-title">RELATÓRIO TÉCNICO DE ATIVIDADES – FASE DE PRODUÇÃO (FIM DA FASE 1)</h1>
+
+  <table class="meta-table">
+    <tr><td>Projeto Selecionado</td><td>Buscador OSINT Automatizado (Projeto 03)</td></tr>
+    <tr><td>Repositório</td><td>FCTE-UNB-EPS5/buscador-osint-automatizado-eps_2026_1_grupo_1</td></tr>
+    <tr><td>Período de Cobertura</td><td>15 de março de 2026 a 31 de maio de 2026</td></tr>
+    <tr><td>Equipe</td><td>Grupo 01</td></tr>
+    <tr><td>Integrante 1</td><td>Maurício Machado (<span class="contributor-tag">@MauricioMachadoFF</span>)</td></tr>
+    <tr><td>Integrante 2</td><td>Lucas Macedo Barboza (<span class="contributor-tag">@Luckx98</span>)</td></tr>
+    <tr><td>Ambiente</td><td>Docker Compose com paridade UnB–PCDF + Esteira DevSecOps (GitHub Actions, SonarQube, Trivy, gitleaks)</td></tr>
+    <tr><td>Versão do Relatório</td><td><strong>v2</strong> — Revisão de autoria / MEL-01 (Issue #321)</td></tr>
+  </table>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>1. Contextualização do Projeto</h2>
+
+  <h3>1.1 O Problema Real e Impacto Operacional (Alinhamento com a PCDF)</h3>
+
+  <h4>O Cenário da Inteligência</h4>
+  <p>Na investigação moderna, as informações de interesse estão dispersas por inúmeras fontes abertas — redes
+  sociais, diários oficiais, bases jurídicas, registros públicos. Um agente da PCDF que realiza esse cruzamento
+  manualmente pode perder dias ou semanas consolidando dados que poderiam ser correlacionados em minutos
+  por uma ferramenta automatizada. O Buscador OSINT Automatizado foi concebido para atuar como esse "radar"
+  de inteligência: um sistema federado que varre fontes heterogêneas, cruza vínculos e entrega ao analista um
+  dossiê estruturado e juridicamente válido, reduzindo drasticamente o tempo de levantamento em operações de
+  inteligência.</p>
+
+  <h4>O Desafio do Anonimato</h4>
+  <p>Em operações de inteligência, a visibilidade do investigador pode comprometer irremediavelmente uma
+  investigação. O sistema endereça esse desafio com uma arquitetura furtiva: os workers de scraping operam
+  exclusivamente através de um pool de proxies residenciais rotativos (proxy-cheap), garantindo que nenhum IP
+  institucional da PCDF seja exposto durante as buscas. Testes automatizados verificam em CI que os containers
+  de worker nunca roteiam tráfego pelo endereço real da instituição, tornando a pegada digital do sistema invisível
+  para os alvos investigados.</p>
+
+  <h4>Rigor com Dados e LGPD</h4>
+  <p>O sistema opera sob o amparo do Art. 4°, inciso III da LGPD (atividade de segurança pública). Ainda assim, a
+  arquitetura impõe controles rigorosos: rotinas de retenção e expurgo automático de dados (LGPD), audit trail
+  append-only com cadeia de hash SHA-256, assinatura de evidências com TSA ICP-Brasil para validade jurídica,
+  e sign-off legal explícito para scrapers que processam CPF. Cada módulo de scraping é containerizado de forma
+  independente, garantindo que a falha de uma fonte não derrube o sistema. O código passa pelo crivo de
+  SonarQube, Trivy, Bandit e gitleaks em cada push.</p>
+
+  <h4>Conclusão e Valor</h4>
+  <p>O Buscador OSINT automatiza o ciclo completo do analista de inteligência: da busca federada em fontes abertas,
+  passando pelo enriquecimento semântico com NER (spaCy) e construção de grafo de vínculos, até a geração de
+  dossiê PDF com apêndice de chain-of-custody e assinatura ICP-Brasil. Dados dispersos transformam-se em
+  conhecimento estratégico rastreável, auditável e com valor probatório para uso em inquéritos da PCDF.</p>
+
+  <h3>1.2 Requisitos Funcionais (RF) Desenvolvidos e Implementados</h3>
+
+  <div class="change-note">
+    <strong>Correção v2:</strong> A coluna "Responsável" foi substituída por "Tech Lead / Integrador" e "Autores do Código"
+    para distinguir o papel de liderança técnica e integração (dupla 01) da autoria efetiva do código
+    (contribuidores do grupo). A dupla planejou, especificou, revisou e integrou cada entrega.
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th><th>Funcionalidade</th><th>Status</th>
+        <th>Tech Lead / Integrador</th><th>Autores do Código</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>RF01</td>
+        <td>Busca federada em fontes abertas (por CPF, nome, redes sociais, diários)</td>
+        <td>Implementado</td>
+        <td>Maurício (planejamento, arquitetura, integração)</td>
+        <td>MauricioMachadoFF, TheCarlosRamos, leomitx10, yabamiah</td>
+      </tr>
+      <tr>
+        <td>RF02</td>
+        <td>Geração de dossiê PDF com chain-of-custody e hash SHA-256 por evidência</td>
+        <td>Implementado</td>
+        <td>Maurício (planejamento, integração)</td>
+        <td>MauricioMachadoFF (#235), luanduartee (#277)</td>
+      </tr>
+      <tr>
+        <td>RF03</td>
+        <td>Orquestração de scrapers com pool de proxies anônimos (anti-ban, fan-out)</td>
+        <td>Implementado</td>
+        <td>Maurício / Lucas (planejamento, integração)</td>
+        <td>MauricioMachadoFF, Luckx98, ananorberto (#282), leomitx10 (#284)</td>
+      </tr>
+      <tr>
+        <td>RF04</td>
+        <td>Pipeline ETL com NER spaCy + grafo de vínculos entre pessoas (cross-search)</td>
+        <td>Implementado</td>
+        <td>Maurício (planejamento, integração)</td>
+        <td>MauricioMachadoFF, yabamiah, luanduartee</td>
+      </tr>
+      <tr>
+        <td>RF05</td>
+        <td>RBAC por papel (INVESTIGATOR / SUPERVISOR / ADMIN) + audit trail append-only + rotinas de retenção LGPD</td>
+        <td>Implementado</td>
+        <td>Maurício (planejamento, integração)</td>
+        <td>MauricioMachadoFF</td>
+      </tr>
+      <tr>
+        <td>RF06</td>
+        <td>SIEM Wazuh com regras customizadas + alertas + workflow de revisão de dossiê</td>
+        <td>Implementado</td>
+        <td>Maurício / Lucas (planejamento, integração)</td>
+        <td>MauricioMachadoFF, Luckx98, Nathanserra (#293), Beatrizvn (#146)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>2. Atividades Realizadas (Relato Cronológico de Produção)</h2>
+
+  <h3>2.1 Semana 1 — 15 a 22 de março de 2026: Levantamento e Arquitetura</h3>
+  <h4>O que foi feito pela dupla</h4>
+  <p>Maurício criou os seis Epics estruturantes do backlog (#6 Frontend, #7 Backend, #8 Web Crawlers, #9 Banco de
+  Dados, #9 SIEM Wazuh, #11 RAG), abrindo ~100 issues técnicas que cobriram a totalidade do escopo de Fase
+  1. O pipeline de CI e branch protection foram validados via PR #5. A arquitetura de microsserviços com Docker
+  Compose e a estratégia de filas Celery + Redis foram definidas nesta semana.</p>
+  <h4>Como foi feito e Desafios Superados</h4>
+  <p>A decomposição do problema em Epics permitiu rastrear cada entrega de ponta a ponta. O principal desafio foi
+  modelar a independência entre os módulos de scraping de forma que a falha de um plugin não propagasse para
+  os demais — resolvido com <code>BaseScraperTask</code> e políticas de retry isoladas por fila.</p>
+  <h4>Entregável Concreto e Evidência</h4>
+  <p>Backlog completo no GitHub com 6 Epics, ~100 issues vinculadas, pipeline de CI ativo (PR #5), branch protection configurada.</p>
+
+  <h3>2.2 Semana 2 — 23 a 29 de março de 2026: Infraestrutura e Fila de Tarefas</h3>
+  <h4>O que foi feito pela dupla</h4>
+  <p>Implementação do sistema de fila Celery + Redis com testes e cobertura (Maurício, PR #35) e integração do
+  HashiCorp Vault com persistência Redis AOF (PR #36). Lucas iniciou o trabalho na fila Celery Beat com
+  persistência em Postgres. O agente <code>secops-reviewer</code> foi integrado ao CI (PR #38).</p>
+  <h4>Como foi feito e Desafios Superados</h4>
+  <p>A configuração do Vault para rotação de segredos em ambiente Dockerizado exigiu atenção ao ciclo de vida dos
+  containers e ao bootstrapping de segredos na inicialização. A persistência Redis AOF garantiu durabilidade das
+  filas mesmo em restartes.</p>
+  <h4>Entregável Concreto e Evidência</h4>
+  <p>PRs #35 (Celery + Redis), #36 (Vault + AOF), #38 (secops-reviewer CI). Testes unitários e de integração passando no CI.</p>
+
+  <h3>2.3 Semana 3 — 30 de março a 06 de abril de 2026: Backend — Fundação FastAPI</h3>
+  <h4>O que foi feito pela dupla</h4>
+  <p>Maurício implementou os endpoints de autenticação com JWT e Swagger (PR #84), os serviços de usuário e
+  utilitário RBAC (PR #100), o seeder admin idempotente (PR #111), a role de banco <code>api_worker</code> com menor
+  privilégio (PR #112) e as rotinas de retenção de dados LGPD (PR #113). O emissor Wazuh em lockout de conta
+  foi adicionado ao container backend (PR #96).</p>
+  <h4>Como foi feito e Desafios Superados</h4>
+  <p>A implementação de RBAC com enum estrito (<code>Role</code>, <code>UserStatus</code>) exigiu atenção ao round-trip entre SQLAlchemy
+  e PostgreSQL — os valores lowercase do enum precisaram de <code>values_callable</code> para consistência. A role
+  <code>api_worker</code> com GRANT mínimo reduziu a superfície de ataque na camada de banco.</p>
+  <h4>Entregável Concreto e Evidência</h4>
+  <p>PRs #84, #96, #100, #111, #112, #113. Swagger funcional em <code>/docs</code>. Testes de auth passando.</p>
+
+  <h3>2.4 Semana 4 — 07 a 13 de abril de 2026: Schema de Banco e Pipeline ETL</h3>
+  <h4>O que foi feito pela dupla</h4>
+  <p>Maurício implementou o schema completo de banco de dados: colunas de chain-of-custody em <code>evidence</code> e
+  tabela <code>scraper_health</code> (PR #102), particionamento mensal por RANGE em <code>audit_logs</code> (PR #104), tabelas de
+  lifecycle (PR #110) e as tabelas <code>search_criteria</code>, <code>collection_results</code>, <code>dossiers</code> e <code>notifications</code> (PRs
+  #130–#133). O pipeline ETL para dados raspados foi entregue via PR #58.</p>
+  <h4>Como foi feito e Desafios Superados</h4>
+  <p>O particionamento mensal de <code>audit_logs</code> por RANGE exigiu atenção às queries de índice e ao
+  <code>alembic_version.version_num</code> (coluna depois alargada para suportar IDs de revisão longos). O ETL foi
+  desenhado para ser disparado via <code>BaseScraperTask.after_return</code>, desacoplando completamente o ciclo de
+  raspagem do ciclo de enriquecimento.</p>
+  <h4>Entregável Concreto e Evidência</h4>
+  <p>PRs #58, #102, #104, #110, #130–#133. Migrações Alembic aplicadas com sucesso em ambiente Docker.</p>
+
+  <h3>2.5 Semana 5 — 14 a 20 de abril de 2026: Frontend e Celery Beat</h3>
+  <h4>O que foi feito pela dupla</h4>
+  <p>Maurício entregou o frontend de autenticação completo: login, protected route, session context e auto-logout por
+  inatividade (PR #86), com testes Playwright e2e. Lucas entregou a persistência do schedule do Celery Beat em
+  Postgres via <code>sqlalchemy-celery-beat</code> (PR #46), com tasks de manutenção (<code>health_check_scrapers</code>,
+  <code>data_retention_purge</code>) e workflow de CI para validar a persistência do Beat. A configuração compartilhada do
+  Cursor foi adicionada (PR #44, Lucas).</p>
+  <h4>Como foi feito e Desafios Superados</h4>
+  <p>O session context do frontend exigiu tratamento cuidadoso de tokens JWT expirados e race conditions no
+  auto-logout. A integração <code>sqlalchemy-celery-beat</code> exigiu pin da versão <code>&lt;0.9</code> para estabilidade.</p>
+  <h4>Entregável Concreto e Evidência</h4>
+  <p>PRs #86 (auth frontend + Playwright), #46 (Celery Beat + Postgres), #44 (Cursor config). CI passou com cobertura acima do threshold.</p>
+
+  <h3>2.6 Semana 6 — 21 a 27 de abril de 2026: DevSecOps, SIEM e Proxy</h3>
+  <h4>O que foi feito pela dupla</h4>
+  <p>Maurício implementou a stack Wazuh completa com regras customizadas e instalação de agentes (PR #98),
+  reconciliação das guias SIEM e webhook relay (PR #99), o pipeline SecOps com gitleaks e bloqueio de arquivos
+  PKCS12 (PR #174), assinatura de evidências com TSA ICP-Brasil (PRs #137, #138), monitor de expiração de
+  certificado TSA (PR #159) e a camada de proxy/anonymity nos workers containerizados (PR #201). Remoção de
+  PFX commitado e geração em runtime foram executadas (PRs #94, #172, #175).</p>
+  <h4>Como foi feito e Desafios Superados</h4>
+  <p>A integração ICP-Brasil TSA exigiu lidar com latências variáveis do servidor de timestamp e possibilidade de
+  expiração de certificado — resolvido com monitor periódico e re-timestamp automático. O gitleaks foi configurado
+  para bloquear em CI qualquer commit com arquivos <code>.pfx</code> ou <code>.p12</code>.</p>
+  <h4>Entregável Concreto e Evidência</h4>
+  <p>PRs #98, #99, #137, #138, #159, #174, #201. Wazuh dashboard ativo. Pipeline SecOps bloqueando segredos em CI.</p>
+
+  <h3>2.7 Semana 7 — 28 de abril a 05 de maio de 2026: Dossiê PDF e Orquestração</h3>
+  <h4>O que foi feito pela dupla</h4>
+  <p>Maurício entregou o renderizador real de dossiê PDF com apêndice de chain-of-custody (PR #235, 1.020 linhas,
+  ReportLab, 7 seções), o fan-out de orquestração sobre o registry de plugins de scraper (PR #228) e o bundle de
+  follow-ups de ETL + orquestração (PR #234). O desbloqueio completo do fluxo e2e frontend → PDF dossiê foi
+  executado via PR #264, corrigindo seis problemas simultâneos: registro de tasks Celery, GRANTs de banco,
+  schema <code>alembic_version</code>, dispatcher de produção e consumers das filas <code>etl/evidence/rag</code>.</p>
+  <h4>Como foi feito e Desafios Superados</h4>
+  <p>O problema mais complexo da fase foi o PR #264: o fluxo e2e estava bloqueado por seis falhas independentes e
+  silenciosas que só se manifestavam em conjunto (tasks não registradas, permissões de banco faltando, enum
+  lowercase quebrando persistência). A depuração exigiu rastreamento ponta a ponta da cadeia Celery.</p>
+  <h4>Entregável Concreto e Evidência</h4>
+  <p>PRs #228, #234, #235, #264. PDF de dossiê gerado com sucesso em ambiente Docker completo.</p>
+
+  <h3>2.8 Semana 8 — 06 a 31 de maio de 2026: Integração Final, Segurança e Fechamento</h3>
+
+  <div class="change-note">
+    <strong>Correção v2:</strong> Esta seção foi reescrita para distinguir (a) PRs cujo <strong>código foi escrito por Maurício</strong>
+    e (b) PRs que Maurício <strong>revisou e integrou (merge)</strong> como tech lead — cujo código foi escrito por
+    contribuidores do grupo. O PR #288 de Lucas foi incluído. A atribuição do PR #293 foi corrigida
+    (código: Nathanserra; integrador: Lucas).
+  </div>
+
+  <div class="role-box">
+    <strong>Papel da Dupla nesta Semana</strong><br>
+    Maurício atuou como <em>tech lead e integrador</em>: revisou, aprovou e integrou (merge) PRs de múltiplos
+    contribuidores do grupo, além de continuar entregando código próprio. Lucas entregou features de produto
+    e integrou PRs de contribuidores.
+  </div>
+
+  <h4>Maurício — Código de Autoria Própria</h4>
+  <ul>
+    <li><strong>#264</strong> — Desbloqueio completo do fluxo e2e frontend → PDF dossiê; corrige 6 falhas simultâneas — closes #254–#259</li>
+    <li><strong>#305</strong> — Deploy do Buscador OSINT em <code>kiriland.unb.br/eps/grupo1</code> (infra de produção)</li>
+  </ul>
+
+  <h4>Maurício — Tech Lead / Revisor / Integrador (código por contribuidores do grupo)</h4>
+  <p>Os PRs abaixo foram <strong>planejados, especificados e revisados pela dupla</strong> e integrados por Maurício,
+  mas o <strong>código foi escrito pelos contribuidores indicados</strong>:</p>
+  <ul>
+    <li><strong>#277</strong> — Cadeia de hash SHA-256 para verificação imutável do audit log (frontend UI incluída) — código: <span class="contributor-tag">@luanduartee</span> — closes #183</li>
+    <li><strong>#282</strong> — Testes que verificam que os workers nunca expõem o IP da PCDF — código: <span class="contributor-tag">@ananorberto</span> — closes #24</li>
+    <li><strong>#284</strong> — Correção da população de <code>media[]</code> em todos os 10 plugins de scraper (DODF, DOU, Facebook, Google, Instagram, JusBrasil, Kwai, LinkedIn, TikTok, Wikipedia) — código: <span class="contributor-tag">@leomitx10</span> — closes #266</li>
+    <li><strong>#253</strong> — Scan de segurança de imagens Docker com Trivy no CI — código: <span class="contributor-tag">@TheCarlosRamos</span> — closes dependência de #203</li>
+    <li><strong>#285</strong> — Suporte a ARM64 no build do Wazuh agent (Dockerfile multi-arch) — código: <span class="contributor-tag">@Nathanserra</span> — closes #261</li>
+    <li><strong>#292</strong> — Workflows de CI: OWASP API scan + security scan — código: <span class="contributor-tag">@brenob6</span></li>
+    <li><strong>#295</strong> — Auditoria completa da modelagem do banco, diagramas Mermaid atualizados e correção do Alembic — código: <span class="contributor-tag">@JoaoSchmitz</span> — closes #81 (complemento)</li>
+    <li><strong>#297</strong> — Criação automática de bucket SeaweedFS no docker-compose — código: <span class="contributor-tag">@JoaoSchmitz</span></li>
+  </ul>
+
+  <h4>Lucas — Código de Autoria Própria</h4>
+  <ul>
+    <li><strong>#274</strong> — Smoke test de proxy residencial proxy-cheap: verificação de IP de egresso, cenários hit/miss (Instagram/Facebook), log de status do pool — closes #206</li>
+    <li><strong>#288</strong> — Padronização do frontend (componentes, estrutura visual) — integrado por Lucas</li>
+  </ul>
+
+  <h4>Lucas — Tech Lead / Revisor / Integrador (código por contribuidores do grupo)</h4>
+  <ul>
+    <li><strong>#293</strong> — Workflow completo de revisão de dossiê: modal de revisão no frontend, enhancements de API para revisões, cobertura de testes — código: <span class="contributor-tag">@Nathanserra</span> — closes #245</li>
+  </ul>
+
+  <h4>Como foi feito e Desafios Superados</h4>
+  <p>A cadeia de hash SHA-256 no audit log (#277, código @luanduartee) exigiu redesenho da estrutura de persistência para garantir
+  imutabilidade: cada registro referencia o hash do registro anterior, tornando qualquer adulteração detectável. A
+  correção multi-scraper (#284, código @leomitx10) padronizou a interface <code>media[]</code> em todos os plugins, eliminando um bug sistêmico
+  de coleta silenciosa. O suporte ARM64 ao Wazuh (#285, código @Nathanserra) exigiu download condicional do agente por arquitetura,
+  resolvendo falhas de build em ambientes Apple Silicon.</p>
+  <h4>Entregável Concreto e Evidência</h4>
+  <p>PRs #264, #305 (Maurício — autoria) | #277 (@luanduartee), #282 (@ananorberto), #284 (@leomitx10), #253 (@TheCarlosRamos), #285 (@Nathanserra), #292 (@brenob6), #295/#297 (@JoaoSchmitz) — integrados por Maurício. PRs #274, #288 (Lucas — autoria) | #293 (@Nathanserra) — integrado por Lucas. Issues #266, #261, #206 e #183 fechadas.</p>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>3. Requisitos Não Funcionais (RNF) e Critérios de Aceite</h2>
+
+  <table>
+    <thead>
+      <tr><th>RNF</th><th>Critério de Aceite</th><th>Status</th><th>Evidência / PR</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Dockerização e Paridade</td><td><code>docker-compose.yml</code> full-stack funcional com paridade UnB–PCDF</td><td>Implementado</td><td>docker-compose.yml + #297</td></tr>
+      <tr><td>Pipeline CI/CD e Qualidade</td><td>ruff + bandit + pytest; cobertura ≥ 60%; zero vulnerabilidades críticas</td><td>Implementado</td><td>GitHub Actions + #253 + #292</td></tr>
+      <tr><td>Desempenho e Resiliência</td><td>FastAPI async + Celery workers com retry e DLQ por fila</td><td>Implementado</td><td>#35, #228, #234</td></tr>
+      <tr><td>Privacidade e Sigilo (LGPD)</td><td>Retenção automática, export LGPD, minimização — Art. 4° LGPD</td><td>Implementado</td><td>#113, #156, #199</td></tr>
+      <tr><td>Confiabilidade e Segurança</td><td>Wazuh SIEM + SHA-256 hash chain imutável + ICP-Brasil TSA</td><td>Implementado</td><td>#98, #99, #277, #137, #138, #159</td></tr>
+      <tr><td>Anonimidade Operacional</td><td>Workers sem exposição do IP PCDF; pool de proxies residenciais</td><td>Implementado</td><td>#201, #274, #282</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>4. Estrutura da Stack Tecnológica</h2>
+
+  <table>
+    <thead>
+      <tr><th>Camada</th><th>Tecnologia / Ferramenta</th><th>Versão</th><th>Finalidade no Projeto</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Infra / DevSecOps</td><td>Docker, Docker Compose</td><td>27.x</td><td>Containerização e paridade de ambiente</td></tr>
+      <tr><td>Infra / DevSecOps</td><td>GitHub Actions</td><td>—</td><td>CI/CD: lint, testes, cobertura, scans de segurança</td></tr>
+      <tr><td>Infra / DevSecOps</td><td>SonarQube / SonarCloud</td><td>—</td><td>Qualidade de código e detecção de vulnerabilidades</td></tr>
+      <tr><td>Segurança</td><td>Wazuh SIEM</td><td>4.x</td><td>Detecção de intrusão, alertas de lockout, regras customizadas</td></tr>
+      <tr><td>Segurança</td><td>Trivy</td><td>—</td><td>Scan de imagens Docker no CI</td></tr>
+      <tr><td>Segurança</td><td>gitleaks</td><td>—</td><td>Bloqueio de segredos e arquivos PKCS12 em commits</td></tr>
+      <tr><td>Segurança</td><td>HashiCorp Vault</td><td>—</td><td>Gestão de segredos e rotação de credenciais</td></tr>
+      <tr><td>Backend</td><td>Python 3.12, FastAPI</td><td>3.12 / 0.115</td><td>API REST async, RBAC, SSE event stream</td></tr>
+      <tr><td>Backend</td><td>Celery + Redis</td><td>5.x / 7.x</td><td>Fila de tarefas distribuída, retry, DLQ</td></tr>
+      <tr><td>Backend</td><td>Celery Beat + sqlalchemy-celery-beat</td><td>—</td><td>Agendamento persistido em Postgres</td></tr>
+      <tr><td>Banco de Dados</td><td>PostgreSQL</td><td>16</td><td>Metadados, audit log particionado, RBAC, LGPD</td></tr>
+      <tr><td>Banco de Dados</td><td>Redis (AOF)</td><td>7.x</td><td>Cache e broker de fila com durabilidade</td></tr>
+      <tr><td>Banco de Dados</td><td>SeaweedFS (MinIO-compatible)</td><td>—</td><td>Armazenamento de evidências e dossiês PDF</td></tr>
+      <tr><td>IA / Análise</td><td>spaCy NER</td><td>3.x</td><td>Extração de entidades no pipeline ETL</td></tr>
+      <tr><td>IA / Análise</td><td>ReportLab</td><td>—</td><td>Renderização do dossiê PDF com chain-of-custody</td></tr>
+      <tr><td>IA / Análise</td><td>ICP-Brasil TSA</td><td>—</td><td>Assinatura de evidências com timestamp jurídico</td></tr>
+      <tr><td>Frontend</td><td>React + TypeScript + Vite</td><td>18 / 5 / 5</td><td>Interface do investigador, dashboards, RBAC visual</td></tr>
+      <tr><td>Frontend</td><td>Playwright</td><td>—</td><td>Testes e2e de autenticação e fluxo do investigador</td></tr>
+      <tr><td>Proxy / Anon</td><td>proxy-cheap (residencial rotativo)</td><td>—</td><td>Anonimidade das buscas OSINT</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>5. Métricas e Resultados Alcançados</h2>
+
+  <div class="change-note">
+    <strong>Correção v2:</strong> A métrica de PRs foi corrigida. A contagem de 93 estava incorreta — incluía PRs integrados
+    por Maurício mas cujo código foi escrito por outros contribuidores. O número correto de PRs de <strong>autoria</strong>
+    de Maurício é <strong>84</strong> (verificável via <code>gh pr list --state merged --json number,author --limit 200 | jq '[.[] | select(.author.login=="MauricioMachadoFF")] | length'</code>).
+    A contagem de Lucas foi atualizada para incluir o PR #288.
+  </div>
+
+  <table>
+    <thead>
+      <tr><th>Métrica de Avaliação</th><th>Meta Planejada</th><th>Valor Alcançado</th><th>Status Final</th><th>Evidência / Validação</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Cobertura de testes automatizados</td><td>≥ 60%</td><td>≥ 60% (threshold CI)</td><td>Atingido</td><td>GitHub Actions — badge de cobertura</td></tr>
+      <tr><td>Vulnerabilidades críticas/bloqueantes</td><td>0</td><td>0 (Trivy + Bandit + gitleaks)</td><td>Atingido</td><td>PRs #253, #174, #292</td></tr>
+      <tr><td>PRs de autoria na Fase 1</td><td>—</td><td><strong>84 (Maurício) + 6 (Lucas)</strong></td><td>Atingido</td><td><code>gh pr list --json author,mergedBy</code></td></tr>
+      <tr><td>PRs integrados (merge) por Maurício</td><td>—</td><td>84 de autoria própria + ~20 de contribuidores</td><td>Atingido</td><td>GitHub — aba Pull Requests</td></tr>
+      <tr><td>Commits totais na Fase 1</td><td>—</td><td>~151 (128 + 23)</td><td>Atingido</td><td><code>git log main --oneline</code></td></tr>
+      <tr><td>Issues fechadas</td><td>~100</td><td>~100+</td><td>Atingido</td><td>GitHub — Issues fechadas</td></tr>
+      <tr><td>Percentual de conclusão da Fase 1</td><td>100%</td><td>100%</td><td>Atingido</td><td>Todos os Epics (#6–#11) entregues</td></tr>
+      <tr><td>Anonimidade operacional verificada</td><td>Workers sem IP PCDF</td><td>Verificado por testes de CI</td><td>Atingido</td><td>PR #282 — anonymity integration tests</td></tr>
+      <tr><td>Validade jurídica das evidências</td><td>ICP-Brasil TSA ativo</td><td>Implementado + monitor ativo</td><td>Atingido</td><td>PRs #137, #138, #159</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>6. Aprendizados, Reflexões e Contribuição Individual</h2>
+
+  <h3>6.1 Reflexão Crítica sobre Engenharia de Software</h3>
+  <p>O maior desafio técnico da Fase 1 foi a integração ponta a ponta entre os subsistemas: o PR #264 expôs que
+  seis falhas silenciosas e independentes — registro de tasks Celery, permissões de banco, comportamento de
+  enum lowercase no SQLAlchemy, largura de coluna no <code>alembic_version</code>, dispatcher de scraping e consumers de
+  fila — só se manifestavam juntas no fluxo completo frontend → PDF. A lição aprendida foi a necessidade de
+  testes de fumaça e2e desde as primeiras semanas, não apenas ao final da fase.</p>
+  <p>A integração ICP-Brasil TSA revelou a complexidade de depender de infraestrutura de PKI externa com latências
+  imprevisíveis e certificados com expiração. A solução com monitor periódico e re-timestamp automático (PR
+  #159) é um padrão que deve ser replicado para qualquer dependência externa com TTL.</p>
+  <p>Se recomeçássemos: definiríamos o contrato da interface <code>media[]</code> dos scrapers antes do primeiro plugin,
+  evitando a correção sistêmica necessária em #284; e escreveríamos testes de anonymidade (PR #282) desde a
+  primeira semana de workers, não na última.</p>
+
+  <h3>6.2 Divisão Clara de Atividades entre a Dupla</h3>
+
+  <div class="change-note">
+    <strong>Correção v2:</strong> Esta seção foi reescrita para separar explicitamente o papel de <em>tech lead / integrador</em>
+    (planejamento, especificação, revisão de código, integração via merge) do papel de <em>autor do código</em>.
+    A contagem de Maurício foi corrigida de 93 para 84 PRs de autoria. O PR #288 de Lucas foi incluído.
+    A atribuição do PR #293 foi corrigida.
+  </div>
+
+  <div class="role-box">
+    <strong>Maurício Machado (<span class="contributor-tag">@MauricioMachadoFF</span>) — 128 commits | 84 PRs de autoria | integrador de ~20 PRs de contribuidores</strong>
+    <br><br>
+    <strong>Papel:</strong> Tech lead e principal arquiteto do sistema. Responsável pelo planejamento do backlog (~100 issues),
+    especificação técnica de cada entrega, revisão de código de contribuidores do grupo e integração (merge) de PRs.
+    Escreveu código em todas as frentes do produto de forma direta nas semanas 1–7; nas semanas 7–8 atuou
+    predominantemente como integrador e revisor de contribuições externas à dupla.
+    <br><br>
+    <em>Período de contribuição de código: 07/04/2026 a 31/05/2026 (code); arquitetura e planejamento desde 15/03/2026.</em>
+  </div>
+
+  <p><strong>Frentes de código de autoria direta de Maurício:</strong></p>
+  <ul>
+    <li><strong>Backend:</strong> FastAPI (auth, RBAC, endpoints de busca/dossiê/inquérito/usuário), ETL (spaCy NER, grafo de vínculos, parser de nomes brasileiros), audit trail append-only com hash chain SHA-256, assinatura ICP-Brasil TSA, serviço de export LGPD</li>
+    <li><strong>Workers:</strong> Orquestração de fan-out sobre registry de plugins, proxy pool residencial, desbloqueio e2e completo (#264)</li>
+    <li><strong>Frontend:</strong> Login + session, dashboards (audit log, gerenciamento de usuários, saúde dos scrapers, minhas buscas), workflow completo do investigador (search form + SSE + dossiê)</li>
+    <li><strong>Banco de Dados:</strong> Schema PostgreSQL completo (evidence, audit_logs particionado, dossiers, persons, notifications, sources), Alembic migrations</li>
+    <li><strong>SIEM:</strong> Stack Wazuh, regras customizadas, alertas de lockout, webhook relay</li>
+    <li><strong>SecOps:</strong> gitleaks, remoção de PFX, geração em runtime</li>
+    <li><strong>Infra:</strong> docker-compose.yml com todos os serviços, deploy em kiriland.unb.br</li>
+  </ul>
+
+  <p><strong>PRs de contribuidores integrados por Maurício (como tech lead):</strong>
+  #277 (@luanduartee), #282 (@ananorberto), #284 (@leomitx10), #253 (@TheCarlosRamos),
+  #285 (@Nathanserra), #292 (@brenob6), #295/#297 (@JoaoSchmitz), #119/#227 (@yabamiah),
+  #146 (@Beatrizvn), #116 (@luanduartee), #52 (@Marofelipe), e outros — veja tabela de contribuidores na seção 8.</p>
+
+  <div class="role-box" style="margin-top:16px">
+    <strong>Lucas Macedo Barboza (<span class="contributor-tag">@Luckx98</span>) — 23 commits | 6 PRs de autoria | integrador de 1 PR de contribuidor</strong>
+    <br><br>
+    <strong>Papel:</strong> Desenvolvedor de produto com foco em features específicas de alto impacto.
+  </div>
+
+  <p>Contribuiu em frentes específicas com impacto direto no produto:</p>
+  <ul>
+    <li><strong>#117</strong> — UI de browsing de dossiês com catálogo: tipos <code>DossierStatus/DossierDetail/DossierListQuery</code>, páginas <code>DossiersListPage</code> e <code>DossierDetailPage</code>, filtros completos</li>
+    <li><strong>#46</strong> — Persistência do Celery Beat schedule em Postgres (<code>sqlalchemy-celery-beat</code>), tasks de manutenção (<code>health_check_scrapers</code>, <code>data_retention_purge</code>), workflow de CI</li>
+    <li><strong>#44</strong> — Configuração do Cursor com espelho de skills compartilhadas</li>
+    <li><strong>#274</strong> — Smoke test de proxy residencial proxy-cheap: verificação de IP de egresso, cenários hit/miss, log de status do pool</li>
+    <li><strong>#288</strong> — Padronização do frontend (componentes, consistência visual da interface)</li>
+    <li><strong>#293</strong> — <em>Integrado por Lucas</em> (código: @Nathanserra) — Workflow completo de revisão de dossiê: modal de revisão no frontend, enhancements de API para revisões, cobertura de testes — closes #245</li>
+  </ul>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>7. Declaração de Autenticidade e Checklist</h2>
+
+  <p>Declaramos que todas as atividades descritas neste relatório foram efetivamente desenvolvidas e implementadas
+  pela dupla no período informado, sendo completamente verídicas e verificáveis através do histórico de
+  código-fonte e evidências anexas no repositório GitHub. Esta versão v2 corrige a atribuição de autoria
+  para refletir fielmente os papéis de tech lead / integrador (dupla 01) e autor do código (contribuidores),
+  reproduzível via <code>gh pr list --state merged --json number,author,mergedBy,title --limit 200</code>.</p>
+
+  <h4>Checklist de Evidências Obrigatórias:</h4>
+  <ul class="checklist">
+    <li>Link do repositório GitHub ativo com histórico visível: https://github.com/FCTE-UNB-EPS5/buscador-osint-automatizado-eps_2026_1_grupo_1</li>
+    <li>Link de vídeo de demonstração técnica (até 10 minutos) — https://www.youtube.com/watch?v=IhW_8QiLrMY</li>
+    <li><code>docker-compose.yml</code> e containers ativos em produção</li>
+    <li>Relatório SonarQube / Trivy (sem vulnerabilidades críticas) — PR #253, #292</li>
+    <li>Logs de execução da suíte de testes automatizados com sucesso — GitHub Actions CI</li>
+    <li>Documentação da API (Swagger) incluída — <code>/docs</code> no container backend</li>
+  </ul>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>8. Reconhecimento de Contribuidores do Grupo</h2>
+
+  <p>O Buscador OSINT Automatizado é produto do trabalho coletivo de 16 contribuidores do Grupo 01 / EPS 2026.1.
+  A tabela abaixo lista os PRs de código de cada contribuidor e o integrador responsável, permitindo auditoria
+  externa via <code>gh pr list --state merged --json number,author,mergedBy,title --limit 200</code>.</p>
+
+  <table>
+    <thead>
+      <tr><th>Contribuidor</th><th>PRs de Autoria (seleção)</th><th>Integrador</th><th>Área</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><span class="contributor-tag">@MauricioMachadoFF</span><br>Maurício Machado</td>
+        <td>#5, #35, #36, #38, #58, #84, #86, #96, #98, #99, #100–#114, #120–#145, #149–#182, #190–#226, #228, #234, #235, #264, #305 (84 PRs)</td>
+        <td>Próprio / Luckx98</td>
+        <td>Backend, Frontend, DB, SIEM, SecOps, Infra, Workers, Orquestração</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@Luckx98</span><br>Lucas Macedo Barboza</td>
+        <td>#44, #46, #117, #274, #288 (+ merge de #293)</td>
+        <td>MauricioMachadoFF / Próprio</td>
+        <td>Frontend, Celery Beat, Proxy Tests</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@luanduartee</span><br>Luan Mateus Cesar Duarte</td>
+        <td>#70 (data model docs), #116 (DB models), #277 (SHA-256 audit hash chain)</td>
+        <td>MauricioMachadoFF</td>
+        <td>Banco de Dados, Segurança</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@leomitx10</span><br>Leandro de Almeida Oliveira</td>
+        <td>#273, #284 (media[] fix todos os scrapers), #301, #307, #309</td>
+        <td>MauricioMachadoFF / Próprio</td>
+        <td>Workers / Scrapers, Frontend</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@Nathanserra</span></td>
+        <td>#247, #251, #252, #268, #269, #278, #285 (ARM64 Wazuh), #293 (revisão dossiê)</td>
+        <td>Próprio / MauricioMachadoFF / Luckx98</td>
+        <td>Workers, Infra, Frontend</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@JoaoSchmitz</span><br>Joao Matheus de O. Schmitz</td>
+        <td>#51 (DB setup), #295 (DB audit/Alembic), #297 (SeaweedFS bucket)</td>
+        <td>Próprio / MauricioMachadoFF</td>
+        <td>Banco de Dados, Infra</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@yabamiah</span><br>Vinícius Mendes</td>
+        <td>#42, #48, #67, #80, #119 (RAG/ETL), #227, #237, #239, #276, #279, #298, #319</td>
+        <td>Próprio / MauricioMachadoFF</td>
+        <td>RAG, ETL, IA</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@brenob6</span><br>Breno Queiroz Lima</td>
+        <td>#43 (signature layer), #292 (OWASP + security scan CI)</td>
+        <td>MauricioMachadoFF</td>
+        <td>Segurança, CI/CD</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@TheCarlosRamos</span><br>Carlos Ramos</td>
+        <td>#49 (web crawlers), #60 (vector/graph DB), #253 (Trivy CI)</td>
+        <td>MauricioMachadoFF / Próprio</td>
+        <td>Scrapers, Banco de Dados, CI/CD</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@ananorberto</span><br>Ana Beatriz Norberto</td>
+        <td>#282 (testes de anonimidade — workers não expõem IP PCDF)</td>
+        <td>MauricioMachadoFF</td>
+        <td>Workers, Testes</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@LuisMiranda10</span><br>Luis Miranda</td>
+        <td>#89 (worker design), #240, #248, #250</td>
+        <td>Próprio</td>
+        <td>Workers, Frontend</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@Beatrizvn</span><br>Beatriz Nascimento</td>
+        <td>#50 (Wazuh docs), #146 (Wazuh agents em Celery workers)</td>
+        <td>MauricioMachadoFF</td>
+        <td>SIEM</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@pLopess</span><br>Pedro Lopes</td>
+        <td>#47 (frontend setup / nginx), #238</td>
+        <td>AlexandreLJr / Próprio</td>
+        <td>Frontend, Infra</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@AlexandreLJr</span><br>Alexandre Jr.</td>
+        <td>#45 (design system)</td>
+        <td>pLopess</td>
+        <td>Frontend</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@milenaaires</span><br>Milena Aires</td>
+        <td>#272 (refactor: renomear pacotes backend para inglês)</td>
+        <td>Próprio</td>
+        <td>Backend</td>
+      </tr>
+      <tr>
+        <td><span class="contributor-tag">@Marofelipe</span><br>Marcos Felipe</td>
+        <td>#52 (Kafka KRaft compose setup)</td>
+        <td>MauricioMachadoFF</td>
+        <td>Infra</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p style="font-size:9pt; color:#555; margin-top:8px">
+    <strong>Nota:</strong> Lista reproduzível via
+    <code>gh pr list --state merged --json number,author,mergedBy,title --limit 200</code>
+    no repositório <code>FCTE-UNB-EPS5/buscador-osint-automatizado-eps_2026_1_grupo_1</code>.
+    Apenas PRs merged em <code>main</code> foram contabilizados.
+  </p>
+
+  <div class="page-footer">
+    Grupo 01 — Buscador OSINT Automatizado — Fase 1 — 2026.1 | v2 — Revisão MEL-01 (Issue #321)
+  </div>
+
+</div>
+</body>
+</html>
