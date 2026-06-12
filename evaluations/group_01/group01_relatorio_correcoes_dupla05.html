@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Relatório de Correções — Avaliação Cruzada Dupla 05 — Grupo 01</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Arial, sans-serif; font-size: 10.5pt; color: #1a1a1a; background: #fff; }
+  .page { max-width: 820px; margin: 0 auto; padding: 40px 50px; }
+
+  .header-badge {
+    background: #003366; color: white; padding: 6px 14px; font-size: 9pt;
+    font-weight: bold; display: inline-block; margin-bottom: 6px; border-radius: 3px;
+  }
+
+  h1.report-title { font-size: 18pt; font-weight: bold; color: #003366; margin: 18px 0 10px; line-height: 1.3; }
+
+  .meta-table { width: 100%; border-collapse: collapse; margin: 16px 0 24px; font-size: 9.5pt; }
+  .meta-table td { border: 1px solid #c0c8d4; padding: 6px 10px; }
+  .meta-table td:first-child { background: #003366; color: white; font-weight: bold; width: 34%; }
+
+  h2 { font-size: 13pt; font-weight: bold; color: #003366; border-bottom: 2px solid #003366; padding-bottom: 4px; margin: 26px 0 12px; }
+  h3 { font-size: 11pt; font-weight: bold; color: #003366; margin: 18px 0 8px; }
+  h4 { font-size: 10pt; font-weight: bold; color: #1a3a5c; margin: 12px 0 6px; }
+
+  p { margin-bottom: 9px; line-height: 1.55; }
+
+  table { width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 9pt; }
+  table thead td, table th { background: #003366; color: white; font-weight: bold; padding: 7px 9px; border: 1px solid #003366; text-align: left; }
+  table tbody td { border: 1px solid #b0bac6; padding: 6px 9px; vertical-align: top; }
+  table tbody tr:nth-child(even) td { background: #f4f6fa; }
+
+  code { font-family: Consolas, monospace; font-size: 8.5pt; background: #eef1f5; padding: 1px 4px; border-radius: 2px; }
+
+  ul { margin: 6px 0 10px 20px; }
+  ul li { margin-bottom: 4px; line-height: 1.5; }
+
+  .intro-banner {
+    background: #e8f0fe; border: 2px solid #4a7fc1; border-radius: 4px;
+    padding: 10px 16px; margin: 0 0 20px; font-size: 9.5pt;
+  }
+  .intro-banner strong { color: #003366; }
+
+  .case-card { border: 1px solid #c0c8d4; border-radius: 4px; margin: 14px 0; overflow: hidden; }
+  .case-head { background: #f0f3f8; padding: 8px 12px; border-bottom: 1px solid #c0c8d4; }
+  .case-head .ut { font-weight: bold; color: #003366; font-size: 10.5pt; }
+  .case-body { padding: 10px 14px; }
+  .case-body p { margin-bottom: 6px; }
+  .case-body .lbl { font-weight: bold; color: #1a3a5c; }
+
+  .sev { display: inline-block; font-size: 8pt; font-weight: bold; padding: 2px 8px; border-radius: 10px; color: #fff; vertical-align: middle; }
+  .sev-alta { background: #c62828; }
+  .sev-media { background: #ef6c00; }
+  .sev-baixa { background: #2e7d32; }
+
+  .status-ok { color: #1b5e20; font-weight: bold; }
+
+  .note {
+    background: #fff8e1; border-left: 4px solid #f59e0b; padding: 8px 12px;
+    margin: 10px 0; font-size: 9pt; border-radius: 0 3px 3px 0;
+  }
+
+  .contributor-tag {
+    display: inline-block; background: #e8f5e9; color: #1b5e20; border: 1px solid #66bb6a;
+    border-radius: 3px; font-size: 8.5pt; padding: 1px 5px; font-family: Consolas, monospace;
+  }
+
+  .checklist li { list-style: none; margin-left: -20px; }
+  .checklist li::before { content: "☑ "; color: #1b5e20; font-weight: bold; }
+
+  .page-footer {
+    text-align: center; font-size: 8.5pt; color: #666; border-top: 1px solid #ccc;
+    padding-top: 10px; margin-top: 40px;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="header-badge">POLÍCIA CIVIL DO DISTRITO FEDERAL</div><br>
+  <div class="header-badge">PROGRAMA DE COOPERAÇÃO ACADÊMICA UnB / Cylab</div>
+  <p style="margin-top:6px"><strong>Semestre Letivo:</strong> 2026.1 — Engenharia de Produto de Software (FGA0316)</p>
+
+  <h1 class="report-title">RELATÓRIO DE CORREÇÕES — AVALIAÇÃO CRUZADA (DUPLA 05 → DUPLA 01)</h1>
+
+  <table class="meta-table">
+    <tr><td>Produto avaliado</td><td>DIFRAUDES — Buscador OSINT Automatizado (Projeto 03)</td></tr>
+    <tr><td>Repositório</td><td>FCTE-UNB-EPS5/buscador-osint-automatizado-eps_2026_1_grupo_1</td></tr>
+    <tr><td>Equipe avaliada (autora deste relatório)</td><td>Dupla 01 — Maurício Machado (<span class="contributor-tag">@MauricioMachadoFF</span>) · Lucas Macedo Barboza (<span class="contributor-tag">@Luckx98</span>)</td></tr>
+    <tr><td>Equipe avaliadora</td><td>Dupla 05 — Analisador Semântico de Documentos · Victor Hugo Lima Schmidt (<span class="contributor-tag">@moonshinerd</span>) · Gabriel Reis Scheidt (<span class="contributor-tag">@Gxaite</span>)</td></tr>
+    <tr><td>Etapa</td><td>Avaliação Cruzada entre Equipes — Etapa 4 (execução dos casos UT-01…UT-10)</td></tr>
+    <tr><td>Issues tratadas</td><td>#329, #330, #331, #332, #333, #334, #335, #336, #337, #338 (uma por caso de teste)</td></tr>
+    <tr><td>Pull Request</td><td>#361 — <em>fix: cross-evaluation findings UT-01..UT-10</em> (mesclada em <code>main</code>)</td></tr>
+    <tr><td>Commits</td><td><code>b4fe795</code> (correções) · <code>a139c94</code> (ajuste de indicador #337)</td></tr>
+    <tr><td>Data do relatório</td><td>11 de junho de 2026</td></tr>
+  </table>
+
+  <div class="intro-banner">
+    <strong>Resumo executivo.</strong> A Dupla 05 executou 10 casos de teste de usabilidade (UT-01 a UT-10) sobre o
+    DIFRAUDES e registrou, em cada caso, um defeito real — abrindo as issues #329 a #338. A Dupla 01
+    analisou, reproduziu e corrigiu <strong>todos os 10 achados</strong> em uma única PR (#361), com testes
+    automatizados novos/atualizados, e implantou as correções no ambiente de demonstração
+    <code>kiriland.unb.br/eps/grupo1</code>. Todas as 10 issues foram fechadas. As correções #334 e #336 tratam
+    do mesmo defeito (auto-aprovação de dossiê), totalizando <strong>9 correções técnicas distintas</strong>.
+  </div>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>1. Contexto e Metodologia da Resposta</h2>
+  <p>A avaliação da Dupla 05 foi conduzida com lente analítica de usabilidade (clareza de fluxo, prevenção de
+  erros, visibilidade do estado do sistema, rastreabilidade) cruzada com leitura de código-fonte. Cada caso
+  apontou não só uma observação de UX, mas um defeito concreto com arquivo e trecho afetado.</p>
+  <p>A Dupla 01 tratou os achados como uma frente única de correção. Para cada issue: (a) reprodução e leitura do
+  código indicado; (b) correção mínima e localizada, preservando o padrão do componente/módulo vizinho;
+  (c) teste automatizado cobrindo o comportamento corrigido, quando aplicável; (d) integração na PR #361 e
+  implantação no kiriland. A validação manual de cada correção está documentada em
+  <code>documentation/manual-test-plan-cross-eval.md</code>.</p>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>2. Quadro-Resumo das Correções</h2>
+  <table>
+    <thead>
+      <tr><th>UT</th><th>Issue</th><th>Defeito apontado pela Dupla 05</th><th>Arquivo</th><th>Sev.</th><th>Status</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>UT-01</td><td>#329</td><td>Login envia requisição com campos vazios → 401 enganoso</td><td><code>auth/pages/LoginPage.tsx</code></td><td><span class="sev sev-media">Média</span></td><td class="status-ok">Corrigido</td></tr>
+      <tr><td>UT-02</td><td>#330</td><td>Dropdown de inquérito não fecha ao clicar fora / Esc</td><td><code>searches/components/SearchForm.tsx</code></td><td><span class="sev sev-media">Média</span></td><td class="status-ok">Corrigido</td></tr>
+      <tr><td>UT-03</td><td>#331</td><td>SSE não renova token ao reconectar → stream cai em silêncio</td><td><code>lib/useEventStream.ts</code></td><td><span class="sev sev-media">Média</span></td><td class="status-ok">Corrigido</td></tr>
+      <tr><td>UT-04</td><td>#332</td><td>Filtros inconsistentes: datas aplicam no <code>onChange</code>, demais no botão</td><td><code>searches/MinhasBuscasPage.tsx</code></td><td><span class="sev sev-media">Média</span></td><td class="status-ok">Corrigido</td></tr>
+      <tr><td>UT-05</td><td>#333</td><td><code>setInterval</code> de aprovação sem <code>clearInterval</code> no unmount (vazamento)</td><td><code>dossiers/DossierDetailPage.tsx</code></td><td><span class="sev sev-media">Média</span></td><td class="status-ok">Corrigido</td></tr>
+      <tr><td>UT-06</td><td>#334</td><td>Investigador pode auto-aprovar o próprio dossiê (quatro olhos)</td><td><code>backend/src/dossier/router.py</code></td><td><span class="sev sev-alta">Alta</span></td><td class="status-ok">Corrigido</td></tr>
+      <tr><td>UT-07</td><td>#335</td><td><code>window.open</code> após <code>await</code> → popup bloqueado, download falha em silêncio</td><td><code>dossiers/DossierDetailPage.tsx</code></td><td><span class="sev sev-alta">Alta</span></td><td class="status-ok">Corrigido</td></tr>
+      <tr><td>UT-08</td><td>#336</td><td>Segregação de funções na aprovação (mesmo defeito de #334)</td><td><code>backend/src/dossier/router.py</code></td><td><span class="sev sev-alta">Alta</span></td><td class="status-ok">Corrigido</td></tr>
+      <tr><td>UT-09</td><td>#337</td><td>Painel não distingue scraper ativo-com-proxy de ativo-sem-proxy</td><td><code>scrapers/router.py</code> · <code>ScrapersHealthPage.tsx</code></td><td><span class="sev sev-alta">Alta</span></td><td class="status-ok">Corrigido</td></tr>
+      <tr><td>UT-10</td><td>#338</td><td>Verificação de cadeia retorna falso-positivo de adulteração com filtro por ator</td><td><code>audit/router.py</code> · <code>audit/hash_chain.py</code></td><td><span class="sev sev-alta">Alta</span></td><td class="status-ok">Corrigido</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>3. Detalhamento das Correções</h2>
+
+  <div class="case-card">
+    <div class="case-head"><span class="ut">UT-01 · #329</span> — Validação de campos no login <span class="sev sev-media">Média</span></div>
+    <div class="case-body">
+      <p><span class="lbl">Achado:</span> o formulário usava <code>noValidate</code> e não checava campos vazios; clicar em "Entrar" em branco disparava <code>POST /auth/login</code> com payload vazio, retornando "Credenciais inválidas" (ambíguo) e gerando log de acesso negado.</p>
+      <p><span class="lbl">Correção:</span> guarda em <code>handleSubmit</code> antes da chamada à API — exibe "Preencha o e-mail e a senha antes de prosseguir." e aborta sem custo de rede nem ruído na trilha de auditoria.</p>
+      <p><span class="lbl">Teste:</span> caso em <code>LoginPage.test.tsx</code> verifica que <code>login</code> não é chamado com campos vazios.</p>
+    </div>
+  </div>
+
+  <div class="case-card">
+    <div class="case-head"><span class="ut">UT-02 · #330</span> — Dropdown de inquérito fecha ao clicar fora / Esc <span class="sev sev-media">Média</span></div>
+    <div class="case-body">
+      <p><span class="lbl">Achado:</span> a lista de inquéritos só fechava ao reclicar o ícone ou selecionar item; sem manipulador de clique-fora ou tecla Escape, sobrepondo os campos abaixo.</p>
+      <p><span class="lbl">Correção:</span> <code>useEffect</code> com listeners de <code>mousedown</code> (clique-fora via <code>ref</code> do container) e <code>keydown</code> Escape, registrados apenas enquanto o dropdown está aberto e removidos no cleanup.</p>
+      <p><span class="lbl">Teste:</span> caso em <code>SearchForm.test.tsx</code> abre o dropdown e confirma que Escape o fecha.</p>
+    </div>
+  </div>
+
+  <div class="case-card">
+    <div class="case-head"><span class="ut">UT-03 · #331</span> — Reconexão da SSE com token renovado <span class="sev sev-media">Média</span></div>
+    <div class="case-body">
+      <p><span class="lbl">Achado:</span> o <code>EventSourcePolyfill</code> capturava o <code>accessToken</code> uma única vez; após a rotação do JWT (~15 min) a reconexão usava o token antigo, recebia 401 e a stream caía em silêncio (a página ia para o polling-fallback sem explicação).</p>
+      <p><span class="lbl">Correção:</span> ao detectar <code>error</code>, agenda uma reabertura (~3 s) que re-executa o efeito e relê o token <em>atual</em> do <code>tokenStore</code>, reabrindo a conexão; o timer é limpo no unmount, evitando loop de reconexão.</p>
+      <p><span class="lbl">Validação:</span> por inspeção de comportamento (caminho real só exercitável em sessão longa) — documentada no plano de teste manual.</p>
+    </div>
+  </div>
+
+  <div class="case-card">
+    <div class="case-head"><span class="ut">UT-04 · #332</span> — Filtros consistentes em "Minhas Buscas" <span class="sev sev-media">Média</span></div>
+    <div class="case-body">
+      <p><span class="lbl">Achado:</span> os campos de data aplicavam o filtro imediatamente no <code>onChange</code>, enquanto número do inquérito e status só aplicavam ao clicar em "Aplicar filtros" — comportamento imprevisível e requisições intermediárias indevidas.</p>
+      <p><span class="lbl">Correção:</span> padronização — todos os filtros agora acumulam estado local (<code>draft</code>) e são aplicados <strong>somente</strong> no botão "Aplicar filtros". As datas deixaram de disparar requisição a cada mudança.</p>
+    </div>
+  </div>
+
+  <div class="case-card">
+    <div class="case-head"><span class="ut">UT-05 · #333</span> — Encerramento do polling de aprovação <span class="sev sev-media">Média</span></div>
+    <div class="case-body">
+      <p><span class="lbl">Achado:</span> após aprovar um dossiê, um <code>setInterval</code> de polling (a cada 4 s) não era encerrado se o usuário saísse da tela — gerando chamadas fantasma a <code>GET /dossiers/:id</code> e o aviso de <em>setState em componente desmontado</em>.</p>
+      <p><span class="lbl">Correção:</span> o intervalo passou a ser guardado em <code>useRef</code> e encerrado tanto na condição de término quanto em um <code>useEffect</code> de cleanup no unmount.</p>
+    </div>
+  </div>
+
+  <div class="case-card">
+    <div class="case-head"><span class="ut">UT-06 / UT-08 · #334 / #336</span> — Princípio dos quatro olhos na aprovação <span class="sev sev-alta">Alta</span></div>
+    <div class="case-body">
+      <p><span class="lbl">Achado:</span> o endpoint de aprovação aceitava o papel INVESTIGATOR sem verificar se o aprovador era diferente do criador — permitindo <strong>auto-aprovação</strong>, o que invalida a segregação de funções exigida para a cadeia de custódia (CPP Art. 158-B).</p>
+      <p><span class="lbl">Correção:</span> guarda em <code>approve_dossier_endpoint</code> — se <code>search.created_by == current_user.id</code>, retorna <strong>403 <code>self_approval_forbidden</code></strong> e grava <code>dossier.self_approval_denied</code> na trilha de auditoria antes de recusar. A aprovação por um segundo agente continua funcionando.</p>
+      <p><span class="lbl">Teste:</span> <code>TestApproveDossierFourEyes</code> em <code>test_dossier_router.py</code> verifica o 403 de auto-aprovação e o registro de auditoria.</p>
+      <p class="note"><strong>Nota:</strong> #334 e #336 descrevem o mesmo defeito por ângulos diferentes (verificação de criador vs. restrição de papel). Optou-se pela verificação de <em>quatro olhos</em> (aprovador ≠ criador), que é o controle probatório correto e atende ambas as issues sem remover a flexibilidade de papéis.</p>
+    </div>
+  </div>
+
+  <div class="case-card">
+    <div class="case-head"><span class="ut">UT-07 · #335</span> — Download do PDF resiliente a popup-blocker <span class="sev sev-alta">Alta</span></div>
+    <div class="case-body">
+      <p><span class="lbl">Achado:</span> <code>handleDownloadClick</code> chamava <code>window.open</code> <em>após</em> um <code>await</code>; fora do contexto direto do gesto do usuário, navegadores tratam isso como popup e bloqueiam silenciosamente — o usuário clicava em "Baixar PDF" e nada acontecia, sem mensagem de erro. Falha crítica no artefato final do sistema.</p>
+      <p><span class="lbl">Correção:</span> o download passou a usar um elemento <code>&lt;a download&gt;</code> com <code>URL.createObjectURL(blob)</code> e <code>.click()</code> — não tratado como popup. As mensagens de erro específicas (403/404/410) foram preservadas.</p>
+      <p><span class="lbl">Teste:</span> o caso em <code>DossierDetailPage.test.tsx</code> foi atualizado para verificar o clique no anchor e que <code>window.open</code> não é mais usado.</p>
+    </div>
+  </div>
+
+  <div class="case-card">
+    <div class="case-head"><span class="ut">UT-09 · #337</span> — Indicador de anonimização na Saúde dos Scrapers <span class="sev sev-alta">Alta</span></div>
+    <div class="case-body">
+      <p><span class="lbl">Achado:</span> o painel exibia fontes como "Ativo" sem distinguir requisições com proxy de requisições diretas; com <code>ANONYMITY_REQUIRED=false</code> e pool vazio, o sistema poderia vazar o IP da infraestrutura sem qualquer sinal no painel.</p>
+      <p><span class="lbl">Correção:</span> a API <code>GET /api/scrapers/health</code> passou a expor <code>anonymity_required</code> e <code>proxy_pool_configured</code>; o painel exibe um <strong>banner de aviso</strong> quando o egresso pode sair sem proxy.</p>
+      <p class="note"><strong>Decisão de escopo:</strong> não alteramos o <em>default</em> de <code>ANONYMITY_REQUIRED</code> para <code>true</code> porque o provedor de proxy ainda depende da issue #198; ligar fail-closed deixaria os scrapers sem coletar no ambiente compartilhado. A correção entregue (indicador no painel) ataca exatamente a queixa central da Dupla 05.</p>
+      <p class="note"><strong>Ajuste pós-implantação (<code>a139c94</code>):</strong> em produção (kiriland) o indicador, lendo o ambiente do <em>backend</em>, mostrou um falso "sem proxy", pois <code>PROXY_POOL_URLS</code>/<code>ANONYMITY_REQUIRED</code> estavam apenas no serviço <em>workers</em>. Passou-se a propagar essas variáveis também ao serviço backend no <code>docker-compose.yml</code> — o indicador passou a refletir a realidade (workers efetivamente anonimizados via proxy residencial e fail-closed).</p>
+    </div>
+  </div>
+
+  <div class="case-card">
+    <div class="case-head"><span class="ut">UT-10 · #338</span> — Verificação de cadeia de auditoria com filtro por ator <span class="sev sev-alta">Alta</span></div>
+    <div class="case-body">
+      <p><span class="lbl">Achado:</span> ao filtrar a verificação de cadeia por ator, o conjunto de linhas fica esparso (intercalado com outros atores). O verificador encadeava <code>prev_hash</code> entre as linhas filtradas e, como o predecessor real está fora do conjunto, retornava <strong>falso "cadeia adulterada"</strong> mesmo com o log íntegro — inutilizando a funcionalidade, central para a validade probatória.</p>
+      <p><span class="lbl">Correção:</span> nova função <code>verify_rows_with_anchors</code> verifica cada linha contra o <code>row_hash</code> do seu <strong>predecessor global real</strong> (resolvido por <code>resolve_chain_anchor_prev_hash</code>), validando integridade de conteúdo e o elo com a cadeia global. O endpoint usa esse caminho quando há filtro de ator; a verificação global (contígua) permanece inalterada.</p>
+      <p><span class="lbl">Teste:</span> casos em <code>test_audit_hash_chain.py</code> reproduzem o falso-positivo do método antigo, comprovam a verificação correta do conjunto esparso e a detecção de adulteração real.</p>
+    </div>
+  </div>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>4. Validação e Garantia de Qualidade</h2>
+  <table>
+    <thead><tr><th>Frente</th><th>Verificação</th><th>Resultado</th></tr></thead>
+    <tbody>
+      <tr><td>Frontend — tipos</td><td><code>npm run type-check</code> (tsc)</td><td class="status-ok">Sem erros</td></tr>
+      <tr><td>Frontend — lint</td><td><code>npm run lint</code> (ESLint)</td><td class="status-ok">0 erros (apenas avisos pré-existentes)</td></tr>
+      <tr><td>Frontend — testes</td><td><code>npm run test:run</code> (Vitest)</td><td class="status-ok">208 testes passando (1 falha pré-existente, alheia a estas mudanças)</td></tr>
+      <tr><td>Backend — testes</td><td><code>pytest tests/unit</code></td><td class="status-ok">957 testes passando</td></tr>
+      <tr><td>Backend — lint</td><td>Ruff nos arquivos alterados</td><td class="status-ok">Limpo</td></tr>
+      <tr><td>Integração</td><td>PR #361 mesclada em <code>main</code></td><td class="status-ok">Concluída</td></tr>
+      <tr><td>Implantação</td><td>kiriland.unb.br/eps/grupo1 (rebuild + redeploy, DB preservado)</td><td class="status-ok">Ativo e saudável</td></tr>
+    </tbody>
+  </table>
+  <p>Testes automatizados foram adicionados/atualizados para os achados verificáveis em unidade: #329 e #330 (frontend),
+  #335 (download via anchor), #337 (banner do painel), #334/#336 (quatro olhos no backend) e #338 (verificação de
+  cadeia com filtro por ator). Os achados de natureza temporal/integração (#331 SSE, #333 cleanup) foram validados
+  por inspeção e pelo plano de teste manual.</p>
+
+  <!-- ──────────────────────────────────────────── -->
+  <h2>5. Conclusão</h2>
+  <p>A avaliação cruzada da Dupla 05 foi precisa e de alto valor: além de observações de usabilidade, cada caso
+  identificou um defeito real com localização exata no código. Quatro achados tocam diretamente o núcleo de
+  validade probatória do DIFRAUDES — segregação de funções na aprovação (#334/#336), integridade verificável do
+  log de auditoria (#338), anonimato operacional (#337) e confiabilidade da exportação do dossiê (#335) — o que
+  reforça a pertinência da revisão por uma equipe especializada em análise documental.</p>
+  <p>A Dupla 01 reconhece a qualidade da avaliação, agradece o trabalho de <span class="contributor-tag">@moonshinerd</span>
+  e <span class="contributor-tag">@Gxaite</span>, e confirma que <strong>os 10 achados foram corrigidos, testados,
+  integrados (#361) e implantados</strong>, com as issues #329–#338 fechadas.</p>
+
+  <h4>Checklist de evidências</h4>
+  <ul class="checklist">
+    <li>Issues #329–#338 fechadas no repositório, com referência à PR #361</li>
+    <li>PR #361 mesclada em <code>main</code> (commits <code>b4fe795</code>, <code>a139c94</code>)</li>
+    <li>Testes automatizados novos/atualizados para 7 dos achados</li>
+    <li>Plano de validação manual: <code>documentation/manual-test-plan-cross-eval.md</code></li>
+    <li>Correções implantadas e verificadas em <code>kiriland.unb.br/eps/grupo1</code></li>
+  </ul>
+
+  <div class="page-footer">
+    Grupo 01 — Buscador OSINT Automatizado — Resposta à Avaliação Cruzada da Dupla 05 (UT-01…UT-10) — 2026.1
+  </div>
+
+</div>
+</body>
+</html>
