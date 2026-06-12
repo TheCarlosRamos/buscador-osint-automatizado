@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from database.models import AuditLog, User
-from src.audit.hash_chain import verify_hash_chain
+from src.audit.hash_chain import verify_hash_chain, verify_rows_with_anchors
 from src.audit.schemas import (
     AuditLogItemResponse,
     AuditLogListResponse,
@@ -204,8 +204,17 @@ def verify_hash_chain_endpoint(
 
     rows = db.execute(query).scalars().all()
 
-    anchor = resolve_chain_anchor_prev_hash(db, rows[0]) if rows else None
-    is_valid, message = verify_hash_chain(rows, initial_prev_hash=anchor)
+    if body.actor:
+        # An actor filter yields a sparse set: consecutive returned rows are
+        # not adjacent in the global chain, so each row's stored prev_hash
+        # points at a predecessor outside the window. Verify every row
+        # against its own global-predecessor anchor instead of threading the
+        # chain through the filtered rows (#338).
+        anchors = [resolve_chain_anchor_prev_hash(db, row) for row in rows]
+        is_valid, message = verify_rows_with_anchors(rows, anchors)
+    else:
+        anchor = resolve_chain_anchor_prev_hash(db, rows[0]) if rows else None
+        is_valid, message = verify_hash_chain(rows, initial_prev_hash=anchor)
 
     # Log the verification attempt
     record_audit(

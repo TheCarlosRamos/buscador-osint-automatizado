@@ -25,6 +25,8 @@ vi.mock('../api/dossiers', () => ({
   getDossierDownloadUrl: vi.fn(),
   getDossierVersionHistory: vi.fn(),
   reviseDossier: vi.fn(),
+  approveDossier: vi.fn(),
+  streamDossierPdf: vi.fn(),
 }));
 
 vi.mock('../api/runtime', () => ({
@@ -40,6 +42,7 @@ import {
   getDossierDownloadUrl,
   getDossierVersionHistory,
   reviseDossier,
+  streamDossierPdf,
 } from '../api/dossiers';
 
 function renderAt(path: string) {
@@ -170,25 +173,35 @@ describe('DossierDetailPage empty-state branches', () => {
   });
 });
 
-describe('DossierDetailPage real-API PDF download (#154)', () => {
+describe('DossierDetailPage real-API PDF download (#154 / #335)', () => {
   beforeEach(() => {
     vi.mocked(getDossierById).mockReset();
-    vi.mocked(getDossierDownloadUrl).mockReset();
+    vi.mocked(streamDossierPdf).mockReset();
     vi.mocked(getDossierVersionHistory).mockReset();
     vi.mocked(getDossierVersionHistory).mockResolvedValue([]);
   });
 
-  it('navigates to the presigned URL on successful download', async () => {
+  it('triggers an <a download> click (no popup-blocked window.open) on success', async () => {
     vi.mocked(getDossierById).mockResolvedValueOnce(makeDetailFixture());
-    vi.mocked(getDossierDownloadUrl).mockResolvedValueOnce({
-      downloadUrl: 'https://example-minio/buscas/1/dossier/abc.pdf?Sig=z',
-      expiresAt: '2026-05-04T12:05:00Z',
-    });
+    vi.mocked(streamDossierPdf).mockResolvedValueOnce(
+      new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+    );
 
-    // Spy ``window.open`` — downloads now open in a new tab instead of
-    // replacing the current page, so the user stays on the dossier page.
+    // #335: the download must NOT use ``window.open`` (popup blockers
+    // swallow it after the awaited fetch). It should create a blob URL and
+    // click a synthetic anchor instead. Spy both to assert the contract.
     const openSpy = vi.fn();
     vi.stubGlobal('open', openSpy);
+    const createUrlSpy = vi.fn(() => 'blob:mock-url');
+    const revokeUrlSpy = vi.fn();
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: createUrlSpy,
+      revokeObjectURL: revokeUrlSpy,
+    });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
 
     renderAt('/dossiers/42');
 
@@ -196,17 +209,18 @@ describe('DossierDetailPage real-API PDF download (#154)', () => {
     await userEvent.click(button);
 
     await waitFor(() => {
-      expect(openSpy).toHaveBeenCalledWith(
-        'https://example-minio/buscas/1/dossier/abc.pdf?Sig=z',
-        '_blank',
-        'noopener,noreferrer',
-      );
+      expect(streamDossierPdf).toHaveBeenCalledWith('42');
     });
+    expect(createUrlSpy).toHaveBeenCalled();
+    expect(clickSpy).toHaveBeenCalled();
+    expect(openSpy).not.toHaveBeenCalled();
+
+    clickSpy.mockRestore();
   });
 
   it('renders a dedicated message on 410 (storage object missing)', async () => {
     vi.mocked(getDossierById).mockResolvedValueOnce(makeDetailFixture());
-    vi.mocked(getDossierDownloadUrl).mockRejectedValueOnce(
+    vi.mocked(streamDossierPdf).mockRejectedValueOnce(
       new DossierDownloadGoneError({
         endpoint: '/dossiers/42/pdf',
         method: 'GET',
@@ -226,7 +240,7 @@ describe('DossierDetailPage real-API PDF download (#154)', () => {
 
   it('renders a dedicated message on 403 from the download endpoint', async () => {
     vi.mocked(getDossierById).mockResolvedValueOnce(makeDetailFixture());
-    vi.mocked(getDossierDownloadUrl).mockRejectedValueOnce(
+    vi.mocked(streamDossierPdf).mockRejectedValueOnce(
       new DossierForbiddenError({
         endpoint: '/dossiers/42/pdf',
         method: 'GET',

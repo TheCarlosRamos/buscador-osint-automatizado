@@ -73,6 +73,33 @@ describe('ScrapersHealthPage', () => {
     vi.useRealTimers();
   });
 
+  it('warns when no egress proxy is configured and anonymity is off (#337)', async () => {
+    vi.mocked(listScraperHealth).mockResolvedValueOnce({
+      items: [makeItem({ name: 'cnpj-public-registry', status: 'ACTIVE' })],
+      anonymityRequired: false,
+      proxyPoolConfigured: false,
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByText(/podem sair sem proxy/i),
+    ).toBeInTheDocument();
+  });
+
+  it('does not warn when a proxy pool is configured (#337)', async () => {
+    vi.mocked(listScraperHealth).mockResolvedValueOnce({
+      items: [makeItem({ name: 'cnpj-public-registry', status: 'ACTIVE' })],
+      anonymityRequired: true,
+      proxyPoolConfigured: true,
+    });
+
+    renderPage();
+
+    await screen.findByText('cnpj-public-registry');
+    expect(screen.queryByText(/Anonimização de egresso/i)).not.toBeInTheDocument();
+  });
+
   it('renders one card per source colour-coded by status', async () => {
     vi.mocked(listScraperHealth).mockResolvedValueOnce(
       makeResponse([

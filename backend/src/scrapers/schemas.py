@@ -52,9 +52,29 @@ class ScraperHealthListResponse(BaseModel):
     Not paginated — the source registry is small (handful of entries),
     and the dashboard renders all rows. If the registry grows past a
     few dozen entries this will need to flip to a paginated envelope.
+
+    The two anonymity flags (#337) let the dashboard warn the operator when
+    scrapers may be issuing **direct** (un-proxied) requests, which would leak
+    the institutional egress IP. The panel otherwise shows a source as
+    "ACTIVE" without distinguishing active-with-proxy from active-without.
     """
 
     items: list[ScraperHealthItemResponse]
+    anonymity_required: bool = Field(
+        default=False,
+        description=(
+            "Whether ``ANONYMITY_REQUIRED`` is set — when true the workers "
+            "fail closed (refuse direct requests) if no proxy is leasable."
+        ),
+    )
+    proxy_pool_configured: bool = Field(
+        default=False,
+        description=(
+            "Whether an egress proxy pool is configured (``PROXY_POOL_URLS``). "
+            "When false and ``anonymity_required`` is also false, scrapers fall "
+            "back to direct requests and the egress IP is the host's (#198)."
+        ),
+    )
 
 
 class ScraperHealthHistoryItemResponse(BaseModel):

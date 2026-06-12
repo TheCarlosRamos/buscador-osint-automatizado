@@ -196,14 +196,6 @@ export function MinhasBuscasPage() {
                 onChange={(event) => {
                   const val = event.target.value;
                   setDraft((d) => ({ ...d, dateFrom: val }));
-                  if (val) {
-                    queryState.setFilters({
-                      date_from: val,
-                      date_to: draft.dateTo.trim() || undefined,
-                      inquiry_number: draft.inquiryNumber.trim() || undefined,
-                      status: draft.status || undefined,
-                    });
-                  }
                 }}
               />
             </FormField>
@@ -215,14 +207,6 @@ export function MinhasBuscasPage() {
                 onChange={(event) => {
                   const val = event.target.value;
                   setDraft((d) => ({ ...d, dateTo: val }));
-                  if (val) {
-                    queryState.setFilters({
-                      date_from: draft.dateFrom.trim() || undefined,
-                      date_to: val,
-                      inquiry_number: draft.inquiryNumber.trim() || undefined,
-                      status: draft.status || undefined,
-                    });
-                  }
                 }}
               />
             </FormField>

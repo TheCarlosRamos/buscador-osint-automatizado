@@ -31,6 +31,8 @@ interface BackendItem {
 
 interface BackendEnvelope {
   items: BackendItem[];
+  anonymity_required?: boolean;
+  proxy_pool_configured?: boolean;
 }
 
 function mapItem(item: BackendItem): ScraperHealthItem {
@@ -48,11 +50,21 @@ function mapItem(item: BackendItem): ScraperHealthItem {
 export async function listScraperHealth(): Promise<ScraperHealthListResponse> {
   if (apiRuntime.useMockApi) {
     await mockDelay();
-    return { items: [...MOCK_SCRAPER_HEALTH] };
+    // Mock dev runs without real workers/proxies; report a benign status so
+    // the dashboard doesn't show a spurious anonymity warning offline.
+    return {
+      items: [...MOCK_SCRAPER_HEALTH],
+      anonymityRequired: false,
+      proxyPoolConfigured: true,
+    };
   }
 
   const response = await apiClient.get<BackendEnvelope>('/scrapers/health');
-  return { items: response.data.items.map(mapItem) };
+  return {
+    items: response.data.items.map(mapItem),
+    anonymityRequired: response.data.anonymity_required,
+    proxyPoolConfigured: response.data.proxy_pool_configured,
+  };
 }
 
 interface BackendHistoryItem {

@@ -18,6 +18,7 @@ The route serves two response shapes from one path, picked by ``?history=true``:
 
 from __future__ import annotations
 
+import os
 from typing import Annotated
 
 import structlog
@@ -42,6 +43,20 @@ from src.scrapers.service import (
 logger = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["scrapers"])
+
+
+def _anonymity_status() -> tuple[bool, bool]:
+    """Best-effort egress-anonymity status for the health dashboard (#337).
+
+    Returns ``(anonymity_required, proxy_pool_configured)`` read from the
+    backend's environment. ``proxy_pool_configured`` is inferred from
+    ``PROXY_POOL_URLS``; the Vault-backed pool used by the workers is not
+    visible from the backend process, so a Vault-only deployment may report
+    ``False`` here — the flag is a warning aid, not an authoritative probe.
+    """
+    anonymity_required = os.environ.get("ANONYMITY_REQUIRED", "").strip().lower() == "true"
+    proxy_pool_configured = bool(os.environ.get("PROXY_POOL_URLS", "").strip())
+    return anonymity_required, proxy_pool_configured
 
 
 @router.get(
@@ -158,6 +173,9 @@ def list_scraper_health_endpoint(
     )
     db.commit()
 
+    anonymity_required, proxy_pool_configured = _anonymity_status()
     return ScraperHealthListResponse(
         items=[ScraperHealthItemResponse.model_validate(item) for item in items],
+        anonymity_required=anonymity_required,
+        proxy_pool_configured=proxy_pool_configured,
     )

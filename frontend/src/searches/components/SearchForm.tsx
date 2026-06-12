@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { listInquiries } from '../../api/inquiries';
 
 import '../searches-pages.css';
@@ -83,6 +83,35 @@ export function SearchForm({
   >({});
   const [inquirySuggestions, setInquirySuggestions] = useState<string[]>([]);
   const [showInquiryDropdown, setShowInquiryDropdown] = useState(false);
+  const inquiryPickerRef = useRef<HTMLDivElement | null>(null);
+
+  // Close the inquiry suggestions dropdown on outside click / Escape (#330).
+  // Without this the list stays open over the fields below until the user
+  // re-clicks the trigger or picks an entry.
+  useEffect(() => {
+    if (!showInquiryDropdown) {
+      return;
+    }
+    function handlePointerDown(event: MouseEvent) {
+      if (
+        inquiryPickerRef.current &&
+        !inquiryPickerRef.current.contains(event.target as Node)
+      ) {
+        setShowInquiryDropdown(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setShowInquiryDropdown(false);
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showInquiryDropdown]);
 
   function generateInquiryNumber(): string {
     const now = new Date();
@@ -260,7 +289,7 @@ export function SearchForm({
                 </svg>
               </button>
               {inquirySuggestions.length > 0 ? (
-                <div className="search-form__inquiry-picker">
+                <div className="search-form__inquiry-picker" ref={inquiryPickerRef}>
                   <button
                     type="button"
                     className="search-form__inquiry-trigger"

@@ -148,6 +148,13 @@ export function ScrapersHealthPage() {
   }, [fetchHealth]);
 
   const items = data?.items ?? [];
+  // #337: warn when scrapers may be issuing direct (un-proxied) requests.
+  // The panel marks sources "Ativo" without distinguishing active-with-proxy
+  // from active-without — a leak of the institutional egress IP. We only warn
+  // when the backend explicitly reports no proxy pool configured.
+  const proxyConfigured = data?.proxyPoolConfigured;
+  const anonymityRequired = data?.anonymityRequired ?? false;
+  const showAnonymityWarning = data !== null && proxyConfigured === false;
 
   return (
     <main className="dossiers-shell">
@@ -167,6 +174,17 @@ export function ScrapersHealthPage() {
       {error ? (
         <Alert tone="error" title="Erro ao carregar">
           {error}
+        </Alert>
+      ) : null}
+
+      {showAnonymityWarning ? (
+        <Alert
+          tone={anonymityRequired ? 'warning' : 'error'}
+          title="Anonimização de egresso"
+        >
+          {anonymityRequired
+            ? 'Nenhum proxy de egresso configurado (PROXY_POOL_URLS). Com ANONYMITY_REQUIRED=true os scrapers falham fechado e não coletam até um proxy ser provisionado.'
+            : 'Nenhum proxy de egresso configurado (PROXY_POOL_URLS) e ANONYMITY_REQUIRED está desativado: as requisições podem sair sem proxy, expondo o IP da infraestrutura. As fontes aparecem como "Ativo" sem distinguir ativo-com-proxy de ativo-sem-proxy.'}
         </Alert>
       ) : null}
 

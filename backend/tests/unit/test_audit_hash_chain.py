@@ -10,6 +10,7 @@ from src.audit.hash_chain import (
     compute_row_hash,
     serialize_audit_row,
     verify_hash_chain,
+    verify_rows_with_anchors,
 )
 
 
@@ -333,6 +334,71 @@ class TestVerifyHashChain:
 
         assert is_valid is True
         assert "verified" in message.lower()
+
+
+class TestVerifyRowsWithAnchors:
+    """Tests for verify_rows_with_anchors — the non-contiguous (filtered) path (#338)."""
+
+    @staticmethod
+    def _build_global_chain() -> list[AuditLog]:
+        """Four rows alternating actors a/b/a/b, linked as one global chain."""
+        rows: list[AuditLog] = []
+        prev_hash = CHAIN_START_SENTINEL
+        for i in range(1, 5):
+            row = AuditLog(
+                id=i,
+                actor="user:a" if i % 2 == 1 else "user:b",
+                action=f"act{i}",
+                target_table="t",
+                entity_id=str(i),
+                payload={},
+                prev_hash=prev_hash,
+                row_hash="",
+                created_at=datetime(2026, 1, i, 12, 0, 0, tzinfo=UTC),
+            )
+            rows.append(_attach_hash(row, prev_hash))
+            prev_hash = row.row_hash
+        return rows
+
+    def test_threaded_verify_false_positive_on_actor_filter(self):
+        """Reproduces the bug: threading prev_hash across a sparse set fails."""
+        chain = self._build_global_chain()
+        # Filter to actor "user:a" → rows 1 and 3 (ids 1, 3), non-adjacent.
+        filtered = [chain[0], chain[2]]
+
+        anchor = filtered[0].prev_hash  # global predecessor of the first row
+        is_valid, _ = verify_hash_chain(filtered, initial_prev_hash=anchor)
+
+        assert is_valid is False  # false tampering — exactly what #338 reported
+
+    def test_per_row_anchors_verify_sparse_set(self):
+        """Anchoring each row to its true global predecessor verifies cleanly."""
+        chain = self._build_global_chain()
+        filtered = [chain[0], chain[2]]
+        # Global predecessor row_hash for each filtered row.
+        anchors = [chain[0].prev_hash, chain[1].row_hash]
+
+        is_valid, message = verify_rows_with_anchors(filtered, anchors)
+
+        assert is_valid is True
+        assert "verified" in message.lower()
+
+    def test_detects_content_tampering_in_sparse_set(self):
+        """A mutated row body is still caught with per-row anchors."""
+        chain = self._build_global_chain()
+        filtered = [chain[0], chain[2]]
+        anchors = [chain[0].prev_hash, chain[1].row_hash]
+        # Tamper the second filtered row's content without recomputing its hash.
+        filtered[1].action = "tampered"
+
+        is_valid, message = verify_rows_with_anchors(filtered, anchors)
+
+        assert is_valid is False
+        assert "mismatch" in message.lower()
+
+    def test_empty_set_is_valid(self):
+        is_valid, _ = verify_rows_with_anchors([], [])
+        assert is_valid is True
 
 
 class TestChainStartSentinel:
