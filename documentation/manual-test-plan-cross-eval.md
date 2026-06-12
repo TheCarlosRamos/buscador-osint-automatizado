@@ -182,6 +182,10 @@ queixa central ("o painel não distingue ativo-com-proxy de ativo-sem-proxy").
 
 A API `GET /api/scrapers/health` expõe `anonymity_required` e `proxy_pool_configured`
 (lidos do ambiente do backend; `proxy_pool_configured` é inferido de `PROXY_POOL_URLS`).
+Como o proxy é usado pelos **workers**, o `docker-compose.yml` agora também passa
+`PROXY_POOL_URLS` e `ANONYMITY_REQUIRED` ao serviço **backend** (apenas para o indicador
+refletir a config real — o backend não usa o proxy). Sem isso, o backend reportaria
+"sem proxy" mesmo com os workers anonimizados (falso-positivo).
 
 **Passos:**
 1. Logar como **Admin** → **Saúde dos Scrapers** (sem `PROXY_POOL_URLS` no ambiente).
