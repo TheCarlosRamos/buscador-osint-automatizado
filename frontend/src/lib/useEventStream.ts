@@ -97,6 +97,13 @@ export function useEventStream(
   const { url, searchId, eventTypes, enabled = true, onEvent } = options;
   const [status, setStatus] = useState<EventStreamStatus>('idle');
   const [lastError, setLastError] = useState<Error | null>(null);
+  // Bumping this re-runs the connect effect, which re-reads the access
+  // token from ``tokenStore`` (#331). The axios 401 interceptor rotates
+  // the token roughly every 15 min; the polyfill reconnects with the
+  // headers it was opened with, so a rotated token would otherwise make
+  // the reopened stream 401 silently. On ``error`` we schedule a reconnect
+  // so the next attempt picks up the current token.
+  const [reconnectNonce, setReconnectNonce] = useState(0);
   // Latest callback in a ref so we don't re-open the connection on each
   // render of the parent component. Updated via an effect to satisfy
   // react-hooks/refs (no ref mutation during render).
@@ -169,18 +176,31 @@ export function useEventStream(
       heartbeatTimeout: 60_000,
     });
 
+    // Delay (ms) before re-opening the stream after an error. Gives the
+    // axios interceptor time to land a rotated token in ``tokenStore``
+    // before we reconnect, and avoids a tight reconnect loop when the
+    // backend is genuinely unreachable (the page is on its polling
+    // fallback meanwhile).
+    const RECONNECT_DELAY_MS = 3_000;
+    let reconnectTimer: number | null = null;
+
     source.onopen = () => {
       setStatus('open');
     };
     source.onerror = (err) => {
       // EventSource errors are sparse — we surface the connection drop
-      // as ``error`` so the page can flip to the polling fallback. The
-      // page is responsible for re-opening (e.g. on token refresh) by
-      // changing ``url`` or ``enabled``.
+      // as ``error`` so the page can flip to the polling fallback, then
+      // schedule a reconnect that re-reads the (possibly rotated) token
+      // by re-running this effect (#331).
       setStatus('error');
       setLastError(
         err instanceof Error ? err : new Error('event_stream_error'),
       );
+      if (reconnectTimer === null) {
+        reconnectTimer = window.setTimeout(() => {
+          setReconnectNonce((n) => n + 1);
+        }, RECONNECT_DELAY_MS);
+      }
     };
 
     const types = eventTypes ?? DEFAULT_EVENT_TYPES;
@@ -213,6 +233,9 @@ export function useEventStream(
     }
 
     return () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
       for (const { type, handler } of handlers) {
         sourceAny.removeEventListener(type, handler);
       }
@@ -222,7 +245,7 @@ export function useEventStream(
     // eventTypes deliberately by-reference: callers should pass a stable
     // array (or none) — re-rendering shouldn't reopen the stream.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, searchId, enabled]);
+  }, [url, searchId, enabled, reconnectNonce]);
 
   return { status, lastError };
 }

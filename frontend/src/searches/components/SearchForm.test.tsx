@@ -1,6 +1,14 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { listInquiriesMock } = vi.hoisted(() => ({
+  listInquiriesMock: vi.fn(),
+}));
+
+vi.mock('../../api/inquiries', () => ({
+  listInquiries: listInquiriesMock,
+}));
 
 import { SearchForm } from './SearchForm';
 
@@ -8,6 +16,44 @@ const VALID_INQUIRY = '0001-2026.0001.12345.0001';
 const VALID_CPF = '111.444.777-35';
 
 describe('SearchForm', () => {
+  beforeEach(() => {
+    listInquiriesMock.mockReset();
+    // Default: no existing inquiries (suggestions picker hidden).
+    listInquiriesMock.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 50,
+    });
+  });
+
+  it('closes the inquiry suggestions dropdown on Escape (#330)', async () => {
+    const user = userEvent.setup();
+    listInquiriesMock.mockResolvedValue({
+      items: [{ code: '0001-2026.0001.12345.0001' }],
+      total: 1,
+      page: 1,
+      pageSize: 50,
+    });
+    render(<SearchForm onSubmit={vi.fn()} />);
+
+    // Wait for suggestions to load, then open the picker.
+    const trigger = await screen.findByRole('button', {
+      name: /Selecionar inquérito existente/i,
+    });
+    await user.click(trigger);
+    expect(
+      screen.getByRole('button', { name: '0001-2026.0001.12345.0001' }),
+    ).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: '0001-2026.0001.12345.0001' }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   it('keeps submit disabled until inquiry + at least one valid term is filled', async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();

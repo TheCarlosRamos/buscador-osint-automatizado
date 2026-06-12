@@ -328,6 +328,31 @@ def approve_dossier_endpoint(
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
 
+    # Four-eyes principle (#334 / #336): the agent who created the search
+    # (and therefore generated the dossier) must not be the one who approves
+    # it. Self-approval breaks the chain-of-custody segregation of duties
+    # required for evidentiary value (CPP Art. 158-B). Records the denied
+    # attempt before raising so the probe shows up in the audit trail.
+    if search.created_by is not None and search.created_by == user.id:
+        record_audit(
+            db,
+            action="dossier.self_approval_denied",
+            target_table="dossiers",
+            target_id=dossier_id,
+            user_id=user.id,
+            ip=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            details={
+                "search_id": search_id,
+                "reason": "four_eyes_segregation_of_duties",
+            },
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="self_approval_forbidden",
+        )
+
     try:
         dossier, approved_at = approve_dossier(
             db,

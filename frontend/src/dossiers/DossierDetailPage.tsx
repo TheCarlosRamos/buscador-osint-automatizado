@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import {
@@ -136,6 +136,21 @@ export function DossierDetailPage() {
   const [approveSubmitting, setApproveSubmitting] = useState(false);
   const [approveError, setApproveError] = useState<string | null>(null);
   const [pdfRegenerating, setPdfRegenerating] = useState(false);
+  // Holds the approval-regeneration poll so we can stop it if the user
+  // navigates away before the new SHA-256 lands (#333). Without this the
+  // interval keeps hitting GET /dossiers/:id and calling setState on an
+  // unmounted component.
+  const approvePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (approvePollRef.current !== null) {
+        clearInterval(approvePollRef.current);
+        approvePollRef.current = null;
+      }
+    },
+    [],
+  );
 
   async function handleDownloadClick(
     dossierIdToDownload: string,
@@ -155,9 +170,21 @@ export function DossierDetailPage() {
     setDownloadingDossierId(dossierIdToDownload);
     try {
       const blob = await streamDossierPdf(dossierIdToDownload);
+      // Trigger the download via a synthetic <a download> click rather than
+      // ``window.open`` (#335). After the ``await`` above the click is no
+      // longer in the original user-gesture context, so ``window.open``
+      // gets silently swallowed by popup blockers — leaving the user with
+      // no PDF and no error. A programmatic anchor click is not treated as
+      // a popup and downloads reliably (mirrors ``triggerMockPdfDownload``).
       const blobUrl = URL.createObjectURL(blob);
-      window.open(blobUrl, '_blank', 'noopener,noreferrer');
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      const safeInquiry = detailToDownload.inquiryNumber.replace(/[^\w.-]+/g, '_');
+      const anchor = document.createElement('a');
+      anchor.href = blobUrl;
+      anchor.download = `dossier-${safeInquiry}.pdf`;
+      anchor.rel = 'noopener';
+      anchor.click();
+      // Defer revocation so the download navigation has initiated.
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
     } catch (caught) {
       if (caught instanceof DossierDownloadGoneError) {
         setDownloadError(
@@ -295,12 +322,18 @@ export function DossierDetailPage() {
       // Poll until sha256 changes (new PDF written) or 2 min timeout.
       setPdfRegenerating(true);
       const deadline = Date.now() + 120_000;
-      const poll = setInterval(() => {
+      if (approvePollRef.current !== null) {
+        clearInterval(approvePollRef.current);
+      }
+      approvePollRef.current = setInterval(() => {
         void getDossierById(detail.id).then((latest) => {
           if (!latest) return;
           setDetail(latest);
           if (latest.sha256 !== originalSha || Date.now() > deadline) {
-            clearInterval(poll);
+            if (approvePollRef.current !== null) {
+              clearInterval(approvePollRef.current);
+              approvePollRef.current = null;
+            }
             setPdfRegenerating(false);
           }
         });

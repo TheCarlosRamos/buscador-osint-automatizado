@@ -344,6 +344,12 @@ export interface ScraperHealthItem {
 
 export interface ScraperHealthListResponse {
   items: ScraperHealthItem[];
+  /**
+   * Egress-anonymity status flags (#337). Optional: older backends and the
+   * mock layer may omit them, in which case the dashboard shows no banner.
+   */
+  anonymityRequired?: boolean;
+  proxyPoolConfigured?: boolean;
 }
 
 /**

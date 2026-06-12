@@ -91,6 +91,12 @@ services:
       SIEM_WEBHOOK_TIMEOUT_SECONDS: ${SIEM_WEBHOOK_TIMEOUT_SECONDS:-2.0}
       WORKER_API_KEY: ${WORKER_API_KEY:-dev-only-worker-key}
       RESIDENTIAL_PROXY_ENABLED: ${RESIDENTIAL_PROXY_ENABLED:-false}
+      # Mirrors the workers' egress-anonymity config so the scrapers-health
+      # dashboard indicator (#337) reflects the real deployment. The backend
+      # API does not use the proxy itself — these are read only to report
+      # PROXY_POOL_URLS / ANONYMITY_REQUIRED status on GET /api/scrapers/health.
+      ANONYMITY_REQUIRED: ${ANONYMITY_REQUIRED:-false}
+      PROXY_POOL_URLS: ${PROXY_POOL_URLS:-}
       ORCH_FANOUT_INCLUDE_DEGRADED: ${ORCH_FANOUT_INCLUDE_DEGRADED:-false}
     ports:
       - "${BACKEND_PUBLISH_PORT:-8000}:8000"

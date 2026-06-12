@@ -139,3 +139,55 @@ def verify_hash_chain(
         prev_hash = row.row_hash
 
     return True, "All hashes verified successfully"
+
+
+def verify_rows_with_anchors(
+    rows: list[AuditLog],
+    expected_prev_hashes: list[str],
+) -> tuple[bool, str]:
+    """Verify a **non-contiguous** set of audit rows (e.g. filtered by actor).
+
+    :func:`verify_hash_chain` threads ``prev_hash`` from one returned row to
+    the next, which is only correct when the rows are consecutive in the
+    global chain. When the window is sparse — for instance an ``actor`` filter
+    that skips over other actors' rows — ``rows[i].prev_hash`` points at a
+    global predecessor that is **not** in the set, so the threaded comparison
+    always fails and reports false tampering (#338).
+
+    This verifier instead checks each row against its own anchor: the
+    ``row_hash`` of that row's true global predecessor (resolved by the caller
+    via :func:`src.audit.service.resolve_chain_anchor_prev_hash`). For each
+    row it asserts both that the stored ``prev_hash`` matches the global
+    predecessor (chain linkage intact) and that ``row_hash`` recomputes from
+    the stored ``prev_hash`` and the row content (no content tampering).
+
+    Args:
+        rows: AuditLog rows ordered by ``(created_at, id)`` ascending.
+        expected_prev_hashes: ``expected_prev_hashes[i]`` is the ``row_hash`` of
+            the global predecessor of ``rows[i]`` (or the chain-start sentinel
+            when ``rows[i]`` is the very first row in the table).
+
+    Returns:
+        A tuple (is_valid, message).
+    """
+    if not rows:
+        return True, "Empty chain (no rows to verify)"
+    if len(expected_prev_hashes) != len(rows):
+        raise ValueError("expected_prev_hashes must have the same length as rows")
+
+    for i, (row, expected_prev) in enumerate(zip(rows, expected_prev_hashes, strict=True)):
+        if row.prev_hash != expected_prev:
+            return (
+                False,
+                f"Prev-hash mismatch at row {i} (id={row.id}): expected {expected_prev}, got {row.prev_hash}",
+            )
+
+        row_data = serialize_audit_row(row)
+        expected_hash = compute_row_hash(row.prev_hash, row_data)
+        if row.row_hash != expected_hash:
+            return (
+                False,
+                f"Hash mismatch at row {i} (id={row.id}): expected {expected_hash}, got {row.row_hash}",
+            )
+
+    return True, "All hashes verified successfully"

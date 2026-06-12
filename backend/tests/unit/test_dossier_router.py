@@ -1493,3 +1493,41 @@ class TestGetDossierPdf:
         resp = client.get(f"/api/dossiers/{dossier_id}/pdf")
         assert resp.status_code == 410
         assert resp.json()["detail"] == "storage_object_missing"
+
+
+@pytest.mark.unit
+class TestApproveDossierFourEyes:
+    """Self-approval must be blocked — four-eyes segregation of duties (#334 / #336)."""
+
+    def test_creator_cannot_approve_own_dossier(self, app_client) -> None:
+        client, SessionLocal, user, _ = app_client
+        # The fixture's current user created ``_test_search_id`` — approving a
+        # dossier on it is self-approval and must be refused.
+        search_id = user._test_search_id  # type: ignore[attr-defined]
+
+        with SessionLocal() as s:
+            dossier = Dossier(
+                search_id=search_id,
+                generated_by=user.id,
+                status="FINAL",
+                classification="PUBLIC",
+                size_bytes=10,
+                storage_path="s3://x.pdf",
+                sha256="a" * 64,
+            )
+            s.add(dossier)
+            s.commit()
+            dossier_id = dossier.id
+
+        resp = client.post(
+            f"/api/searches/{search_id}/dossiers/{dossier_id}/approve",
+            json={"notes": "aprovado por mim mesmo"},
+        )
+
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "self_approval_forbidden"
+
+        # The denied attempt is recorded in the audit trail.
+        with SessionLocal() as s:
+            actions = [row.action for row in s.query(AuditLog).all()]
+        assert "dossier.self_approval_denied" in actions

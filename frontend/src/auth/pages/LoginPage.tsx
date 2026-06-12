@@ -56,6 +56,14 @@ export function LoginPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
+    // Guard empty fields before hitting the API (#329): the form uses
+    // ``noValidate`` so the browser won't catch blanks, and an empty
+    // payload would come back as a confusing 401 "Credenciais inválidas"
+    // while also inflating the audit trail with a denied-access record.
+    if (!email.trim() || !password.trim()) {
+      setErrorMessage('Preencha o e-mail e a senha antes de prosseguir.');
+      return;
+    }
     setSubmitting(true);
     try {
       const tokens = await login({ email, password });

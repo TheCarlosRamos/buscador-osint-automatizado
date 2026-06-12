@@ -72,6 +72,23 @@ describe('LoginPage', () => {
     });
   });
 
+  it('blocks submit with empty fields and does not call the API (#329)', async () => {
+    renderLogin();
+
+    // Click Entrar without filling anything.
+    await userEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    expect(
+      await screen.findByText(/Preencha o e-mail e a senha antes de prosseguir/i),
+    ).toBeInTheDocument();
+    expect(loginMock).not.toHaveBeenCalled();
+
+    // Filling only the e-mail still blocks (password missing).
+    await userEvent.type(screen.getByLabelText('E-mail'), 'a@b.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+    expect(loginMock).not.toHaveBeenCalled();
+  });
+
   it('shows the lockout message on 423 and stays on /login', async () => {
     loginMock.mockRejectedValue(
       new ApiError({
