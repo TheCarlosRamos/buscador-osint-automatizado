@@ -10,9 +10,9 @@ extraction paths share a single BeautifulSoup parser:
    parse. Used when the requests-path returns no parseable hits or
    raises an exception.
 
-The demo-data path is preserved as a final last-resort so dev pipelines
-without the residential proxy + headed image still produce visible
-output for stub queries.
+There is **no synthetic demo fallback**: emitting fabricated/placeholder
+results polluted dossiers with non-evidence (issue #377). When neither
+path yields real hits the scraper returns ``[]``.
 
 Supports CPF, ``requires_role="SUPERVISOR"``, ``needs_browser=True``.
 """
@@ -51,37 +51,27 @@ class GoogleScraper(BaseScraper):
         if not value:
             return []
 
-        items = self._search_html(value) or self._search_rendered(value) or self._demo_results(value)
+        items = self._search_html(value) or self._search_rendered(value)
         results = []
         for item in items[:10]:
             media: list[dict] = []
-            if item.get("demo"):
-                html = f"<html><body><h1>{item.get('title', '')}</h1></body></html>".encode()
-                media.append(
-                    {
-                        "filename": "demo.html",
-                        "content_type": "text/html",
-                        "content_b64": base64.b64encode(html).decode("ascii"),
-                    }
-                )
-            else:
-                url = item.get("url", "")
-                if url:
-                    try:
-                        r = self.http_client.get(url)
-                        if r.ok:
-                            fname = url.rstrip("/").split("/")[-1][:64] or "page"
-                            if "." not in fname:
-                                fname += ".html"
-                            media.append(
-                                {
-                                    "filename": fname,
-                                    "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
-                                    "content_b64": base64.b64encode(r.content).decode("ascii"),
-                                }
-                            )
-                    except Exception:  # noqa: BLE001, S110
-                        pass
+            url = item.get("url", "")
+            if url:
+                try:
+                    r = self.http_client.get(url)
+                    if r.ok:
+                        fname = url.rstrip("/").split("/")[-1][:64] or "page"
+                        if "." not in fname:
+                            fname += ".html"
+                        media.append(
+                            {
+                                "filename": fname,
+                                "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
+                                "content_b64": base64.b64encode(r.content).decode("ascii"),
+                            }
+                        )
+                except Exception:  # noqa: BLE001, S110
+                    pass
             results.append(make_result(intent, source=self.name, raw_payload=item, media=media))
         return results
 
@@ -103,8 +93,8 @@ class GoogleScraper(BaseScraper):
 
         Only callable on the headed image — ``ProxyClient.render`` raises
         ``RuntimeError`` when Playwright isn't installed, which we treat
-        as "no results" so the demo fallback still kicks in for slim-image
-        dev runs that accidentally hit this path.
+        as "no results" so a slim-image dev run that accidentally hits
+        this path simply returns ``[]``.
         """
         render = getattr(self.http_client, "render", None)
         if render is None:
@@ -155,22 +145,3 @@ class GoogleScraper(BaseScraper):
             )
 
         return results
-
-    @staticmethod
-    def _demo_results(q: str) -> list[dict[str, Any]]:
-        # Last-resort visible output for dev demos; trimmed from the
-        # prototype's curated list so we never fabricate plausible PII.
-        return [
-            {
-                "title": f"Informações sobre {q}",
-                "url": f"https://pt.wikipedia.org/wiki/Especial:Busca?search={q.replace(' ', '+')}",
-                "tipo": "search-result",
-                "demo": True,
-            },
-            {
-                "title": f"{q} - GitHub",
-                "url": f"https://github.com/search?q={q.replace(' ', '%20')}",
-                "tipo": "search-result",
-                "demo": True,
-            },
-        ]

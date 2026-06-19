@@ -26,6 +26,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import structlog
+
+from workers.shared.url_utils import is_valid_public_url
+
+logger = structlog.get_logger(__name__)
+
 
 def make_result(
     intent: dict[str, Any],
@@ -41,12 +47,20 @@ def make_result(
     prototype's convention; pass it explicitly when the canonical URL
     isn't the one the scraper used to fetch the page (e.g. paginated
     search results).
+
+    As a defence-in-depth safety net (issue #377), a non-empty ``source_url``
+    that fails :func:`is_valid_public_url` is logged loudly so a fabricated or
+    placeholder link can never reach a dossier unnoticed. The result is still
+    returned — the gate is the scraper's job; this only surfaces regressions.
     """
+    url = source_url if source_url is not None else raw_payload.get("url", "")
+    if url and not is_valid_public_url(url):
+        logger.warning("scraper_result_non_public_url", source=source, url=url)
     return {
         "search_id": intent.get("search_id"),
         "inquiry_id": intent.get("inquiry_id"),
         "source": source,
-        "source_url": source_url if source_url is not None else raw_payload.get("url", ""),
+        "source_url": url,
         "scraped_at": datetime.now(UTC).isoformat(),
         "raw_payload": raw_payload,
         "media": media or [],

@@ -26,6 +26,7 @@ import pytest
 
 from workers.shared.proxy_client import ProxyResponse
 from workers.shared.registry import get_plugin
+from workers.shared.url_utils import is_valid_public_url
 
 _IMPORT_BS4_REASON = "install workers deps: cd workers && uv pip install -e '.[dev]'"
 
@@ -140,28 +141,71 @@ def test_wikipedia_api_path_returns_scraper_results():
 
 
 @pytest.mark.unit
-def test_dou_demo_fallback_when_real_search_empty():
+def test_dou_returns_empty_when_real_search_empty():
+    """#377: no synthetic demo fallback — an empty real search yields no fake results."""
     pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
     _import_all_plugins()
     cls = get_plugin("dou")
-    # Two failed real-search responses → demo fallback returns 2 entries.
     instance = cls(http_client=_http_client(_make_response(404), _make_response(404)))
     results = instance.search({"type": "NAME", "value": "Maria"})
 
-    assert len(results) == 2
-    assert all(r["source"] == "dou" for r in results)
-    assert all(r["raw_payload"].get("demo") is True for r in results)
+    assert results == []
 
 
 @pytest.mark.unit
-def test_dodf_demo_fallback_when_real_search_empty():
+def test_dodf_returns_empty_when_real_search_empty():
+    """#377: no synthetic demo fallback — an empty real search yields no fake results."""
     pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
     _import_all_plugins()
     cls = get_plugin("dodf")
     instance = cls(http_client=_http_client(_make_response(404)))
     results = instance.search({"type": "NAME", "value": "Maria"})
-    assert len(results) == 2
-    assert all(r["source"] == "dodf" for r in results)
+    assert results == []
+
+
+@pytest.mark.unit
+def test_dodf_returns_validated_real_results():
+    """When the portal serves a real matéria link, it is returned with a valid URL."""
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dodf")
+    html = (
+        '<html><body><a href="/dodf/materia/12345-portaria-sobre-maria">Portaria sobre Maria da Silva</a></body></html>'
+    )
+    instance = cls(http_client=_http_client(_make_response(text=html)))
+    results = instance.search({"type": "NAME", "value": "Maria"})
+
+    assert len(results) == 1
+    assert results[0]["source_url"] == "https://www.dodf.df.gov.br/dodf/materia/12345-portaria-sobre-maria"
+    assert all(is_valid_public_url(r["source_url"]) for r in results)
+
+
+@pytest.mark.unit
+def test_dou_returns_validated_real_results():
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dou")
+    html = (
+        "<html><body>"
+        '<a href="https://www.in.gov.br/web/dou/-/portaria-12345-maria">'
+        "Portaria 12345 referente a Maria da Silva publicada</a>"
+        "</body></html>"
+    )
+    instance = cls(http_client=_http_client(_make_response(text=html)))
+    results = instance.search({"type": "NAME", "value": "Maria"})
+
+    assert len(results) == 1
+    assert results[0]["source_url"] == "https://www.in.gov.br/web/dou/-/portaria-12345-maria"
+    assert all(is_valid_public_url(r["source_url"]) for r in results)
+
+
+@pytest.mark.unit
+def test_dodf_dou_google_have_no_demo_fallback():
+    """Regression for #377: the synthetic demo path that fabricated 404 URLs is gone."""
+    _import_all_plugins()
+    for name in ("dodf", "dou", "google"):
+        cls = get_plugin(name)
+        assert not hasattr(cls, "_demo_results"), f"{name} still ships a synthetic demo fallback"
 
 
 @pytest.mark.unit
@@ -243,15 +287,14 @@ def test_facebook_extracts_only_facebook_urls():
 
 
 @pytest.mark.unit
-def test_google_demo_fallback_when_no_results():
+def test_google_returns_empty_when_no_results():
+    """#377: no demo fallback — an empty SERP (and no render path) yields no fake results."""
     pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
     _import_all_plugins()
     cls = get_plugin("google")
-    # Empty body → no parser hits → demo fallback returns 2 entries.
     instance = cls(http_client=_http_client(_make_response(text="<html></html>")))
     results = instance.search({"type": "NAME", "value": "Maria"})
-    assert len(results) == 2
-    assert all(r["raw_payload"].get("demo") is True for r in results)
+    assert results == []
 
 
 @pytest.mark.unit
@@ -313,17 +356,15 @@ class TestBrowserFallback:
         assert any(r["raw_payload"]["url"] == "https://example.test/x" for r in results)
         client.render.assert_not_called()
 
-    def test_google_render_short_html_falls_through_to_demo(self):
-        """Rendered HTML below the 10KB threshold = JS-only consent shell — drop and demo."""
+    def test_google_render_short_html_returns_empty(self):
+        """Rendered HTML below the 10KB threshold = JS-only consent shell — drop, no demo (#377)."""
         pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
         _import_all_plugins()
         cls = get_plugin("google")
         client = _http_client(_make_response(text="<html></html>"), render="<html></html>")
         results = cls(http_client=client).search({"type": "NAME", "value": "Maria"})
 
-        # Demo fallback returns 2 entries with demo=True.
-        assert len(results) == 2
-        assert all(r["raw_payload"].get("demo") is True for r in results)
+        assert results == []
 
     def test_instagram_render_confirms_existence_when_requests_path_fails(self):
         _import_all_plugins()
@@ -378,22 +419,11 @@ class TestBrowserFallback:
         _import_all_plugins()
         # No render kwarg → helper deletes the attribute → getattr resolves to None.
         google = get_plugin("google")(http_client=_http_client(_make_response(404)))
-        # Google demo fallback still fires.
-        assert google.search({"type": "NAME", "value": "Maria"})
+        # No demo fallback anymore (#377) → empty, not a crash.
+        assert google.search({"type": "NAME", "value": "Maria"}) == []
 
         instagram = get_plugin("instagram")(http_client=_http_client(_make_response(404)))
         assert instagram.search({"type": "NAME", "value": "maria.silva"}) == []
-
-
-@pytest.mark.unit
-def test_dou_demo_results_include_synthetic_media():
-    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
-    _import_all_plugins()
-    cls = get_plugin("dou")
-    instance = cls(http_client=_http_client(_make_response(404), _make_response(404)))
-    results = instance.search({"type": "NAME", "value": "Maria"})
-    assert all(len(r["media"]) == 1 for r in results)
-    assert all(r["media"][0]["content_type"] == "text/html" for r in results)
 
 
 @pytest.mark.unit
@@ -448,17 +478,6 @@ def test_facebook_result_includes_media():
     results = instance.search({"type": "NAME", "value": "Maria"})
     assert len(results) >= 1
     assert all(len(r["media"]) == 1 for r in results)
-
-
-@pytest.mark.unit
-def test_google_demo_results_include_synthetic_media():
-    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
-    _import_all_plugins()
-    cls = get_plugin("google")
-    instance = cls(http_client=_http_client(_make_response(text="<html></html>")))
-    results = instance.search({"type": "NAME", "value": "Maria"})
-    assert all(len(r["media"]) == 1 for r in results)
-    assert all(r["media"][0]["content_type"] == "text/html" for r in results)
 
 
 @pytest.mark.unit
