@@ -33,6 +33,14 @@ app.conf.update(
     task_track_started=True,
     worker_hijack_root_logger=False,
     task_default_queue="scrapers",
+    # Headed Chromium tasks are RAM-heavy. The Celery default
+    # (prefetch_multiplier=4) reserves up to 4×concurrency tasks per
+    # worker, staging that many browsers ahead of capacity and OOMing the
+    # host under concurrent searches (#375). Reserve only what is actively
+    # running. Safe because ``BaseScraperTask`` is ``acks_late=True`` — an
+    # OOM-killed task is redelivered, not lost.
+    worker_prefetch_multiplier=1,
+    task_acks_late=True,
     # Browser-fallback plugins (``needs_browser=True``) are routed by the
     # dispatcher to a dedicated queue served by the headed image (#24).
     task_routes={

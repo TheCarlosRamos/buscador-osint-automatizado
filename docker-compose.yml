@@ -98,6 +98,11 @@ services:
       ANONYMITY_REQUIRED: ${ANONYMITY_REQUIRED:-false}
       PROXY_POOL_URLS: ${PROXY_POOL_URLS:-}
       ORCH_FANOUT_INCLUDE_DEGRADED: ${ORCH_FANOUT_INCLUDE_DEGRADED:-false}
+      # Per-search wall clock before the timeout watchdog flips a stuck
+      # search to ``partial`` (#21 §4). Raise it where headed scrapers run
+      # serially (#375) so a slow-but-progressing search finishes instead
+      # of being prematurely flipped and losing late-arriving results.
+      ORCHESTRATION_SCRAPER_TIMEOUT_SECONDS: ${ORCHESTRATION_SCRAPER_TIMEOUT_SECONDS:-300}
     ports:
       - "${BACKEND_PUBLISH_PORT:-8000}:8000"
     networks: [default, scraper-net]
@@ -171,6 +176,9 @@ services:
       EXPORTS_BUCKET: ${EXPORTS_BUCKET:-osint-exports}
       SIEM_TRANSPORT: ${SIEM_TRANSPORT:-noop}
       WORKER_API_KEY: ${WORKER_API_KEY:-dev-only-worker-key}
+      # The timeout watchdog (``scan_timeouts``) runs on the ``default``
+      # queue consumed here, so it must read the same window as the API (#375).
+      ORCHESTRATION_SCRAPER_TIMEOUT_SECONDS: ${ORCHESTRATION_SCRAPER_TIMEOUT_SECONDS:-300}
     networks: [default, scraper-net]
     command:
       - celery
@@ -410,7 +418,13 @@ services:
       VAULT_TOKEN: ${VAULT_TOKEN:-dev-only-token}
       WORKER_API_KEY: ${WORKER_API_KEY:-dev-only-worker-key}
       BACKEND_INTERNAL_URL: http://backend:8000
-      WORKER_CONCURRENCY: ${WORKER_HEADED_CONCURRENCY:-2}
+      # Headed Chromium is RAM-heavy: default to a single browser at a time
+      # and recycle the worker child + time-limit hung renders so concurrent
+      # searches can't OOM the host (#375). Tunable per-deploy via env.
+      WORKER_CONCURRENCY: ${WORKER_HEADED_CONCURRENCY:-1}
+      WORKER_MAX_MEMORY_PER_CHILD: ${WORKER_HEADED_MAX_MEMORY_PER_CHILD:-1500000}
+      WORKER_SOFT_TIME_LIMIT: ${WORKER_HEADED_SOFT_TIME_LIMIT:-120}
+      WORKER_TIME_LIMIT: ${WORKER_HEADED_TIME_LIMIT:-150}
       WORKER_QUEUES: scrapers-headed
       ANONYMITY_REQUIRED: ${ANONYMITY_REQUIRED:-false}
       PROXY_POOL_URLS: ${PROXY_POOL_URLS:-}
