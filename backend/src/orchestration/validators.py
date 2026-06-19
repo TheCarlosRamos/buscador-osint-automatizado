@@ -28,14 +28,17 @@ class InvalidCPFError(ValueError):
 
 class InvalidInquiryNumberError(ValueError):
     """Raised when the inquiry number doesn't match the canonical
-    ``XXXX-YYYY.ZZZZ.WWWWW.UUUU`` shape."""
+    ``NNNN/AAAA`` shape (nor the legacy ``XXXX-YYYY.ZZZZ.WWWWW.UUUU``)."""
 
 
-# Canonical Brazilian inquiry-number format (pre-set by the modelling
-# document and the legacy PCDF tooling). We lock the regex to digits +
-# the exact separators rather than a permissive pattern; a malformed
-# value here would silently propagate into the audit trail.
-_INQUIRY_NUMBER_RE = re.compile(r"^\d{4}-\d{4}\.\d{4}\.\d{5}\.\d{4}$")
+# PCDF inquiry-number format (#376). The real PCDF identifier is
+# ``NNNN/AAAA`` — a four-digit sequence, a slash, a four-digit year
+# (e.g. ``1234/2026``). The previous long format mirrored a CNJ process
+# number and didn't match how investigators reference inquiries, which
+# created friction during real evaluation. We keep accepting the legacy
+# ``XXXX-YYYY.ZZZZ.WWWWW.UUUU`` shape so any value already in flight (or
+# stored) still validates, but the canonical input is the short form.
+_INQUIRY_NUMBER_RE = re.compile(r"^(?:\d{4}/\d{4}|\d{4}-\d{4}\.\d{4}\.\d{5}\.\d{4})$")
 
 # CPFs whose digits are all identical pass the check-digit algorithm
 # but are NOT valid (Receita Federal rejects them). Hard-coded so a
@@ -90,6 +93,6 @@ def validate_inquiry_number(inquiry_number: str) -> str:
         raise InvalidInquiryNumberError("inquiry_number must be a string")
     if not _INQUIRY_NUMBER_RE.match(inquiry_number):
         raise InvalidInquiryNumberError(
-            "inquiry_number must match XXXX-YYYY.ZZZZ.WWWWW.UUUU (e.g. '0001-2024.0001.12345.0001')"
+            "inquiry_number must match NNNN/AAAA (e.g. '1234/2026')"
         )
     return inquiry_number

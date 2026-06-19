@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { createSearch } from '../api/searches';
-import { ApiError } from '../api/errors';
+import { getSearchErrorMessage } from '../api/error-messages';
 import type { CreateSearchRequest } from '../api/types';
 
 import { SearchForm } from './components/SearchForm';
@@ -29,17 +29,12 @@ export function NewSearchPage() {
         state: { fromNewSearch: true, inquiryNumber: payload.inquiryNumber },
       });
     } catch (error) {
-      // The form caller renders the alert above the inputs; we only
-      // pick a friendly Portuguese message based on the typed error.
-      // Issue #214 removed the 404 path: the orchestrator now creates
-      // the Inquiry row implicitly on first reference.
-      const message =
-        error instanceof ApiError && error.status === 422
-          ? 'Algum campo é inválido. Revise e tente novamente.'
-          : error instanceof ApiError && error.status === 429
-            ? 'Você atingiu o limite de buscas simultâneas. Aguarde uma concluir.'
-            : 'Não foi possível iniciar a busca. Tente novamente em instantes.';
-      setSubmitError(message);
+      // The form caller renders the alert above the inputs; we map the
+      // backend error code to a specific Portuguese message (#374) so the
+      // user sees *why* it failed (bad inquiry, bad CPF, rate limit, …)
+      // instead of one generic "tente novamente". Issue #214 removed the
+      // 404 path: the orchestrator creates the Inquiry row on first ref.
+      setSubmitError(getSearchErrorMessage(error));
       setSubmitting(false);
     }
   }

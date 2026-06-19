@@ -172,7 +172,7 @@ export function InqueritosListPage() {
                 onChange={(event) =>
                   setDraft((d) => ({ ...d, code: event.target.value }))
                 }
-                placeholder="Ex.: 0001-2026"
+                placeholder="Ex.: 1234/2026"
                 mono
               />
             </FormField>

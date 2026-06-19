@@ -50,7 +50,7 @@ Open `http://localhost:4173/login`. Sign in as the bootstrap admin (credentials 
 
 - Click **+ Nova busca** in the sidebar.
 - Fill:
-  - **Número do inquérito** — `0001-2026.0001.99999.0001` (any well-formed code that does NOT exist yet).
+  - **Número do inquérito** — `9999/2026` (any well-formed code in the PCDF format `NNNN/AAAA` that does NOT exist yet).
   - **CPF** — `111.444.777-35` (a known-valid test CPF) **OR** type only a name to confirm the at-least-one rule.
 - Click **Iniciar busca**.
 

@@ -596,7 +596,7 @@ export type InquiryStatus = 'open' | 'closed' | 'suspended';
 
 export interface InquiryListItem {
   id: number;
-  /** Canonical inquiry code, e.g. ``0001-2026.0001.12345.0001``. */
+  /** Canonical inquiry code, PCDF format ``NNNN/AAAA``, e.g. ``1234/2026``. */
   code: string;
   status: InquiryStatus;
   createdAt: string;

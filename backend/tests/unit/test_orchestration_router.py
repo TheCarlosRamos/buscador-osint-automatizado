@@ -19,7 +19,7 @@ from src.orchestration.rate_limiter import ConcurrencyRateLimiter
 from src.orchestration.router import get_dispatcher, get_rate_limiter
 
 _VALID_CPF = "11144477735"
-_VALID_INQUIRY = "0001-2026.0001.12345.0001"
+_VALID_INQUIRY = "1234/2026"
 
 
 @pytest.mark.unit
@@ -135,14 +135,14 @@ class TestPostSearches:
         body = {**_VALID_BODY, "cpf": "00000000000"}  # repdigit
         response = client.post("/api/searches", json=body)
         assert response.status_code == 422
-        assert "cpf" in response.json()["detail"].lower()
+        assert response.json()["detail"] == "invalid_cpf"
 
     def test_returns_422_for_invalid_inquiry_number(self, app_client):
         client, _, _, _ = app_client
         body = {**_VALID_BODY, "inquiry_number": "WRONG-FORMAT"}
         response = client.post("/api/searches", json=body)
         assert response.status_code == 422
-        assert "inquiry_number" in response.json()["detail"].lower()
+        assert response.json()["detail"] == "invalid_inquiry_number"
 
     def test_auto_creates_inquiry_on_first_reference(self, app_client):
         """Issue #214 — a valid-format inquiry number that doesn't yet
@@ -192,6 +192,7 @@ class TestPostSearches:
         body = {**_VALID_BODY, "inquiry_number": "0001-2026.0001.99999.0001"}
         response = client.post("/api/searches", json=body)
         assert response.status_code == 429
+        assert response.json()["detail"] == "rate_limit_exceeded"
 
     def test_returns_401_without_authentication(self, app_client):
         from src.auth.dependencies import get_current_user as gcu

@@ -114,13 +114,10 @@ export function SearchForm({
   }, [showInquiryDropdown]);
 
   function generateInquiryNumber(): string {
-    const now = new Date();
-    const year = now.getFullYear();
+    // PCDF format NNNN/AAAA (#376): four-digit sequence + current year.
+    const year = new Date().getFullYear();
     const seq = String(Math.floor(Math.random() * 9000) + 1000);
-    const court = String(Math.floor(Math.random() * 9000) + 1000);
-    const unit = String(Math.floor(Math.random() * 90000) + 10000);
-    const verifier = String(Math.floor(Math.random() * 9000) + 1000);
-    return `${seq}-${year}.${court}.${unit}.${verifier}`;
+    return `${seq}/${year}`;
   }
 
   useEffect(() => {
@@ -145,7 +142,7 @@ export function SearchForm({
     if (!values.inquiryNumber.trim()) {
       e.inquiryNumber = 'Campo obrigatório';
     } else if (!isValidInquiryNumber(values.inquiryNumber)) {
-      e.inquiryNumber = 'Formato esperado: XXXX-YYYY.ZZZZ.WWWWW.UUUU';
+      e.inquiryNumber = 'Formato esperado: NNNN/AAAA (ex.: 1234/2026)';
     }
     // Each filled term has its own format guard. Empty fields are fine
     // — the at-least-one rule catches the "form is empty" case below.
@@ -264,7 +261,7 @@ export function SearchForm({
             label="Número do inquérito *"
             htmlFor="search-form-inquiry"
             error={touched.inquiryNumber ? errors.inquiryNumber : undefined}
-            helperText="Formato: XXXX-YYYY.ZZZZ.WWWWW.UUUU · será registrado automaticamente se for novo"
+            helperText="Formato: NNNN/AAAA (ex.: 1234/2026) · será registrado automaticamente se for novo"
           >
             <div className="search-form__inquiry-row">
               <Input
@@ -272,7 +269,7 @@ export function SearchForm({
                 value={values.inquiryNumber}
                 onChange={(e) => handleField('inquiryNumber', e.target.value)}
                 onBlur={() => handleBlur('inquiryNumber')}
-                placeholder="0000-0000.0000.00000.0000"
+                placeholder="1234/2026"
                 mono
                 invalid={Boolean(touched.inquiryNumber && errors.inquiryNumber)}
                 required

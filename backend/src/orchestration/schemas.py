@@ -47,7 +47,7 @@ class CreateSearchRequest(BaseModel):
         ),
     )
     inquiry_number: str = Field(
-        description="Police inquiry number, format XXXX-YYYY.ZZZZ.WWWWW.UUUU.",
+        description="Police inquiry number, PCDF format NNNN/AAAA (e.g. '1234/2026').",
     )
     criterios: list[CriterionInput] = Field(
         default_factory=list,
