@@ -31,7 +31,7 @@ function fixedDate(year: number, month: number, day: number, hour: number, minut
 export const MOCK_INQUIRY_RECORDS: MockInquiryRecord[] = [
   {
     id: 5001,
-    code: '0001-2026.0001.12345.0001',
+    code: '1201/2026',
     status: 'open',
     createdAt: fixedDate(2026, 4, 28, 14, 30),
     responsibleAgentName: 'Investigador Mock',
@@ -42,7 +42,7 @@ export const MOCK_INQUIRY_RECORDS: MockInquiryRecord[] = [
   },
   {
     id: 5002,
-    code: '0001-2026.0001.12346.0001',
+    code: '1202/2026',
     status: 'open',
     createdAt: fixedDate(2026, 4, 27, 10, 15),
     // Implicitly created (#214) — no responsible agent assigned yet.
@@ -54,7 +54,7 @@ export const MOCK_INQUIRY_RECORDS: MockInquiryRecord[] = [
   },
   {
     id: 5003,
-    code: '0002-2025.0001.99999.0001',
+    code: '0902/2025',
     status: 'closed',
     createdAt: fixedDate(2026, 4, 20, 9, 0),
     responsibleAgentName: 'Supervisor Mock',
@@ -65,7 +65,7 @@ export const MOCK_INQUIRY_RECORDS: MockInquiryRecord[] = [
   },
   {
     id: 5004,
-    code: '0003-2026.0001.55555.0001',
+    code: '0303/2026',
     status: 'suspended',
     createdAt: fixedDate(2026, 4, 15, 8, 45),
     responsibleAgentName: 'Administrador Mock',

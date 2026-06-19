@@ -118,7 +118,12 @@ def start_search_endpoint(
     try:
         validate_inquiry_number(payload.inquiry_number)
     except InvalidInquiryNumberError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        # Return a stable, machine-readable code (#374) so the client can
+        # map it to a specific message instead of a generic failure. The
+        # human-readable English text stays in ``exc`` for the audit/log.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="invalid_inquiry_number"
+        ) from exc
 
     publisher = getattr(request.app.state, "kafka_publisher", None)
     ip = request.client.host if request.client else None
@@ -137,12 +142,18 @@ def start_search_endpoint(
             user_agent=user_agent,
             dispatcher=dispatcher,
         )
-    except (InvalidCPFError, InvalidInquiryNumberError) as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except InvalidCPFError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="invalid_cpf"
+        ) from exc
+    except InvalidInquiryNumberError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="invalid_inquiry_number"
+        ) from exc
     except RateLimitExceeded as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=str(exc),
+            detail="rate_limit_exceeded",
         ) from exc
 
     return SearchAcceptedResponse(

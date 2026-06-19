@@ -31,7 +31,7 @@ Conceitos centrais do fluxo investigativo e controle de acesso.
 - `status`: Estado atual do ciclo de vida do inquérito (ex: `OPEN`, `SUSPENDED`, `CLOSED`, `ARCHIVED`).
 - `minimization_profile`: Perfil de minimização de dados aplicado às coletas (relacionado ao rigor e conformidade com a LGPD).
 - `responsible_agent_id`: Chave estrangeira (FK) apontando para o usuário/agente legalmente responsável pela investigação (`users.id`).
-- `inquiry_number`: Número formal e real do inquérito policial (ex: número do processo no tribunal).
+- `inquiry_number`: Número formal e real do inquérito policial, no padrão PCDF `NNNN/AAAA` (ex.: `1234/2026`).
 - `requesting_authority`: Nome/cargo da autoridade (ex: juiz, delegado) que solicitou a abertura da investigação.
 - `deadline`: Data estipulada para o prazo legal ou expiração do inquérito.
 - `classification`: Nível de sigilo da investigação.

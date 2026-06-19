@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { login } from '../../api/auth';
-import { ApiError } from '../../api/errors';
+import { getLoginErrorMessage } from '../../api/error-messages';
 import {
   Alert,
   Button,
@@ -14,19 +14,6 @@ import { useSession } from '../use-session';
 import brasaoPCDF from '../../design-system/assets/20-brasao_PCDF.png';
 import { PasswordToggleIcon } from '../../design-system/components/PasswordToggleIcon';
 import './auth-pages.css';
-
-function mapLoginError(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.status === 423) {
-      return 'Conta bloqueada após 5 tentativas. Aguarde 15 minutos e tente novamente.';
-    }
-    if (error.status === 401) {
-      return 'Credenciais inválidas. Verifique seu e-mail e senha.';
-    }
-    return error.message;
-  }
-  return 'Falha inesperada ao tentar autenticar. Tente novamente.';
-}
 
 interface RedirectFromState {
   from?: { pathname: string; search?: string };
@@ -72,7 +59,7 @@ export function LoginPage() {
       // to reach (set by ``ProtectedRoute``); fall back to the dashboard.
       navigate(readRedirectTarget(location.state), { replace: true });
     } catch (err) {
-      setErrorMessage(mapLoginError(err));
+      setErrorMessage(getLoginErrorMessage(err));
     } finally {
       setSubmitting(false);
     }

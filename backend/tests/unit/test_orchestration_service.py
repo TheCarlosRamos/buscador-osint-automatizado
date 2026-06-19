@@ -20,7 +20,7 @@ from src.orchestration.rate_limiter import (
 from src.orchestration.service import get_search_results, start_search
 
 _VALID_CPF = "11144477735"
-_VALID_INQUIRY = "0001-2026.0001.12345.0001"
+_VALID_INQUIRY = "1234/2026"
 
 
 @pytest.fixture

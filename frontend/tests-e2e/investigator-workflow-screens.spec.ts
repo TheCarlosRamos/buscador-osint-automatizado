@@ -34,7 +34,7 @@ async function loginAs(page: Page, email: string): Promise<void> {
  */
 
 const ADMIN_EMAIL = 'admin@pcdf.example.com';
-const VALID_INQUIRY = '0001-2026.0001.12345.0001';
+const VALID_INQUIRY = '1201/2026';
 
 test.describe('Investigator workflow — deliverable screenshots', () => {
   test('new-search form — empty state', async ({ page }) => {

@@ -33,10 +33,10 @@ test.describe('Inquéritos list', () => {
 
     await expect(page.getByRole('heading', { name: 'Inquéritos' })).toBeVisible();
     // All four mock inquiries surface for the administrator.
-    await expect(page.getByText('0001-2026.0001.12345.0001')).toBeVisible();
-    await expect(page.getByText('0001-2026.0001.12346.0001')).toBeVisible();
-    await expect(page.getByText('0002-2025.0001.99999.0001')).toBeVisible();
-    await expect(page.getByText('0003-2026.0001.55555.0001')).toBeVisible();
+    await expect(page.getByText('1201/2026')).toBeVisible();
+    await expect(page.getByText('1202/2026')).toBeVisible();
+    await expect(page.getByText('0902/2025')).toBeVisible();
+    await expect(page.getByText('0303/2026')).toBeVisible();
     await expect(
       page.getByText(/Mostrando 4 de 4 inquéritos/),
     ).toBeVisible();
@@ -48,14 +48,14 @@ test.describe('Inquéritos list', () => {
 
   test('renders the catalog filtered by status=open', async ({ page }) => {
     await loginAndGoTo(page, ADMIN_EMAIL, '/inquiries');
-    await expect(page.getByText('0001-2026.0001.12345.0001')).toBeVisible();
+    await expect(page.getByText('1201/2026')).toBeVisible();
 
     await page.getByLabel('Status').selectOption('open');
     await page.getByRole('button', { name: 'Aplicar filtros' }).click();
 
     // ALPHA + the implicit-create row are open, BRAVO closed, DELTA suspended → 2 visible.
-    await expect(page.getByText('0001-2026.0001.12345.0001')).toBeVisible();
-    await expect(page.getByText('0001-2026.0001.12346.0001')).toBeVisible();
+    await expect(page.getByText('1201/2026')).toBeVisible();
+    await expect(page.getByText('1202/2026')).toBeVisible();
     await expect(
       page.getByText(/Mostrando 2 de 2 inquéritos/),
     ).toBeVisible();
@@ -68,7 +68,7 @@ test.describe('Inquéritos list', () => {
 
   test('renders the no-results-for-filters empty state', async ({ page }) => {
     await loginAndGoTo(page, ADMIN_EMAIL, '/inquiries');
-    await expect(page.getByText('0001-2026.0001.12345.0001')).toBeVisible();
+    await expect(page.getByText('1201/2026')).toBeVisible();
 
     await page.getByLabel('Número do inquérito').fill('___NO_MATCH_INQ___');
     await page.getByRole('button', { name: 'Aplicar filtros' }).click();
@@ -89,11 +89,11 @@ test.describe('Inquéritos list', () => {
 
     // Investigator (id=2) is linked to inquiry 5001 + 5002 in the mock
     // catalogue (linkedSearchCreatorIds=[2]).
-    await expect(page.getByText('0001-2026.0001.12345.0001')).toBeVisible();
-    await expect(page.getByText('0001-2026.0001.12346.0001')).toBeVisible();
+    await expect(page.getByText('1201/2026')).toBeVisible();
+    await expect(page.getByText('1202/2026')).toBeVisible();
     // The other rows (Supervisor's 5003 + Admin's 5004) are absent.
-    await expect(page.getByText('0002-2025.0001.99999.0001')).toHaveCount(0);
-    await expect(page.getByText('0003-2026.0001.55555.0001')).toHaveCount(0);
+    await expect(page.getByText('0902/2025')).toHaveCount(0);
+    await expect(page.getByText('0303/2026')).toHaveCount(0);
     await expect(
       page.getByText(/Mostrando 2 de 2 inquéritos/),
     ).toBeVisible();
@@ -112,7 +112,7 @@ test.describe('Inquéritos list', () => {
     // Mock-mode supervisor sees the full catalogue (the real backend
     // applies team scope; the mock takes the same simplification as
     // ``searches-screens.spec.ts``).
-    await expect(page.getByText('0001-2026.0001.12345.0001')).toBeVisible();
+    await expect(page.getByText('1201/2026')).toBeVisible();
     await expect(
       page.getByText(/Mostrando 4 de 4 inquéritos/),
     ).toBeVisible();

@@ -12,7 +12,7 @@ vi.mock('../../api/inquiries', () => ({
 
 import { SearchForm } from './SearchForm';
 
-const VALID_INQUIRY = '0001-2026.0001.12345.0001';
+const VALID_INQUIRY = '1234/2026';
 const VALID_CPF = '111.444.777-35';
 
 describe('SearchForm', () => {
@@ -30,7 +30,7 @@ describe('SearchForm', () => {
   it('closes the inquiry suggestions dropdown on Escape (#330)', async () => {
     const user = userEvent.setup();
     listInquiriesMock.mockResolvedValue({
-      items: [{ code: '0001-2026.0001.12345.0001' }],
+      items: [{ code: '1234/2026' }],
       total: 1,
       page: 1,
       pageSize: 50,
@@ -43,13 +43,13 @@ describe('SearchForm', () => {
     });
     await user.click(trigger);
     expect(
-      screen.getByRole('button', { name: '0001-2026.0001.12345.0001' }),
+      screen.getByRole('button', { name: '1234/2026' }),
     ).toBeInTheDocument();
 
     await user.keyboard('{Escape}');
     await waitFor(() => {
       expect(
-        screen.queryByRole('button', { name: '0001-2026.0001.12345.0001' }),
+        screen.queryByRole('button', { name: '1234/2026' }),
       ).not.toBeInTheDocument();
     });
   });
@@ -99,7 +99,7 @@ describe('SearchForm', () => {
     await user.type(inquiry, '12345');
     await user.tab();
     expect(
-      screen.getByText(/Formato esperado: XXXX-YYYY/i),
+      screen.getByText(/Formato esperado: NNNN\/AAAA/i),
     ).toBeInTheDocument();
   });
 

@@ -98,7 +98,7 @@ describe('LoginPage', () => {
         endpoint: '/auth/login',
         method: 'POST',
         retryable: false,
-        details: null,
+        details: { detail: 'account_locked' },
       }),
     );
 
@@ -108,9 +108,55 @@ describe('LoginPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Entrar' }));
 
     expect(
-      await screen.findByText(/Conta bloqueada após 5 tentativas/i),
+      await screen.findByText(/Conta bloqueada após várias tentativas/i),
     ).toBeInTheDocument();
     expect(screen.queryByText('dashboard placeholder')).not.toBeInTheDocument();
+  });
+
+  it('maps the account_disabled code to a dedicated message (#374)', async () => {
+    loginMock.mockRejectedValue(
+      new ApiError({
+        message: '403',
+        status: 403,
+        code: 'HTTP_403',
+        endpoint: '/auth/login',
+        method: 'POST',
+        retryable: false,
+        details: { detail: 'account_disabled' },
+      }),
+    );
+
+    renderLogin();
+    await userEvent.type(screen.getByLabelText('E-mail'), 'a@b.com');
+    await userEvent.type(screen.getByLabelText('Senha'), 'x');
+    await userEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    expect(
+      await screen.findByText(/Sua conta está desativada/i),
+    ).toBeInTheDocument();
+  });
+
+  it('shows an offline message when the request never reached the server (#374)', async () => {
+    loginMock.mockRejectedValue(
+      new ApiError({
+        message: 'Network Error',
+        status: null,
+        code: 'NETWORK_ERROR',
+        endpoint: '/auth/login',
+        method: 'POST',
+        retryable: true,
+        details: 'Network Error',
+      }),
+    );
+
+    renderLogin();
+    await userEvent.type(screen.getByLabelText('E-mail'), 'a@b.com');
+    await userEvent.type(screen.getByLabelText('Senha'), 'x');
+    await userEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    expect(
+      await screen.findByText(/Sem conexão com o servidor/i),
+    ).toBeInTheDocument();
   });
 
   it('shows the invalid-credentials message on 401', async () => {

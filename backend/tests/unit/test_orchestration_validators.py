@@ -67,10 +67,24 @@ class TestValidateCpf:
 
 @pytest.mark.unit
 class TestValidateInquiryNumber:
-    _GOOD = "0001-2026.0001.12345.0001"
+    # Canonical PCDF format (#376): four-digit sequence / four-digit year.
+    _GOOD = "1234/2026"
+    # Legacy CNJ-like format, still accepted for backward compatibility.
+    _GOOD_LEGACY = "0001-2026.0001.12345.0001"
 
     def test_valid_inquiry_number_returns_unchanged(self):
         assert validate_inquiry_number(self._GOOD) == self._GOOD
+
+    def test_accepts_legacy_long_format(self):
+        assert validate_inquiry_number(self._GOOD_LEGACY) == self._GOOD_LEGACY
+
+    def test_rejects_two_digit_year(self):
+        with pytest.raises(InvalidInquiryNumberError):
+            validate_inquiry_number("1234/26")
+
+    def test_rejects_wrong_sequence_length(self):
+        with pytest.raises(InvalidInquiryNumberError):
+            validate_inquiry_number("123/2026")
 
     def test_rejects_missing_segments(self):
         with pytest.raises(InvalidInquiryNumberError):
