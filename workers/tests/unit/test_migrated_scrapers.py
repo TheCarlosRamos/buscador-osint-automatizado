@@ -90,7 +90,7 @@ def _import_all_plugins():
         ("wikipedia", "INVESTIGATOR", False, False),
         ("dou", "SUPERVISOR", False, False),
         ("dodf", "SUPERVISOR", False, False),
-        ("jusbrasil", "SUPERVISOR", False, False),
+        ("jusbrasil", "INVESTIGATOR", False, False),
         ("linkedin", "INVESTIGATOR", False, False),
         ("kwai", "INVESTIGATOR", False, False),
         # Targets that block Tor + datacenter ASNs — gated on #198 + the

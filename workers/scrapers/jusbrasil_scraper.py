@@ -27,7 +27,7 @@ _SELECTORS = (
 )
 
 
-@scraper_plugin(name="jusbrasil", supports=["NAME", "CPF"], requires_role="SUPERVISOR")
+@scraper_plugin(name="jusbrasil", supports=["NAME", "CPF"], requires_role="INVESTIGATOR")
 class JusbrasilScraper(BaseScraper):
     def search(self, intent: dict[str, Any]) -> list[dict[str, Any]]:
         value = str(intent.get("value", "")).strip()
