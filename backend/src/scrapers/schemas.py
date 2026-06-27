@@ -44,6 +44,14 @@ class ScraperHealthItemResponse(BaseModel):
             "Total scrape attempts recorded. Used by the frontend to show progress toward the UNKNOWN→ACTIVE threshold."
         ),
     )
+    proxy_required: bool = Field(
+        default=False,
+        description=(
+            "Whether this source needs a residential egress proxy (``Source.requires_residential_proxy``). "
+            "When true and the envelope's ``proxy_pool_configured`` is false, the source silently returns "
+            "no results in production — the dashboard renders a 'Sem proxy' warning chip (#400)."
+        ),
+    )
 
 
 class ScraperHealthListResponse(BaseModel):

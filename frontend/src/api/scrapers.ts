@@ -27,6 +27,7 @@ interface BackendItem {
   last_check_at: string | null;
   last_failure_reason: string | null;
   total_attempts: number;
+  proxy_required?: boolean;
 }
 
 interface BackendEnvelope {
@@ -44,6 +45,7 @@ function mapItem(item: BackendItem): ScraperHealthItem {
     lastCheckAt: item.last_check_at,
     lastFailureReason: item.last_failure_reason,
     totalAttempts: item.total_attempts ?? 0,
+    proxyRequired: item.proxy_required ?? false,
   };
 }
 

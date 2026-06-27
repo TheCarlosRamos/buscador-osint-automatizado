@@ -340,6 +340,12 @@ export interface ScraperHealthItem {
   lastCheckAt: string | null;
   lastFailureReason: string | null;
   totalAttempts: number;
+  /**
+   * #400 — whether this source needs a residential egress proxy. When true
+   * and ``proxyPoolConfigured`` (below) is false, the source silently returns
+   * nothing in production; the dashboard renders a "Sem proxy" warning chip.
+   */
+  proxyRequired: boolean;
 }
 
 export interface ScraperHealthListResponse {

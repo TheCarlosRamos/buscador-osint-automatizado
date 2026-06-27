@@ -208,6 +208,11 @@ export function ScrapersHealthPage() {
             <ScraperHealthCard
               key={item.name}
               item={item}
+              // #400: a source needing a residential proxy returns nothing
+              // when none is configured. Flag it only when the backend
+              // explicitly reports the pool is absent (proxyConfigured===false),
+              // not when the flag is merely unknown (mock/older backend).
+              proxyMissing={item.proxyRequired && proxyConfigured === false}
               onShowHistory={() => setHistoryFor(item.name)}
             />
           ))}
@@ -224,16 +229,34 @@ export function ScrapersHealthPage() {
   );
 }
 
+const NO_PROXY_TOOLTIP =
+  'Este scraper requer proxy residencial. Configure PROXY_POOL_URLS para ativá-lo.';
+
 interface ScraperHealthCardProps {
   item: ScraperHealthItem;
+  proxyMissing: boolean;
   onShowHistory: () => void;
 }
 
-function ScraperHealthCard({ item, onShowHistory }: ScraperHealthCardProps) {
+function ScraperHealthCard({
+  item,
+  proxyMissing,
+  onShowHistory,
+}: ScraperHealthCardProps) {
   return (
     <article className={cardAccentClass(item.status)} role="listitem">
       <header className="scrapers-card__head">
-        <h2 className="scrapers-card__title">{item.name}</h2>
+        <div className="scrapers-card__heading">
+          <h2 className="scrapers-card__title">{item.name}</h2>
+          {proxyMissing ? (
+            <span
+              className="scrapers-chip scrapers-chip--no-proxy"
+              title={NO_PROXY_TOOLTIP}
+            >
+              ⚠ Sem proxy
+            </span>
+          ) : null}
+        </div>
         <span className={statusBadgeClass(item.status)}>
           {statusLabel(item)}
         </span>

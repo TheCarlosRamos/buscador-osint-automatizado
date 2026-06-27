@@ -85,6 +85,11 @@ def list_scraper_health(db: Session) -> list[dict[str, Any]]:
             "last_check_at": row.last_check_at,
             "last_failure_reason": row.last_failure_reason,
             "total_attempts": row.total_attempts or 0,
+            # #400: surfaced so the dashboard can flag sources that depend on a
+            # residential proxy. Combined with the envelope's
+            # ``proxy_pool_configured`` flag, the frontend warns when such a
+            # source is silently returning nothing for lack of a proxy.
+            "proxy_required": bool(row.requires_residential_proxy),
         }
         for row in rows
     ]

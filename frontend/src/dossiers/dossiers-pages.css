@@ -1016,6 +1016,13 @@
   margin-bottom: var(--space-3);
 }
 
+.scrapers-card__heading {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .scrapers-card__title {
   color: var(--color-text-primary);
   font-family: var(--font-mono);
@@ -1023,6 +1030,25 @@
   letter-spacing: 0.02em;
   margin: 0;
   word-break: break-all;
+}
+
+/* #400 — amber warning chip for sources that need a residential proxy
+   while none is configured (PROXY_POOL_URLS empty). Signals that the
+   absence of results is a missing-proxy issue, not a scraper bug. */
+.scrapers-chip {
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.scrapers-chip--no-proxy {
+  background-color: #fef3c7;
+  border: 1px solid #d97706;
+  color: #92400e;
+  cursor: help;
 }
 
 .scrapers-card__metrics {

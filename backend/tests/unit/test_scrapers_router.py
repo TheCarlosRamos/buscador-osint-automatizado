@@ -194,6 +194,36 @@ class TestListScraperHealth:
         assert legacy["avg_latency_ms"] is None
         assert legacy["last_failure_reason"] is None
 
+    def test_proxy_required_flag_surfaces_per_source(self, app_client):
+        # #400: the snapshot must carry ``proxy_required`` per source so the
+        # dashboard can flag scrapers that silently return nothing when no
+        # residential proxy is configured.
+        client, SessionLocal, _ = app_client
+        client.set_current_user("administrator")
+
+        s = SessionLocal()
+        try:
+            s.add(
+                Source(
+                    name="linkedin",
+                    type="social",
+                    health_status="UNKNOWN",
+                    requires_residential_proxy=True,
+                )
+            )
+            s.commit()
+        finally:
+            s.close()
+
+        response = client.get("/api/scrapers/health")
+        assert response.status_code == 200
+        by_name = {item["name"]: item for item in response.json()["items"]}
+
+        # Proxy-dependent source flagged true.
+        assert by_name["linkedin"]["proxy_required"] is True
+        # Public-registry sources default to false.
+        assert by_name["cnpj-public-registry"]["proxy_required"] is False
+
     def test_investigator_gets_403_and_writes_access_denied_audit_row(self, app_client):
         client, SessionLocal, _ = app_client
         client.set_current_user("investigator")

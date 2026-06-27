@@ -32,6 +32,7 @@ function makeItem(overrides: Partial<ScraperHealthItem> = {}): ScraperHealthItem
     lastCheckAt: '2026-04-28T14:25:00Z',
     lastFailureReason: null,
     totalAttempts: 10,
+    proxyRequired: false,
     ...overrides,
   };
 }
@@ -98,6 +99,48 @@ describe('ScrapersHealthPage', () => {
 
     await screen.findByText('cnpj-public-registry');
     expect(screen.queryByText(/Anonimização de egresso/i)).not.toBeInTheDocument();
+  });
+
+  it('shows a "Sem proxy" chip on proxy-dependent sources when no pool is configured (#400)', async () => {
+    vi.mocked(listScraperHealth).mockResolvedValueOnce({
+      items: [
+        makeItem({ name: 'linkedin', proxyRequired: true }),
+        makeItem({ name: 'cnpj-public-registry', proxyRequired: false }),
+      ],
+      anonymityRequired: false,
+      proxyPoolConfigured: false,
+    });
+
+    renderPage();
+
+    const linkedinCard = (
+      await screen.findByText('linkedin')
+    ).closest('article')!;
+    const chip = within(linkedinCard).getByText('⚠ Sem proxy');
+    expect(chip).toBeInTheDocument();
+    expect(chip).toHaveAttribute(
+      'title',
+      'Este scraper requer proxy residencial. Configure PROXY_POOL_URLS para ativá-lo.',
+    );
+
+    // A source that does not require a proxy gets no chip.
+    const cnpjCard = screen
+      .getByText('cnpj-public-registry')
+      .closest('article')!;
+    expect(within(cnpjCard).queryByText('⚠ Sem proxy')).not.toBeInTheDocument();
+  });
+
+  it('does not show the "Sem proxy" chip when a proxy pool is configured (#400)', async () => {
+    vi.mocked(listScraperHealth).mockResolvedValueOnce({
+      items: [makeItem({ name: 'linkedin', proxyRequired: true })],
+      anonymityRequired: true,
+      proxyPoolConfigured: true,
+    });
+
+    renderPage();
+
+    await screen.findByText('linkedin');
+    expect(screen.queryByText('⚠ Sem proxy')).not.toBeInTheDocument();
   });
 
   it('renders one card per source colour-coded by status', async () => {
