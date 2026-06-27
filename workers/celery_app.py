@@ -61,21 +61,33 @@ def _bootstrap_plugins(**_: object) -> None:
     1. ``discover_plugins()`` walks ``workers.scrapers`` so every
        ``@scraper_plugin`` decorator fires (full registry, including
        residential-only plugins — keeps tests + future env flips simple).
-    2. For each plugin returned by ``list_active_plugins()`` (filters out
-       ``requires_residential_proxy=True`` plugins until
-       ``RESIDENTIAL_PROXY_ENABLED=true`` — see #198), POST to
-       ``/api/internal/sources/{name}`` so a corresponding ``Source`` row
-       exists. Idempotent — existing rows are no-ops.
+    2. For each plugin returned by ``list_registrable_plugins()`` (every
+       plugin except a disabled stub — residential-only plugins included),
+       POST to ``/api/internal/sources/{name}`` so the ``Source`` row
+       carries the plugin's current metadata. Idempotent; updates existing
+       rows without touching ``is_active``.
+
+    Residential-only plugins are registered even when
+    ``RESIDENTIAL_PROXY_ENABLED`` is off (unlike ``list_active_plugins``):
+    their ``requires_residential_proxy=True`` flag must reach the DB so the
+    orchestration fan-out filters them in SQL and the #400 dashboard chip
+    surfaces them — otherwise they keep a stale ``False`` row, get
+    dispatched, and fail silently against a login/Cloudflare wall.
 
     Registration is best-effort: if the backend is unreachable on cold
     start, the worker still serves tasks and registration is retried on
     the next boot.
     """
-    from workers.shared.registry import discover_plugins, list_active_plugins  # noqa: PLC0415
+    from workers.shared.registry import (  # noqa: PLC0415
+        discover_plugins,
+        list_active_plugins,
+        list_registrable_plugins,
+    )
     from workers.shared.telemetry_client import ensure_source_registered  # noqa: PLC0415
 
     plugins = discover_plugins()
     active = list_active_plugins()
+    registrable = list_registrable_plugins()
     skipped = sorted(set(plugins) - set(active))
     logger.info(
         "workers_boot",
@@ -85,11 +97,13 @@ def _bootstrap_plugins(**_: object) -> None:
         skipped_residential_only=skipped,
     )
 
-    for name in sorted(active):
-        cls = active[name]
+    for name in sorted(registrable):
+        cls = registrable[name]
         # Mirror the plugin's ``@scraper_plugin`` class metadata onto
         # the backend's ``Source`` row (#197) so the orchestration
-        # fan-out can filter sources in pure SQL.
+        # fan-out can filter sources in pure SQL — including the
+        # ``requires_residential_proxy`` gate for plugins that are skipped
+        # from active dispatch this boot (#384/#400).
         ensure_source_registered(
             source_name=name,
             supports=list(cls.supports),

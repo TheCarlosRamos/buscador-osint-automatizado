@@ -154,7 +154,19 @@ def _extract_employer(person: dict[str, Any]) -> str:
     return ""
 
 
-@scraper_plugin(name="linkedin", supports=["NAME"], requires_role="INVESTIGATOR")
+# LinkedIn fingerprints and blocks datacenter ASNs (challenge/login wall), so a
+# residential egress is mandatory — without it every request returns a
+# login/challenge page and the scraper yields nothing. ``requires_residential_proxy``
+# gates the plugin out of orchestration when no pool is configured (#384/#400),
+# instead of dispatching it to fail silently. Slim (``needs_browser=False``): the
+# public profile endpoints are fetched over HTTP via the residential ProxyClient,
+# no headed browser required.
+@scraper_plugin(
+    name="linkedin",
+    supports=["NAME"],
+    requires_role="INVESTIGATOR",
+    requires_residential_proxy=True,
+)
 class LinkedInScraper(BaseScraper):
     BASE_URL = "https://www.linkedin.com/in/{username}"
 

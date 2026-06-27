@@ -11,6 +11,7 @@ from workers.shared.registry import (
     get_plugin,
     list_active_plugins,
     list_plugins,
+    list_registrable_plugins,
     scraper_plugin,
     select_for_query,
 )
@@ -176,3 +177,23 @@ class TestResidentialProxyFilter:
         _make_plugin("tor-blocked", supports=["NAME"], requires_residential_proxy=True)
 
         assert set(list_active_plugins()) == {"tor-ok"}
+
+    def test_registrable_includes_residential_even_when_disabled(self, monkeypatch):
+        # #384/#400: residential-only plugins must still be registered so the
+        # backend Source row learns ``requires_residential_proxy=True`` and the
+        # orchestration fan-out can filter them — unlike ``list_active_plugins``.
+        monkeypatch.delenv("RESIDENTIAL_PROXY_ENABLED", raising=False)
+        _make_plugin("tor-ok", supports=["NAME"])
+        _make_plugin("tor-blocked", supports=["NAME"], requires_residential_proxy=True)
+
+        assert set(list_active_plugins()) == {"tor-ok"}
+        assert set(list_registrable_plugins()) == {"tor-ok", "tor-blocked"}
+
+    def test_registrable_excludes_stub_when_disabled(self, monkeypatch):
+        monkeypatch.delenv("ENABLE_STUB_SCRAPER", raising=False)
+        _make_plugin("stub", supports=["NAME"])
+        _make_plugin("tor-blocked", supports=["NAME"], requires_residential_proxy=True)
+
+        # Stub stays out (would otherwise create an active stub Source row);
+        # the residential plugin is still registrable.
+        assert set(list_registrable_plugins()) == {"tor-blocked"}

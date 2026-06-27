@@ -115,9 +115,13 @@ def _import_all_plugins():
         ("wikipedia", "INVESTIGATOR", False, False),
         ("dou", "SUPERVISOR", False, False),
         ("dodf", "SUPERVISOR", False, False),
-        ("jusbrasil", "INVESTIGATOR", False, False),
-        ("linkedin", "INVESTIGATOR", False, False),
         ("kwai", "INVESTIGATOR", False, False),
+        # Slim sources that still need a residential egress — LinkedIn (login
+        # wall) and Jusbrasil (Cloudflare) block datacenter ASNs, so they are
+        # gated on ``RESIDENTIAL_PROXY_ENABLED`` (#384/#400) even though they
+        # run over HTTP (``needs_browser=False``), not the headed browser.
+        ("jusbrasil", "INVESTIGATOR", False, True),
+        ("linkedin", "INVESTIGATOR", False, True),
         # Targets that block Tor + datacenter ASNs — gated on #198 + the
         # ``RESIDENTIAL_PROXY_ENABLED`` flag. ``needs_browser=True`` so the
         # orchestration layer routes them to the ``scrapers-headed`` queue

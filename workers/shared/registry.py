@@ -170,6 +170,27 @@ def list_active_plugins() -> dict[str, type[BaseScraper]]:
     }
 
 
+def list_registrable_plugins() -> dict[str, type[BaseScraper]]:
+    """Plugins whose ``Source``-row metadata should be synced on every boot.
+
+    Superset of :func:`list_active_plugins`: it keeps residential-only
+    plugins (Google + the social set + LinkedIn/Jusbrasil) **even when
+    ``RESIDENTIAL_PROXY_ENABLED`` is off**, so their
+    ``requires_residential_proxy=True`` flag still reaches the ``Source``
+    row. Without this the orchestration fan-out reads a stale
+    ``requires_residential_proxy=False`` row and dispatches a plugin that
+    can only fail (login wall / Cloudflare / datacenter block) — and the
+    #400 "Sem proxy" dashboard chip never lights up. Registration is
+    update-only for existing rows (``is_active`` is never touched), so a
+    de-activated source stays de-activated.
+
+    The stub is still excluded unless ``ENABLE_STUB_SCRAPER`` so a worker
+    boot never silently creates an active stub ``Source`` row.
+    """
+    stub_ok = _stub_scraper_enabled()
+    return {name: cls for name, cls in _REGISTRY.items() if stub_ok or name != "stub"}
+
+
 def _reset_for_tests() -> None:
     """Wipe the registry. Tests only — never call from production code.
 

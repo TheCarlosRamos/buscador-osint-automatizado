@@ -27,7 +27,18 @@ _SELECTORS = (
 )
 
 
-@scraper_plugin(name="jusbrasil", supports=["NAME", "CPF"], requires_role="INVESTIGATOR")
+# Jusbrasil sits behind Cloudflare, which blocks/challenges datacenter ASNs, so a
+# residential egress is required — direct requests return a challenge page and the
+# scraper yields nothing. ``requires_residential_proxy`` gates it out of
+# orchestration when no pool is configured (#384/#400) rather than dispatching it
+# to fail silently. Slim (``needs_browser=False``): fetched over HTTP via the
+# residential ProxyClient.
+@scraper_plugin(
+    name="jusbrasil",
+    supports=["NAME", "CPF"],
+    requires_role="INVESTIGATOR",
+    requires_residential_proxy=True,
+)
 class JusbrasilScraper(BaseScraper):
     def search(self, intent: dict[str, Any]) -> list[dict[str, Any]]:
         value = str(intent.get("value", "")).strip()
