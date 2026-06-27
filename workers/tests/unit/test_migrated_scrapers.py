@@ -51,6 +51,20 @@ def _dou_consulta_html(items: list[dict]) -> str:
     )
 
 
+def _dodf_listar_json(materias: list[dict]) -> str:
+    """Build the JSON the DODF ``materia/listar`` XHR endpoint returns."""
+    return json.dumps(
+        {
+            "type": "success",
+            "result": True,
+            "listaMaterias": materias,
+            "totalMaterias": len(materias),
+            "totalPaginas": 1,
+            "pagina": 1,
+        }
+    )
+
+
 def _http_client(*responses, render: object = None) -> MagicMock:
     """Build a stub HTTP client.
 
@@ -165,11 +179,16 @@ def test_wikipedia_accepts_person_primary_subject():
         }
     )
     person_html = """<html><head><title>Maria da Silva - Wikipédia</title></head><body>"""
-    person_html += "<h1 id=\"firstHeading\">Maria da Silva</h1>"
-    person_html += "<div class=\"mw-parser-output\"><p>Maria da Silva é uma política brasileira.</p></div>"
-    person_html += "<table class=\"infobox vcard\"></table></body></html>"
+    person_html += '<h1 id="firstHeading">Maria da Silva</h1>'
+    person_html += '<div class="mw-parser-output"><p>Maria da Silva é uma política brasileira.</p></div>'
+    person_html += '<table class="infobox vcard"></table></body></html>'
 
-    instance = cls(http_client=_http_client(_make_response(text=api_payload), _make_response(text=person_html, headers={"content-type": "text/html; charset=UTF-8"})))
+    instance = cls(
+        http_client=_http_client(
+            _make_response(text=api_payload),
+            _make_response(text=person_html, headers={"content-type": "text/html; charset=UTF-8"}),
+        )
+    )
     results = instance.search({"type": "NAME", "value": "Maria da Silva"})
 
     assert len(results) == 1
@@ -184,18 +203,31 @@ def test_wikipedia_rejects_secondary_mention_pages():
         {
             "query": {
                 "search": [
-                    {"title": "Lista de Políticos Brasileiros", "pageid": 2, "snippet": "<b>Maria</b> da Silva foi mencionada como ex-ministra", "timestamp": ""},
+                    {
+                        "title": "Lista de Políticos Brasileiros",
+                        "pageid": 2,
+                        "snippet": "<b>Maria</b> da Silva foi mencionada como ex-ministra",
+                        "timestamp": "",
+                    },
                 ],
                 "searchinfo": {"totalhits": 1},
             }
         }
     )
-    secondary_html = """<html><head><title>Lista de Políticos Brasileiros - Wikipédia</title></head><body>"""
-    secondary_html += "<h1 id=\"firstHeading\">Lista de Políticos Brasileiros</h1>"
-    secondary_html += "<div class=\"mw-parser-output\"><p>Esta página lista políticos brasileiros notáveis.</p>"
-    secondary_html += "<p>Maria da Silva aparece como uma menção secundária na lista de ex-ministros.</p></div></body></html>"
+    secondary_html = (
+        "<html><head><title>Lista de Políticos Brasileiros - Wikipédia</title></head><body>"
+        '<h1 id="firstHeading">Lista de Políticos Brasileiros</h1>'
+        '<div class="mw-parser-output"><p>Esta página lista políticos brasileiros notáveis.</p>'
+        "<p>Maria da Silva aparece como uma menção secundária na lista de ex-ministros.</p>"
+        "</div></body></html>"
+    )
 
-    instance = cls(http_client=_http_client(_make_response(text=api_payload), _make_response(text=secondary_html, headers={"content-type": "text/html; charset=UTF-8"})))
+    instance = cls(
+        http_client=_http_client(
+            _make_response(text=api_payload),
+            _make_response(text=secondary_html, headers={"content-type": "text/html; charset=UTF-8"}),
+        )
+    )
     results = instance.search({"type": "NAME", "value": "Maria da Silva"})
 
     assert results == []
@@ -226,19 +258,150 @@ def test_dodf_returns_empty_when_real_search_empty():
 
 @pytest.mark.unit
 def test_dodf_returns_validated_real_results():
-    """When the portal serves a real matéria link, it is returned with a valid URL."""
+    """A matéria from the listar XHR endpoint becomes a canonical visualizar URL (#381)."""
     pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
     _import_all_plugins()
     cls = get_plugin("dodf")
-    html = (
-        '<html><body><a href="/dodf/materia/12345-portaria-sobre-maria">Portaria sobre Maria da Silva</a></body></html>'
+    body = _dodf_listar_json(
+        [
+            {
+                "co_materia": 608408,
+                "slug": "portaria-n-39-sobre-maria-da-silva",
+                "ds_titulo": "PORTARIA N 39 SOBRE MARIA DA SILVA",
+                "tx_resumo": "Nomeação de Maria da Silva.",
+            }
+        ]
     )
-    instance = cls(http_client=_http_client(_make_response(text=html)))
-    results = instance.search({"type": "NAME", "value": "Maria"})
+    instance = cls(http_client=_http_client(_make_response(text=body)))
+    results = instance.search({"type": "NAME", "value": "Maria da Silva"})
 
     assert len(results) == 1
-    assert results[0]["source_url"] == "https://www.dodf.df.gov.br/dodf/materia/12345-portaria-sobre-maria"
-    assert all(is_valid_public_url(r["source_url"]) for r in results)
+    url = results[0]["source_url"]
+    assert url.startswith("https://www.dodf.df.gov.br/dodf/materia/visualizar?")
+    assert "co_data=608408" in url
+    assert "p=portaria-n-39-sobre-maria-da-silva" in url
+    # Points at a specific matéria — never the homepage or the search page.
+    assert "/materia/busca" not in url
+    assert is_valid_public_url(url)
+
+
+@pytest.mark.unit
+def test_dodf_matches_partial_name_variant_and_rejects_list_soup():
+    """``contexto`` recall + relevance filter: a name variant matches, scattered
+    tokens across different people in a list do not (#381)."""
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dodf")
+    body = _dodf_listar_json(
+        [
+            # Variant of the target: shares the given name + the most distinctive
+            # surname (Mauricio + Fernandes) though "Machado" is absent and
+            # "Gomes" is extra — a legitimate lead.
+            {
+                "co_materia": 142860,
+                "slug": "edital-n-9-pgdf",
+                "ds_titulo": "EDITAL Nº 9 - PGDF",
+                "tx_resumo": "10025180, <strong>Mauricio</strong> <strong>Fernandes</strong> Gomes Filho, 17.71",
+            },
+            # List soup: the query's tokens appear, but spread across different
+            # people — no single name carries given name + anchor surname.
+            {
+                "co_materia": 210505,
+                "slug": "entidade-mantenedora",
+                "ds_titulo": "ENTIDADE MANTENEDORA",
+                "tx_resumo": "Michele Machado Santos, Milton Nascimento Rocha Filho",
+            },
+        ]
+    )
+    instance = cls(http_client=_http_client(_make_response(text=body)))
+    results = instance.search({"type": "NAME", "value": "Mauricio Machado Fernandes Filho"})
+
+    assert len(results) == 1
+    assert "co_data=142860" in results[0]["source_url"]
+
+
+@pytest.mark.unit
+def test_dodf_returns_empty_on_no_materias():
+    """A well-formed response with zero matérias yields no fabricated results."""
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dodf")
+    instance = cls(http_client=_http_client(_make_response(text=_dodf_listar_json([]))))
+    results = instance.search({"type": "NAME", "value": "Maria"})
+    assert results == []
+
+
+@pytest.mark.unit
+def test_dodf_caps_results_at_five():
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dodf")
+    body = _dodf_listar_json(
+        [
+            {
+                "co_materia": 600000 + idx,
+                "slug": f"portaria-maria-{idx}",
+                "ds_titulo": f"PORTARIA {idx}",
+                "tx_resumo": "Maria da Silva.",
+            }
+            for idx in range(8)
+        ]
+    )
+    instance = cls(http_client=_http_client(_make_response(text=body)))
+    results = instance.search({"type": "NAME", "value": "Maria"})
+    assert len(results) == 5
+
+
+@pytest.mark.unit
+def test_dodf_cleans_corrupted_title_and_dedupes():
+    """Upstream U+FFFD garbage is stripped from titles; duplicate matérias collapse."""
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dodf")
+    body = _dodf_listar_json(
+        [
+            {
+                "co_materia": 608309,
+                "slug": "edital-de-convocacao-n-072026",
+                "ds_titulo": "EDITAL DE CONVOCA��O N� 07/2026",
+                "tx_resumo": "Convoca Maria.",
+            },
+            {
+                "co_materia": 608309,
+                "slug": "edital-de-convocacao-n-072026",
+                "ds_titulo": "EDITAL DE CONVOCA��O N� 07/2026",
+                "tx_resumo": "Convoca Maria.",
+            },
+        ]
+    )
+    instance = cls(http_client=_http_client(_make_response(text=body)))
+    results = instance.search({"type": "NAME", "value": "Maria"})
+
+    assert len(results) == 1  # duplicate co_materia/slug deduped
+    assert "�" not in results[0]["raw_payload"]["title"]
+
+
+@pytest.mark.smoke
+def test_dodf_live_listar_api_returns_materia_urls():
+    """Acceptance (#381): a term present in DODF yields canonical matéria URLs."""
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    from workers.scrapers.dodf_scraper import _VISUALIZAR_URL
+    from workers.shared.proxy_client import ProxyClient
+    from workers.shared.proxy_pool import ProxyPool
+
+    cls = get_plugin("dodf")
+    pool = ProxyPool(proxies=[], redis_client=None)
+    client = ProxyClient(pool, anonymity_required=False, min_delay_ms=0, max_delay_ms=0)
+    results = cls(http_client=client).search({"type": "NAME", "value": "Joao da Silva"})
+
+    assert results, "expected at least one DODF hit for 'Joao da Silva'"
+    assert len(results) <= 5
+    for row in results:
+        url = row["source_url"]
+        assert url.startswith(_VISUALIZAR_URL)
+        assert "/materia/busca" not in url
+        assert is_valid_public_url(url)
 
 
 @pytest.mark.unit

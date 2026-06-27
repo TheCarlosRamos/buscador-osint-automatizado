@@ -45,7 +45,9 @@ class WikipediaScraper(BaseScraper):
                                 media.append(
                                     {
                                         "filename": fname,
-                                        "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
+                                        "content_type": r.headers.get("content-type", "text/html")
+                                        .split(";")[0]
+                                        .strip(),
                                         "content_b64": base64.b64encode(r.content).decode("ascii"),
                                     }
                                 )
