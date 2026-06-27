@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import unicodedata
 from typing import Any
 
 from workers.shared.base_scraper import BaseScraper
@@ -36,6 +37,20 @@ class WikipediaScraper(BaseScraper):
                 try:
                     r = self.http_client.get(url)
                     if r.ok:
+                        if r.text.strip().startswith("<"):
+                            if self._is_person_primary_article(value, item.get("title", ""), r.text):
+                                fname = url.rstrip("/").split("/")[-1][:64] or "page"
+                                if "." not in fname:
+                                    fname += ".html"
+                                media.append(
+                                    {
+                                        "filename": fname,
+                                        "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
+                                        "content_b64": base64.b64encode(r.content).decode("ascii"),
+                                    }
+                                )
+                                results.append(make_result(intent, source=self.name, raw_payload=item, media=media))
+                            continue
                         fname = url.rstrip("/").split("/")[-1][:64] or "page"
                         if "." not in fname:
                             fname += ".html"
@@ -46,6 +61,8 @@ class WikipediaScraper(BaseScraper):
                                 "content_b64": base64.b64encode(r.content).decode("ascii"),
                             }
                         )
+                        results.append(make_result(intent, source=self.name, raw_payload=item, media=media))
+                        continue
                 except Exception:  # noqa: BLE001, S110
                     pass
             results.append(make_result(intent, source=self.name, raw_payload=item, media=media))
@@ -115,3 +132,63 @@ class WikipediaScraper(BaseScraper):
                 }
             )
         return results[:10]
+
+    def _normalize_text(self, value: str) -> str:
+        value = unicodedata.normalize("NFKD", value).casefold()
+        value = re.sub(r"[^\w\s]", " ", value)
+        return " ".join(value.split())
+
+    def _title_contains_query(self, title: str, query: str) -> bool:
+        title_norm = self._normalize_text(title)
+        query_norm = self._normalize_text(query)
+        return bool(title_norm and query_norm and query_norm in title_norm)
+
+    def _extract_first_paragraph(self, soup: object) -> str:
+        paragraph = soup.select_one("div.mw-parser-output > p")
+        if paragraph and paragraph.text.strip():
+            return paragraph.text.strip()
+        for p in soup.select("p"):
+            if p.text.strip():
+                return p.text.strip()
+        return ""
+
+    def _has_person_infobox(self, soup: object) -> bool:
+        return bool(soup.select_one("table.infobox") or soup.select_one("table[class*='infobox']"))
+
+    def _extract_title(self, soup: object) -> str:
+        heading = soup.select_one("h1#firstHeading")
+        if heading and heading.text.strip():
+            return heading.text.strip()
+        return ""
+
+    def _first_sentence(self, text: str) -> str:
+        sentence = text.split(".", 1)[0]
+        return sentence.strip()
+
+    def _is_person_primary_article(self, query: str, title: str, html: str) -> bool:
+        try:
+            from bs4 import BeautifulSoup  # noqa: PLC0415
+        except ImportError:
+            return True
+
+        soup = BeautifulSoup(html, "html.parser")
+        article_title = title.strip() or self._extract_title(soup)
+        if not article_title:
+            return False
+
+        first_paragraph = self._extract_first_paragraph(soup)
+        if not first_paragraph:
+            return False
+
+        query_norm = self._normalize_text(query)
+        title_norm = self._normalize_text(article_title)
+        first_sentence_norm = self._normalize_text(self._first_sentence(first_paragraph))
+
+        if title_norm and first_sentence_norm.startswith(title_norm):
+            return True
+        if query_norm and first_sentence_norm.startswith(query_norm):
+            return True
+        if self._has_person_infobox(soup) and query_norm in self._normalize_text(first_paragraph):
+            return True
+
+        return False

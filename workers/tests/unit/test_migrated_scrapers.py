@@ -141,6 +141,57 @@ def test_wikipedia_api_path_returns_scraper_results():
 
 
 @pytest.mark.unit
+def test_wikipedia_accepts_person_primary_subject():
+    _import_all_plugins()
+    cls = get_plugin("wikipedia")
+    api_payload = json.dumps(
+        {
+            "query": {
+                "search": [
+                    {"title": "Maria da Silva", "pageid": 1, "snippet": "<b>Maria</b> da Silva", "timestamp": ""},
+                ],
+                "searchinfo": {"totalhits": 1},
+            }
+        }
+    )
+    person_html = """<html><head><title>Maria da Silva - Wikipédia</title></head><body>"""
+    person_html += "<h1 id=\"firstHeading\">Maria da Silva</h1>"
+    person_html += "<div class=\"mw-parser-output\"><p>Maria da Silva é uma política brasileira.</p></div>"
+    person_html += "<table class=\"infobox vcard\"></table></body></html>"
+
+    instance = cls(http_client=_http_client(_make_response(text=api_payload), _make_response(text=person_html, headers={"content-type": "text/html; charset=UTF-8"})))
+    results = instance.search({"type": "NAME", "value": "Maria da Silva"})
+
+    assert len(results) == 1
+    assert results[0]["raw_payload"]["title"] == "Maria da Silva"
+
+
+@pytest.mark.unit
+def test_wikipedia_rejects_secondary_mention_pages():
+    _import_all_plugins()
+    cls = get_plugin("wikipedia")
+    api_payload = json.dumps(
+        {
+            "query": {
+                "search": [
+                    {"title": "Lista de Políticos Brasileiros", "pageid": 2, "snippet": "<b>Maria</b> da Silva foi mencionada como ex-ministra", "timestamp": ""},
+                ],
+                "searchinfo": {"totalhits": 1},
+            }
+        }
+    )
+    secondary_html = """<html><head><title>Lista de Políticos Brasileiros - Wikipédia</title></head><body>"""
+    secondary_html += "<h1 id=\"firstHeading\">Lista de Políticos Brasileiros</h1>"
+    secondary_html += "<div class=\"mw-parser-output\"><p>Esta página lista políticos brasileiros notáveis.</p>"
+    secondary_html += "<p>Maria da Silva aparece como uma menção secundária na lista de ex-ministros.</p></div></body></html>"
+
+    instance = cls(http_client=_http_client(_make_response(text=api_payload), _make_response(text=secondary_html, headers={"content-type": "text/html; charset=UTF-8"})))
+    results = instance.search({"type": "NAME", "value": "Maria da Silva"})
+
+    assert results == []
+
+
+@pytest.mark.unit
 def test_dou_returns_empty_when_real_search_empty():
     """#377: no synthetic demo fallback — an empty real search yields no fake results."""
     pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
