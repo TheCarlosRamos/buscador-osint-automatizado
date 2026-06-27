@@ -138,6 +138,22 @@ class TestProcessPerson:
         assert person.surname is None
         assert person.suffix is None
 
+    def test_truncates_overlong_name_to_column_limits(self, db: Session, search: Search):
+        """NER can surface a URL as a "name" (e.g. a DODF link with a long slug).
+        Inserting it verbatim raised StringDataRightTruncation on Postgres and the
+        etl.load task retried forever, hanging the search. process_person must clip
+        every name field to its column width so a noisy name never stalls the load."""
+        long_url = "https://www.dodf.df.gov.br/dodf/materia/visualizar?co_data=605921&p=" + ("extrato-" * 30)
+        assert len(long_url) > 128
+
+        person = process_person(db, search.id, {"full_name": long_url}, source="dodf")
+
+        assert person.id is not None
+        assert len(person.full_name_normalized) <= 255
+        assert person.first_name is not None and len(person.first_name) <= 128
+        assert person.surname is None or len(person.surname) <= 128
+        assert len(person.name_dedup_key) <= 255
+
     def test_merges_when_same_dedup_key_within_search(self, db: Session, search: Search):
         first = process_person(
             db,

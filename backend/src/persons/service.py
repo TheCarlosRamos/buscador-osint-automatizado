@@ -79,6 +79,28 @@ _CONFIDENCE_BUMP_SURNAME_MATCH = 0.10
 _CONFIDENCE_MAX = 1.0
 _NON_DIGITS = re.compile(r"\D")
 
+# Column limits for ``database.models.Person`` name fields. NER over evidence
+# text can surface a "name" that is really a URL or other long token (e.g. a
+# DODF gazette link with a 150-char slug); inserting it verbatim raised
+# ``StringDataRightTruncation`` and the ``etl.load`` task retried forever, so
+# the search never reached its completion accounting and hung. Truncating to
+# the column width keeps a noisy name from stalling the whole pipeline.
+_PERSON_FIELD_LIMITS = {
+    "full_name_normalized": 255,
+    "name_dedup_key": 255,
+    "first_name": 128,
+    "middle_names": 255,
+    "surname": 128,
+    "suffix": 32,
+}
+
+
+def _fit(value: str | None, field: str) -> str | None:
+    """Clip ``value`` to the persons-column width for ``field`` (``None`` passes through)."""
+    if value is None:
+        return None
+    return value[: _PERSON_FIELD_LIMITS[field]]
+
 
 def _normalize_cnpj(raw: str) -> str | None:
     """Strip non-digits and return the 14-digit CNPJ, or ``None`` if invalid."""
@@ -181,12 +203,12 @@ def process_person(
 
     person = Person(
         search_id=search_id,
-        full_name_normalized=full_name,
-        name_dedup_key=dedup_key,
-        first_name=name_components["first_name"],
-        middle_names=name_components["middle_names"],
-        surname=name_components["surname"],
-        suffix=name_components["suffix"],
+        full_name_normalized=_fit(full_name, "full_name_normalized"),
+        name_dedup_key=_fit(dedup_key, "name_dedup_key"),
+        first_name=_fit(name_components["first_name"], "first_name"),
+        middle_names=_fit(name_components["middle_names"], "middle_names"),
+        surname=_fit(name_components["surname"], "surname"),
+        suffix=_fit(name_components["suffix"], "suffix"),
         names_aliases=_dedupe_list(extracted.get("aliases") or []),
         phones=_dedupe_list(extracted.get("phones") or []),
         emails=_dedupe_list(extracted.get("emails") or []),
@@ -245,12 +267,12 @@ def merge_existing_person(
     surname_was_matching = (
         bool(existing.surname) and bool(new_components["surname"]) and existing.surname == new_components["surname"]
     )
-    existing.full_name_normalized = merged["full_name"]
-    existing.name_dedup_key = merged["name_dedup_key"]
-    existing.first_name = new_components["first_name"]
-    existing.middle_names = new_components["middle_names"]
-    existing.surname = new_components["surname"]
-    existing.suffix = new_components["suffix"]
+    existing.full_name_normalized = _fit(merged["full_name"], "full_name_normalized")
+    existing.name_dedup_key = _fit(merged["name_dedup_key"], "name_dedup_key")
+    existing.first_name = _fit(new_components["first_name"], "first_name")
+    existing.middle_names = _fit(new_components["middle_names"], "middle_names")
+    existing.surname = _fit(new_components["surname"], "surname")
+    existing.suffix = _fit(new_components["suffix"], "suffix")
     existing.names_aliases = merged["aliases"]
     existing.phones = merged["phones"]
     existing.emails = merged["emails"]
