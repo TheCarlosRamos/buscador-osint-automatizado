@@ -18,8 +18,8 @@ filter drops this plugin for INVESTIGATOR callers without a warrant.
 
 from __future__ import annotations
 
-import base64
 import json
+import os
 import re
 from typing import Any
 
@@ -34,7 +34,12 @@ logger = structlog.get_logger(__name__)
 
 _QUERY_STOPWORDS = frozenset({"de", "da", "do", "dos", "das", "e", "o", "a", "os", "as"})
 _MAX_RESULTS = 5
-_MAX_PAGES = 3
+# One consulta request by default — every extra page is another GET to
+# in.gov.br, whose WAF intermittently blocks/times-out the datacenter IP that
+# kiriland egresses from (#384). Page 1 already returns up to 20 raw hits,
+# enough to fill ``_MAX_RESULTS`` after filtering in the common case. Bump
+# ``DOU_MAX_PAGES`` once a residential egress is available.
+_MAX_PAGES = max(1, int(os.getenv("DOU_MAX_PAGES", "1")))
 _CONSULTA_API_URL = "https://www.in.gov.br/consulta/-/buscar/dou"
 _PUBLICATION_BASE_URL = "https://www.in.gov.br/web/dou/-/"
 _SCRIPT_PARAMS_ID = "_br_com_seatecnologia_in_buscadou_BuscaDouPortlet_params"
@@ -50,28 +55,12 @@ class DOUScraper(BaseScraper):
         value = str(intent.get("value", "")).strip()
         if not value:
             return []
-        results = []
-        for item in self._search_real(value):
-            media: list[dict] = []
-            url = item.get("url", "")
-            if url:
-                try:
-                    r = self.http_client.get(url)
-                    if r.ok:
-                        fname = url.rstrip("/").split("/")[-1][:64] or "page"
-                        if "." not in fname:
-                            fname += ".html"
-                        media.append(
-                            {
-                                "filename": fname,
-                                "content_type": r.headers.get("content-type", "text/html").split(";")[0].strip(),
-                                "content_b64": base64.b64encode(r.content).decode("ascii"),
-                            }
-                        )
-                except Exception:  # noqa: BLE001, S110
-                    pass
-            results.append(make_result(intent, source=self.name, raw_payload=item, media=media))
-        return results
+        # No per-result media fetch: each snapshot GET is another request to
+        # in.gov.br, multiplying the WAF/rate-limit pressure that already makes
+        # the datacenter-IP egress flaky (#384) — up to ``_MAX_RESULTS`` extra
+        # GETs per search. The canonical ``source_url`` is the evidence link;
+        # the page snapshot is best-effort and not worth that cost here.
+        return [make_result(intent, source=self.name, raw_payload=item, media=[]) for item in self._search_real(value)]
 
     def _search_real(self, q: str) -> list[dict[str, Any]]:
         params: list[tuple[str, str]] = [

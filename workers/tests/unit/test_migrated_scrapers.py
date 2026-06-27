@@ -431,6 +431,32 @@ def test_dou_returns_validated_real_results():
 
 
 @pytest.mark.unit
+def test_dou_makes_one_request_and_no_media_fetch():
+    """Footprint guard (#384): a search hits in.gov.br exactly once (single page,
+    no per-result media GET) so it trips the WAF/rate-limit less often."""
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dou")
+    html = _dou_consulta_html(
+        [
+            {
+                "title": "PORTARIA Nº 12345, DE 18 DE JUNHO DE 2026",
+                "urlTitle": "portaria-12345-maria",
+                "content": "Nomeação de Maria da Silva para cargo comissionado.",
+            }
+        ]
+    )
+    client = _http_client(_make_response(text=html))
+    results = cls(http_client=client).search({"type": "NAME", "value": "Maria"})
+
+    assert len(results) == 1
+    # No snapshot fetch — evidence is the source_url, media stays empty.
+    assert results[0]["media"] == []
+    # Exactly one GET to in.gov.br: the single consulta page, nothing more.
+    assert client.get.call_count == 1
+
+
+@pytest.mark.unit
 def test_dou_rejects_body_only_matches():
     """Irrelevant excerpts without a headline/highlight match are dropped."""
     pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
