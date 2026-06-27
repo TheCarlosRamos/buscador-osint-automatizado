@@ -41,6 +41,16 @@ def _make_response(status_code: int = 200, *, text: str = "", headers: dict | No
     )
 
 
+def _dou_consulta_html(items: list[dict]) -> str:
+    """Build HTML mimicking the Imprensa Nacional consulta XHR response."""
+    payload = json.dumps({"jsonArray": items})
+    return (
+        "<html><body>"
+        f'<script id="_br_com_seatecnologia_in_buscadou_BuscaDouPortlet_params">{payload}</script>'
+        "</body></html>"
+    )
+
+
 def _http_client(*responses, render: object = None) -> MagicMock:
     """Build a stub HTTP client.
 
@@ -236,11 +246,14 @@ def test_dou_returns_validated_real_results():
     pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
     _import_all_plugins()
     cls = get_plugin("dou")
-    html = (
-        "<html><body>"
-        '<a href="https://www.in.gov.br/web/dou/-/portaria-12345-maria">'
-        "Portaria 12345 referente a Maria da Silva publicada</a>"
-        "</body></html>"
+    html = _dou_consulta_html(
+        [
+            {
+                "title": "PORTARIA Nº 12345, DE 18 DE JUNHO DE 2026",
+                "urlTitle": "portaria-12345-maria",
+                "content": "Nomeação de Maria da Silva para cargo comissionado.",
+            }
+        ]
     )
     instance = cls(http_client=_http_client(_make_response(text=html)))
     results = instance.search({"type": "NAME", "value": "Maria"})
@@ -248,6 +261,130 @@ def test_dou_returns_validated_real_results():
     assert len(results) == 1
     assert results[0]["source_url"] == "https://www.in.gov.br/web/dou/-/portaria-12345-maria"
     assert all(is_valid_public_url(r["source_url"]) for r in results)
+
+
+@pytest.mark.unit
+def test_dou_rejects_body_only_matches():
+    """Irrelevant excerpts without a headline/highlight match are dropped."""
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dou")
+    html = _dou_consulta_html(
+        [
+            {
+                "title": "PORTARIA Nº 12345, DE 18 DE JUNHO DE 2026",
+                "urlTitle": "portaria-12345-maria",
+                "content": "Nomeação de Maria da Silva para cargo comissionado.",
+            },
+            {
+                "title": "Edital de Notificação sem relevância",
+                "urlTitle": "edital-notificacao-999",
+                "content": "Texto genérico sobre licitação sem menção ao alvo.",
+            },
+            {
+                "title": "EDITAL PROGEP/UFMS Nº 84 DE 18 DE JUNHO DE 2026",
+                "urlTitle": "edital-progep-84",
+                "content": "Trecho com MARA parcialmente coincidente.",
+            },
+        ]
+    )
+    instance = cls(http_client=_http_client(_make_response(text=html)))
+    results = instance.search({"type": "NAME", "value": "Maria"})
+
+    assert len(results) == 1
+    assert results[0]["source_url"] == "https://www.in.gov.br/web/dou/-/portaria-12345-maria"
+
+
+@pytest.mark.unit
+def test_dou_finds_kiperstok_in_excerpt_not_title():
+    """Regression: terms like company names appear in the excerpt, not the headline."""
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dou")
+    html = _dou_consulta_html(
+        [
+            {
+                "title": "ATA Nº 35, DE 1º DE OUTUBRO DE 2019",
+                "urlTitle": "ata-n-35-de-1-de-outubro-de-2019-224673698",
+                "content": "Classificação: Asher Kiperstoka Ramos Bessa",
+            }
+        ]
+    )
+    instance = cls(http_client=_http_client(_make_response(text=html)))
+    results = instance.search({"type": "NAME", "value": "kiperstok"})
+
+    assert len(results) == 1
+    assert results[0]["source_url"] == "https://www.in.gov.br/web/dou/-/ata-n-35-de-1-de-outubro-de-2019-224673698"
+
+
+@pytest.mark.unit
+def test_dou_full_name_matches_kiperstoka_variant_without_middle_name():
+    """Full NAME queries must not require the exact phrase when the gazette OCR varies."""
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dou")
+    html = _dou_consulta_html(
+        [
+            {
+                "title": "ATA Nº 35, DE 1º DE OUTUBRO DE 2019",
+                "urlTitle": "ata-n-35-de-1-de-outubro-de-2019-224673698",
+                "content": "Classificação: Asher Kiperstoka Ramos Bessa",
+            },
+            {
+                "title": "Edital genérico",
+                "urlTitle": "edital-notificacao-999",
+                "content": "Texto sem menção ao alvo.",
+            },
+        ]
+    )
+    instance = cls(http_client=_http_client(_make_response(text=html)))
+    results = instance.search({"type": "NAME", "value": "Asher Kiperstok First"})
+
+    assert len(results) == 1
+    assert results[0]["source_url"] == "https://www.in.gov.br/web/dou/-/ata-n-35-de-1-de-outubro-de-2019-224673698"
+
+
+@pytest.mark.unit
+def test_dou_caps_results_at_five():
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    cls = get_plugin("dou")
+    items = [
+        {
+            "title": f"PORTARIA Nº {idx}, DE 18 DE JUNHO DE 2026",
+            "urlTitle": f"portaria-maria-{idx}",
+            "content": f"Nomeação de Maria da Silva número {idx}.",
+        }
+        for idx in range(7)
+    ]
+    instance = cls(http_client=_http_client(_make_response(text=_dou_consulta_html(items))))
+    results = instance.search({"type": "NAME", "value": "Maria"})
+
+    assert len(results) == 5
+
+
+@pytest.mark.smoke
+def test_dou_live_consulta_api_returns_publication_urls():
+    """Acceptance: term present in DOU yields canonical publication URLs (not search/home)."""
+    pytest.importorskip("bs4", reason=_IMPORT_BS4_REASON)
+    _import_all_plugins()
+    from workers.scrapers.dou_scraper import _PUBLICATION_BASE_URL
+    from workers.shared.proxy_client import ProxyClient
+    from workers.shared.proxy_pool import ProxyPool
+
+    cls = get_plugin("dou")
+    pool = ProxyPool(proxies=[], redis_client=None)
+    client = ProxyClient(pool, anonymity_required=False, min_delay_ms=0, max_delay_ms=0)
+    results = cls(http_client=client).search({"type": "NAME", "value": "kiperstok"})
+
+    assert results, "expected at least one DOU hit for kiperstok (present in the official consulta)"
+    assert len(results) <= 5
+    for row in results:
+        url = row["source_url"]
+        assert url.startswith(_PUBLICATION_BASE_URL)
+        assert "/consulta/" not in url
+        assert "/web/guest/pesquisas" not in url
+        assert is_valid_public_url(url)
 
 
 @pytest.mark.unit

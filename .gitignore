@@ -28,6 +28,7 @@ pip-delete-this-directory.txt
 # Virtual environments
 .venv/
 venv/
+.venv-workers/
 ENV/
 env/
 .tmp-python/
