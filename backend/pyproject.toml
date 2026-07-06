@@ -40,7 +40,7 @@ dependencies = [
     "langchain-text-splitters>=1.1.2,<2.0.0",
     "python-dotenv>=1.2.2,<2.0.0",
     "httpx>=0.28.1,<0.29.0",
-    "reportlab>=4.2",
+    "reportlab>=5.0.0",
     "pillow>=10.4",
 ]
 
